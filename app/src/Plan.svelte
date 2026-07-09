@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Geolocation } from "@capacitor/geolocation";
 
-  import { autotune, polylineLengthFt, type LonLat } from "./lib/beacon";
+  import { autotune, polylineLengthFt, tuneDP, type LonLat } from "./lib/beacon";
   import { fetchRoute, geocode, type GeocodeResult } from "./lib/routing";
   import { fetchCrossings } from "./lib/crossings";
   import { fetchSurfaces, summarizeSurface } from "./lib/surface";
@@ -41,6 +41,7 @@
 
   let driftFt = $state(5);
   let stepFt = $state(20);
+  let placement = $state<"greedy" | "dp">("greedy");
 
   let busy = $state(false);
   let locBusy = $state(false);
@@ -167,7 +168,11 @@
       // Run beacon placement and the OSM Overpass queries in parallel; the
       // crossing and surface fetches are best-effort and never block routing.
       const [tune, crossings, surface] = await Promise.all([
-        Promise.resolve(autotune(route.coords, driftFt, { stepFt })),
+        Promise.resolve(
+          placement === "dp"
+            ? tuneDP(route.coords, driftFt, { stepFt })
+            : autotune(route.coords, driftFt, { stepFt }),
+        ),
         fetchCrossings(route.coords).catch(() => []),
         fetchSurfaces(route.coords).catch(() => []),
       ]);
@@ -326,6 +331,20 @@
       Lower drift = more beacons placed closer together. 5 ft is a good
       default; 1 ft hugs the path tightly but adds ~2x the beacons.
     </p>
+
+    <span id="placement-label" class="label">Beacon placement</span>
+    <div class="tabs" role="tablist" aria-labelledby="placement-label">
+      <button type="button" role="tab" aria-selected={placement === "greedy"}
+              onclick={() => (placement = "greedy")}>Fewest beacons</button>
+      <button type="button" role="tab" aria-selected={placement === "dp"}
+              onclick={() => (placement = "dp")}>Corner-first</button>
+    </div>
+    <p class="muted small">
+      Fewest beacons meets the drift budget with the longest straight chords.
+      Corner-first anchors beacons at the sharpest turns first (Douglas-Peucker)
+      -- beacons land on corners where you change heading, sometimes a few more
+      of them.
+    </p>
   </fieldset>
 
   <button type="button" class="primary" onclick={plan} disabled={busy}
@@ -361,7 +380,7 @@
     gap: 0.5rem;
   }
   legend { font-weight: 600; padding: 0 0.25rem; }
-  label { font-weight: 500; }
+  label, .label { font-weight: 500; }
   input[type="search"], input[type="text"] {
     padding: 0.65rem;
     font-size: 1rem;
