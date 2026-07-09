@@ -1,0 +1,106 @@
+{
+  "name": "prospect__Prospect_Park_Trail_Trip_08__p01-p05",
+  "park": "prospect_park",
+  "targetCount": 5,
+  "dp": {
+    "beaconCount": 5,
+    "driftFt": 2.742396402102323,
+    "beacons": [
+      [
+        -73.973834,
+        40.657119
+      ],
+      [
+        -73.97253218133858,
+        40.65262111678592
+      ],
+      [
+        -73.97241121800779,
+        40.65267045642627
+      ],
+      [
+        -73.97232099219832,
+        40.652755982836325
+      ],
+      [
+        -73.972316,
+        40.652745
+      ]
+    ]
+  },
+  "greedy": {
+    "beaconCount": 5,
+    "angleDeg": 0.5,
+    "minSpacingFt": 40,
+    "driftFt": 7.789099348980072,
+    "beacons": [
+      [
+        -73.973834,
+        40.657119
+      ],
+      [
+        -73.9734416703577,
+        40.65578119184977
+      ],
+      [
+        -73.97253218133858,
+        40.65262111678592
+      ],
+      [
+        -73.97232099219832,
+        40.652755982836325
+      ],
+      [
+        -73.972316,
+        40.652745
+      ]
+    ]
+  },
+  "metrics": {
+    "targetCount": 5,
+    "exactMatch": true,
+    "dpOrderedMeanFt": 480.68029035239294,
+    "dpOrderedMaxFt": 1358.4618701253098,
+    "nnRussToDpMeanFt": 213.8619657331059,
+    "nnRussToDpMaxFt": 710.908525181753,
+    "orderedMeanFt": 246.63273244946657,
+    "orderedMaxFt": 969.0675074508347,
+    "nnRussToNewMeanFt": 85.26134514404484,
+    "nnRussToNewMaxFt": 210.92969070606773,
+    "nnRussToOldMeanFt": 213.8619657331059,
+    "nnRussToOldMaxFt": 710.908525181753,
+    "russOffRouteMaxFt": 12.839961434707616
+  },
+  "russWaypoints": [
+    {
+      "lat": 40.657119,
+      "lon": -73.973834,
+      "name": "starting point trail trip 08",
+      "description": ""
+    },
+    {
+      "lat": 40.656257,
+      "lon": -73.973592,
+      "name": "Waypoint 2 trail trip 08",
+      "description": ""
+    },
+    {
+      "lat": 40.655216,
+      "lon": -73.973281,
+      "name": "Waypoint 3 trail trip 08",
+      "description": ""
+    },
+    {
+      "lat": 40.652692,
+      "lon": -73.9726,
+      "name": "Waypoint 4 trail trip 08",
+      "description": ""
+    },
+    {
+      "lat": 40.652749,
+      "lon": -73.972299,
+      "name": "Waypoint 5 trail trip 08",
+      "description": ""
+    }
+  ]
+}

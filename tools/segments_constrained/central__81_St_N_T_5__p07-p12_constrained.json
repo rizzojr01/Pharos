@@ -1,0 +1,120 @@
+{
+  "name": "central__81_St_N_T_5__p07-p12",
+  "park": "central_park",
+  "targetCount": 6,
+  "dp": {
+    "beaconCount": 6,
+    "driftFt": 62.63315076955188,
+    "beacons": [
+      [
+        -73.969095,
+        40.780661
+      ],
+      [
+        -73.96682352788855,
+        40.780028885938584
+      ],
+      [
+        -73.96580300222283,
+        40.78041026990352
+      ],
+      [
+        -73.96516966047759,
+        40.78131939229851
+      ],
+      [
+        -73.96087900009661,
+        40.78164029994807
+      ],
+      [
+        -73.956954,
+        40.786777
+      ]
+    ]
+  },
+  "greedy": {
+    "beaconCount": 6,
+    "angleDeg": 13.5,
+    "minSpacingFt": 520,
+    "driftFt": 100.10779500870379,
+    "beacons": [
+      [
+        -73.969095,
+        40.780661
+      ],
+      [
+        -73.96682352788855,
+        40.780028885938584
+      ],
+      [
+        -73.96530073942141,
+        40.781071303785254
+      ],
+      [
+        -73.96345823419472,
+        40.78139890458734
+      ],
+      [
+        -73.96076650274114,
+        40.78170884008547
+      ],
+      [
+        -73.956954,
+        40.786777
+      ]
+    ]
+  },
+  "metrics": {
+    "targetCount": 6,
+    "exactMatch": true,
+    "dpOrderedMeanFt": 211.56743926534,
+    "dpOrderedMaxFt": 577.7691441103672,
+    "nnRussToDpMeanFt": 150.46180219793382,
+    "nnRussToDpMaxFt": 443.1326461049129,
+    "orderedMeanFt": 107.310146532293,
+    "orderedMaxFt": 306.58215412872045,
+    "nnRussToNewMeanFt": 107.310146532293,
+    "nnRussToNewMaxFt": 306.58215412872045,
+    "nnRussToOldMeanFt": 48.06407897877645,
+    "nnRussToOldMaxFt": 200.84551604295999,
+    "russOffRouteMaxFt": 200.71564661366088
+  },
+  "russWaypoints": [
+    {
+      "lat": 40.780671,
+      "lon": -73.969102,
+      "name": "Waypoint",
+      "description": ""
+    },
+    {
+      "lat": 40.780167,
+      "lon": -73.967493,
+      "name": "Waypoint",
+      "description": ""
+    },
+    {
+      "lat": 40.781893,
+      "lon": -73.965068,
+      "name": "Waypoint",
+      "description": ""
+    },
+    {
+      "lat": 40.781289,
+      "lon": -73.963566,
+      "name": "Waypoint",
+      "description": ""
+    },
+    {
+      "lat": 40.781536,
+      "lon": -73.960969,
+      "name": "Waypoint",
+      "description": ""
+    },
+    {
+      "lat": 40.786785,
+      "lon": -73.956978,
+      "name": "Waypoint",
+      "description": ""
+    }
+  ]
+}

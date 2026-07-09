@@ -1,0 +1,92 @@
+{
+  "name": "prospect__Prospect_Park_Trail_Trip_10__p01-p04",
+  "park": "prospect_park",
+  "targetCount": 4,
+  "dp": {
+    "beaconCount": 4,
+    "driftFt": 75.2215910288713,
+    "beacons": [
+      [
+        -73.966819,
+        40.668696
+      ],
+      [
+        -73.96619557233736,
+        40.667709674245806
+      ],
+      [
+        -73.96664917197063,
+        40.666272397706834
+      ],
+      [
+        -73.964564,
+        40.663071
+      ]
+    ]
+  },
+  "greedy": {
+    "beaconCount": 4,
+    "angleDeg": 12,
+    "minSpacingFt": 210,
+    "driftFt": 60.988644095350814,
+    "beacons": [
+      [
+        -73.966819,
+        40.668696
+      ],
+      [
+        -73.966216592471,
+        40.66760438464715
+      ],
+      [
+        -73.96668868894625,
+        40.666544050935684
+      ],
+      [
+        -73.964564,
+        40.663071
+      ]
+    ]
+  },
+  "metrics": {
+    "targetCount": 4,
+    "exactMatch": true,
+    "dpOrderedMeanFt": 98.28795250511853,
+    "dpOrderedMaxFt": 355.79756790410266,
+    "nnRussToDpMeanFt": 98.28795250511853,
+    "nnRussToDpMaxFt": 355.79756790410266,
+    "orderedMeanFt": 120.6768590044241,
+    "orderedMaxFt": 347.17387401619465,
+    "nnRussToNewMeanFt": 120.6768590044241,
+    "nnRussToNewMaxFt": 347.17387401619465,
+    "nnRussToOldMeanFt": 76.74719989620742,
+    "nnRussToOldMaxFt": 269.63455746845824,
+    "russOffRouteMaxFt": 269.4499632557009
+  },
+  "russWaypoints": [
+    {
+      "lat": 40.668696,
+      "lon": -73.966819,
+      "name": "starting point trail trip 10",
+      "description": ""
+    },
+    {
+      "lat": 40.667586,
+      "lon": -73.967471,
+      "name": "Waypoint 2 trail trip 10",
+      "description": ""
+    },
+    {
+      "lat": 40.66618,
+      "lon": -73.966591,
+      "name": "Waypoint 3 trail trip 10",
+      "description": ""
+    },
+    {
+      "lat": 40.663071,
+      "lon": -73.964564,
+      "name": "Waypoint 4 trail trip 10",
+      "description": ""
+    }
+  ]
+}

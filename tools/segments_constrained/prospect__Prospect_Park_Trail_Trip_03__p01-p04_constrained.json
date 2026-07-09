@@ -1,0 +1,92 @@
+{
+  "name": "prospect__Prospect_Park_Trail_Trip_03__p01-p04",
+  "park": "prospect_park",
+  "targetCount": 4,
+  "dp": {
+    "beaconCount": 4,
+    "driftFt": 121.78271266615077,
+    "beacons": [
+      [
+        -73.972729,
+        40.658909
+      ],
+      [
+        -73.9719590215805,
+        40.65870169354903
+      ],
+      [
+        -73.96979595877089,
+        40.661677286778925
+      ],
+      [
+        -73.972078,
+        40.662437
+      ]
+    ]
+  },
+  "greedy": {
+    "beaconCount": 4,
+    "angleDeg": 9,
+    "minSpacingFt": 220,
+    "driftFt": 153.84913521726318,
+    "beacons": [
+      [
+        -73.972729,
+        40.658909
+      ],
+      [
+        -73.9719590215805,
+        40.65870169354903
+      ],
+      [
+        -73.96994698246233,
+        40.6617466090673
+      ],
+      [
+        -73.972078,
+        40.662437
+      ]
+    ]
+  },
+  "metrics": {
+    "targetCount": 4,
+    "exactMatch": true,
+    "dpOrderedMeanFt": 493.54170371799785,
+    "dpOrderedMaxFt": 1233.7744411147403,
+    "nnRussToDpMeanFt": 319.45118699314884,
+    "nnRussToDpMaxFt": 760.9938849231154,
+    "orderedMeanFt": 485.42268905437527,
+    "orderedMaxFt": 1201.2983824602497,
+    "nnRussToNewMeanFt": 319.45118699314884,
+    "nnRussToNewMaxFt": 760.9938849231154,
+    "nnRussToOldMeanFt": 319.45118699314884,
+    "nnRussToOldMaxFt": 760.9938849231154,
+    "russOffRouteMaxFt": 760.991398970746
+  },
+  "russWaypoints": [
+    {
+      "lat": 40.658909,
+      "lon": -73.972729,
+      "name": "Starting point 01 trail trip 03 Prospect park",
+      "description": ""
+    },
+    {
+      "lat": 40.659609,
+      "lon": -73.974338,
+      "name": "Waypoint 2 trail trip 03 prospect park",
+      "description": ""
+    },
+    {
+      "lat": 40.660728,
+      "lon": -73.974075,
+      "name": "Waypoint 3 trail trip 03 prospect park",
+      "description": ""
+    },
+    {
+      "lat": 40.66244,
+      "lon": -73.97209,
+      "name": "Waypoint 4 trail trip 03 prospect park",
+      "description": ""
+    }
+  ]
+}

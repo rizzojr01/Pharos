@@ -1,0 +1,120 @@
+{
+  "name": "prospect__Prospect_Park_Trail_Trip_03__p02-p07",
+  "park": "prospect_park",
+  "targetCount": 6,
+  "dp": {
+    "beaconCount": 6,
+    "driftFt": 64.32545546647562,
+    "beacons": [
+      [
+        -73.97434,
+        40.659603
+      ],
+      [
+        -73.97405404154358,
+        40.660729257145654
+      ],
+      [
+        -73.97229309192751,
+        40.661687
+      ],
+      [
+        -73.97169868559395,
+        40.661469884314535
+      ],
+      [
+        -73.97138542792985,
+        40.662021901259266
+      ],
+      [
+        -73.969882,
+        40.66172
+      ]
+    ]
+  },
+  "greedy": {
+    "beaconCount": 6,
+    "angleDeg": 8.5,
+    "minSpacingFt": 180,
+    "driftFt": 79.96100175828147,
+    "beacons": [
+      [
+        -73.97434,
+        40.659603
+      ],
+      [
+        -73.97408094087125,
+        40.660417514614224
+      ],
+      [
+        -73.97234633441,
+        40.66158989092908
+      ],
+      [
+        -73.97169868559395,
+        40.661469884314535
+      ],
+      [
+        -73.97132638525288,
+        40.662004556570295
+      ],
+      [
+        -73.969882,
+        40.66172
+      ]
+    ]
+  },
+  "metrics": {
+    "targetCount": 6,
+    "exactMatch": true,
+    "dpOrderedMeanFt": 103.18308830933609,
+    "dpOrderedMaxFt": 280.39439238857295,
+    "nnRussToDpMeanFt": 63.01556301107681,
+    "nnRussToDpMaxFt": 247.55100042897035,
+    "orderedMeanFt": 124.46953774428466,
+    "orderedMaxFt": 318.13992733214803,
+    "nnRussToNewMeanFt": 79.06682313132943,
+    "nnRussToNewMaxFt": 264.36780226722016,
+    "nnRussToOldMeanFt": 41.384993678918484,
+    "nnRussToOldMaxFt": 226.3503101545457,
+    "russOffRouteMaxFt": 225.91261131889658
+  },
+  "russWaypoints": [
+    {
+      "lat": 40.659609,
+      "lon": -73.974338,
+      "name": "Waypoint 2 trail trip 03 prospect park",
+      "description": ""
+    },
+    {
+      "lat": 40.660728,
+      "lon": -73.974075,
+      "name": "Waypoint 3 trail trip 03 prospect park",
+      "description": ""
+    },
+    {
+      "lat": 40.66244,
+      "lon": -73.97209,
+      "name": "Waypoint 4 trail trip 03 prospect park",
+      "description": ""
+    },
+    {
+      "lat": 40.662014,
+      "lon": -73.971334,
+      "name": "Waypoint 5 trail trip 03 prospect park",
+      "description": ""
+    },
+    {
+      "lat": 40.661901,
+      "lon": -73.971033,
+      "name": "Waypoint 6 trail trip 03 prospect park",
+      "description": ""
+    },
+    {
+      "lat": 40.661721,
+      "lon": -73.969885,
+      "name": "Waypoint 7 trail trip 03 prospect park",
+      "description": ""
+    }
+  ]
+}
