@@ -24,7 +24,9 @@
     arrivalHaptic,
     crossingHaptic,
     finalHaptic,
+    isSpeechEnabled,
     releaseWakeLock,
+    setSpeechEnabled,
     tickHaptic,
   } from "./lib/a11y";
   import {
@@ -146,6 +148,13 @@
   // typically get noticeably sharper center-axis discrimination from
   // "tick" or "sonar" -- the toggle below lets them A/B in the field.
   let beaconSound = $state<BeaconSound>("tone");
+  // Rhythmic-mode pulse rate (pulses/sec) -- a listenability preference,
+  // decoupled from alignment (alignment is carried by pitch). Slower is
+  // calmer / easier to listen to; matches AudioEngine's DEFAULT_PULSE_HZ.
+  let pulseHz = $state(1.5);
+  // App read-aloud (SpeechSynthesis) on/off. Initialized from the persisted
+  // preference; toggling it also persists via setSpeechEnabled().
+  let speechOn = $state(isSpeechEnabled());
   // Snap-to-route is on by default: in NYC the urban-canyon GPS error
   // dominates user-experience problems (audio panning hops sideways,
   // arrivals fail to fire). Trusting the route polyline as a prior
@@ -760,7 +769,7 @@
       await requestOrientationPermission();
 
       // 2. Audio context (also requires user gesture).
-      engine = new AudioEngine({ mode, panMode, beaconSound });
+      engine = new AudioEngine({ mode, panMode, beaconSound, pulseHz });
       await engine.init();
 
       // 3. Sensors.
@@ -885,6 +894,29 @@
     announce(label, { dedupeMs: 500 });
   }
 
+  // Live-update the engine as the slider moves (oninput). The audible rate
+  // change is the feedback while dragging -- deliberately NO spoken
+  // announcement here, or it would read out every value the slider passes.
+  function setPulseRateLive(hz: number): void {
+    pulseHz = hz;
+    engine?.setPulseRate(hz);
+  }
+
+  // Speak only the value the user lands on (onchange fires once, on release).
+  function announcePulseRate(hz: number): void {
+    announce(`Rate ${hz.toFixed(1)} per second.`, { dedupeMs: 300 });
+  }
+
+  function changeSpeech(on: boolean): void {
+    speechOn = on;
+    // Set first so that when turning OFF, the confirmation below is suppressed
+    // (aria-live still carries it); when turning ON it speaks normally.
+    setSpeechEnabled(on);
+    announce(on ? "Voice announcements on." : "Voice announcements off.", {
+      dedupeMs: 300,
+    });
+  }
+
   onDestroy(() => { void stop(); });
 
   function fmtBearing(diff: number | null): string {
@@ -976,6 +1008,31 @@
                 onclick={() => changeMode("rhythmic")}>Rhythmic</button>
       </fieldset>
 
+      <fieldset class="mode-switch rate-fieldset">
+        <legend>Beacon rate</legend>
+        <div class="rate-row">
+          <span class="rate-end" aria-hidden="true">Slow</span>
+          <input
+            type="range"
+            class="rate-slider"
+            min="0.5"
+            max="4"
+            step="0.1"
+            value={pulseHz}
+            disabled={mode !== "rhythmic"}
+            aria-label="Beacon pulse rate, pulses per second"
+            aria-valuetext={`${pulseHz.toFixed(1)} per second`}
+            oninput={(e) => setPulseRateLive(+e.currentTarget.value)}
+            onchange={(e) => announcePulseRate(+e.currentTarget.value)}
+          />
+          <span class="rate-end" aria-hidden="true">Fast</span>
+          <span class="rate-value" aria-hidden="true">{pulseHz.toFixed(1)}/s</span>
+        </div>
+        {#if mode !== "rhythmic"}
+          <p class="rate-hint">Rate applies in Rhythmic mode.</p>
+        {/if}
+      </fieldset>
+
       <fieldset class="mode-switch">
         <legend>Beacon</legend>
         <button type="button" class:selected={beaconSound === "tone"}
@@ -1007,6 +1064,16 @@
         <button type="button" class:selected={snapToRoute}
                 aria-pressed={snapToRoute}
                 onclick={() => changeSnap(true)}>Snap to route</button>
+      </fieldset>
+
+      <fieldset class="mode-switch">
+        <legend>Voice announcements</legend>
+        <button type="button" class:selected={speechOn}
+                aria-pressed={speechOn}
+                onclick={() => changeSpeech(true)}>On</button>
+        <button type="button" class:selected={!speechOn}
+                aria-pressed={!speechOn}
+                onclick={() => changeSpeech(false)}>Off</button>
       </fieldset>
 
       <fieldset class="mode-switch">
@@ -1164,6 +1231,21 @@
   }
   .mode-switch legend { padding: 0 0.25rem; font-weight: 600; }
   .mode-switch button { flex: 1; min-height: 3rem; }
+
+  /* Beacon-rate slider: a listenability control, distinct from the
+     button-group toggles above. */
+  .rate-fieldset { flex-direction: column; align-items: stretch; }
+  .rate-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+  }
+  .rate-slider { flex: 1; min-height: 2.75rem; }
+  .rate-slider:disabled { opacity: 0.45; }
+  .rate-end { font-size: 0.75rem; color: #666; }
+  .rate-value { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 3.2rem; text-align: right; }
+  .rate-hint { margin: 0.35rem 0 0; font-size: 0.75rem; color: #666; }
 
   button {
     min-height: 2.75rem;

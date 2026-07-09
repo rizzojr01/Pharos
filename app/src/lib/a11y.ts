@@ -20,6 +20,41 @@ export const liveAnnouncement: Writable<string> = writable("");
 let lastSpoken = "";
 let lastSpokenAt = 0;
 
+// User-toggleable read-aloud (SpeechSynthesis). When off, announce() still
+// updates the aria-live region -- so an active screen reader and the visual
+// log keep working -- but the app stops speaking on its own. Persisted so the
+// preference survives app restarts.
+const SPEECH_ENABLED_KEY = "pharos.speechEnabled";
+
+function readSpeechEnabledPref(): boolean {
+  try {
+    return localStorage.getItem(SPEECH_ENABLED_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+let speechEnabled = readSpeechEnabledPref();
+
+/** Whether the app's own read-aloud (SpeechSynthesis) is currently enabled. */
+export function isSpeechEnabled(): boolean {
+  return speechEnabled;
+}
+
+/** Enable/disable the app's read-aloud. Persists the choice and, when turning
+ *  off, cancels anything already being spoken. */
+export function setSpeechEnabled(enabled: boolean): void {
+  speechEnabled = enabled;
+  try {
+    localStorage.setItem(SPEECH_ENABLED_KEY, String(enabled));
+  } catch {
+    /* storage unavailable; setting is in-memory only this session */
+  }
+  if (!enabled && typeof speechSynthesis !== "undefined") {
+    try { speechSynthesis.cancel(); } catch { /* ok */ }
+  }
+}
+
 export interface SpeakOptions {
   /** Drop the message if it's the same as the last one within `dedupeMs`. */
   dedupeMs?: number;
@@ -41,7 +76,7 @@ export function announce(message: string, opts: SpeakOptions = {}): void {
   // Force the store to fire even if the next set is to the same value.
   queueMicrotask(() => liveAnnouncement.set(message));
 
-  if (opts.silent) return;
+  if (opts.silent || !speechEnabled) return;
   if (typeof speechSynthesis === "undefined") return;
   try {
     if (opts.interrupt) speechSynthesis.cancel();
