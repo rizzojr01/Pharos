@@ -1,0 +1,399 @@
+Pharos beacon placement CONSTRAINED to Russ's per-segment waypoint count
+Two methods: corner-first Douglas-Peucker (dp, new) and the app's greedy
+walk with params swept to hit N (greedy). Beacons listed as lat, lon.
+==============================================================================
+
+### central__81_St_N_T_4__p01-p05
+  route 5371 ft | Russ 5 waypoints | dp 5 | greedy 5 | old autotune 90
+  drift: dp 302.8 ft | greedy 255.0 ft (angle 22.5°, min-spacing 840 ft) | old run 4.6 ft
+  vs Russ (ordered 1:1): dp mean 319 / max 553 ft | greedy mean 268 / max 838 ft
+  vs Russ (nearest):     dp mean 277 / max 546 ft | greedy mean 158 / max 357 ft | old mean 62 / max 133 ft
+  NOTE: Russ's waypoints stray up to 131 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.788893, -73.962108
+   2. 40.789397, -73.964130
+   3. 40.787921, -73.966679
+   4. 40.783742, -73.967849
+   5. 40.781931, -73.962716
+
+### central__81_St_N_T_4__p04-p07
+  route 4400 ft | Russ 4 waypoints | dp 4 | greedy 4 | old autotune 62
+  drift: dp 282.5 ft | greedy 253.3 ft (angle 13.5°, min-spacing 880 ft) | old run 4.6 ft
+  vs Russ (ordered 1:1): dp mean 1141 / max 2275 ft | greedy mean 1097 / max 2475 ft
+  vs Russ (nearest):     dp mean 806 / max 1609 ft | greedy mean 806 / max 1609 ft | old mean 798 / max 1609 ft
+  NOTE: Russ's waypoints stray up to 1609 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.784977, -73.966819
+   2. 40.787083, -73.967377
+   3. 40.789377, -73.964193
+   4. 40.788935, -73.957316
+
+### central__81_St_N_T_5__p01-p07
+  route 4721 ft | Russ 7 waypoints | dp 7 | greedy 7 | old autotune 49
+  drift: dp 136.6 ft | greedy 116.0 ft (angle 4°, min-spacing 540 ft) | old run 4.8 ft
+  vs Russ (ordered 1:1): dp mean 696 / max 1288 ft | greedy mean 433 / max 704 ft
+  vs Russ (nearest):     dp mean 280 / max 612 ft | greedy mean 137 / max 377 ft | old mean 78 / max 204 ft
+  NOTE: Russ's waypoints stray up to 197 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.788893, -73.962108
+   2. 40.789204, -73.962012
+   3. 40.789384, -73.964191
+   4. 40.787526, -73.967069
+   5. 40.786560, -73.967546
+   6. 40.782704, -73.967686
+   7. 40.780661, -73.969095
+
+### central__81_St_N_T_5__p07-p12
+  route 4891 ft | Russ 6 waypoints | dp 6 | greedy 6 | old autotune 61
+  drift: dp 62.6 ft | greedy 100.1 ft (angle 13.5°, min-spacing 520 ft) | old run 4.1 ft
+  vs Russ (ordered 1:1): dp mean 212 / max 578 ft | greedy mean 107 / max 307 ft
+  vs Russ (nearest):     dp mean 150 / max 443 ft | greedy mean 107 / max 307 ft | old mean 48 / max 201 ft
+  NOTE: Russ's waypoints stray up to 201 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.780661, -73.969095
+   2. 40.780029, -73.966824
+   3. 40.780410, -73.965803
+   4. 40.781319, -73.965170
+   5. 40.781640, -73.960879
+   6. 40.786777, -73.956954
+
+### central__97_St_N_T3__p04-p08
+  route 2509 ft | Russ 5 waypoints | dp 5 | greedy 5 | old autotune 34
+  drift: dp 89.3 ft | greedy 93.7 ft (angle 16.5°, min-spacing 290 ft) | old run 4.8 ft
+  vs Russ (ordered 1:1): dp mean 438 / max 857 ft | greedy mean 389 / max 1001 ft
+  vs Russ (nearest):     dp mean 232 / max 619 ft | greedy mean 349 / max 856 ft | old mean 211 / max 619 ft
+  NOTE: Russ's waypoints stray up to 618 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.793401, -73.955404
+   2. 40.793650, -73.955880
+   3. 40.793200, -73.957862
+   4. 40.793562, -73.960601
+   5. 40.791681, -73.962088
+
+### central__97_St_N_T4__p01-p07
+  route 2421 ft | Russ 7 waypoints | dp 7 | greedy 7 | old autotune 73
+  drift: dp 78.8 ft | greedy 45.6 ft (angle 4.5°, min-spacing 370 ft) | old run 2.4 ft
+  vs Russ (ordered 1:1): dp mean 472 / max 1028 ft | greedy mean 309 / max 595 ft
+  vs Russ (nearest):     dp mean 272 / max 650 ft | greedy mean 230 / max 488 ft | old mean 209 / max 487 ft
+  NOTE: Russ's waypoints stray up to 487 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.793778, -73.958059
+   2. 40.794322, -73.957983
+   3. 40.794748, -73.958266
+   4. 40.795255, -73.957094
+   5. 40.796409, -73.956596
+   6. 40.798675, -73.957867
+   7. 40.799032, -73.957843
+
+### central__97_St_N_T4__p08-p14
+  route 2444 ft | Russ 7 waypoints | dp 7 | greedy 7 | old autotune 54
+  drift: dp 84.4 ft | greedy 92.0 ft (angle 0.5°, min-spacing 370 ft) | old run 4.3 ft
+  vs Russ (ordered 1:1): dp mean 127 / max 335 ft | greedy mean 131 / max 395 ft
+  vs Russ (nearest):     dp mean 104 / max 237 ft | greedy mean 108 / max 281 ft | old mean 34 / max 171 ft
+  NOTE: Russ's waypoints stray up to 171 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.799020, -73.956334
+   2. 40.797838, -73.956005
+   3. 40.797253, -73.957010
+   4. 40.796387, -73.956605
+   5. 40.795272, -73.957060
+   6. 40.794726, -73.958277
+   7. 40.794100, -73.958096
+
+### central__Central_Park_S_N_T_4__p01-p05
+  route 2513 ft | Russ 5 waypoints | dp 5 | greedy 5 | old autotune 34
+  drift: dp 76.7 ft | greedy 65.0 ft (angle 2°, min-spacing 660 ft) | old run 4.6 ft
+  vs Russ (ordered 1:1): dp mean 159 / max 552 ft | greedy mean 98 / max 241 ft
+  vs Russ (nearest):     dp mean 159 / max 552 ft | greedy mean 98 / max 241 ft | old mean 38 / max 147 ft
+  NOTE: Russ's waypoints stray up to 143 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.773765, -73.975905
+   2. 40.770289, -73.978178
+   3. 40.769734, -73.977962
+   4. 40.768546, -73.978425
+   5. 40.767993, -73.977539
+
+### central__Central_Park_S_N_T_4__p05-p10
+  route 3046 ft | Russ 6 waypoints | dp 6 | greedy 6 | old autotune 56
+  drift: dp 74.9 ft | greedy 93.8 ft (angle 3.5°, min-spacing 420 ft) | old run 2.8 ft
+  vs Russ (ordered 1:1): dp mean 787 / max 1514 ft | greedy mean 748 / max 1333 ft
+  vs Russ (nearest):     dp mean 707 / max 1446 ft | greedy mean 669 / max 1280 ft | old mean 637 / max 1198 ft
+  NOTE: Russ's waypoints stray up to 1194 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.767993, -73.977539
+   2. 40.768514, -73.978417
+   3. 40.769716, -73.977982
+   4. 40.770309, -73.978169
+   5. 40.774217, -73.975654
+   6. 40.774628, -73.974595
+
+### central__Central_Park_S_N_T_5__p02-p07
+  route 2474 ft | Russ 6 waypoints | dp 6 | greedy 6 | old autotune 41
+  drift: dp 86.5 ft | greedy 85.3 ft (angle 6°, min-spacing 350 ft) | old run 5.0 ft
+  vs Russ (ordered 1:1): dp mean 173 / max 636 ft | greedy mean 189 / max 560 ft
+  vs Russ (nearest):     dp mean 146 / max 476 ft | greedy mean 155 / max 560 ft | old mean 122 / max 476 ft
+  NOTE: Russ's waypoints stray up to 473 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.772818, -73.976329
+   2. 40.771784, -73.976989
+   3. 40.770340, -73.974410
+   4. 40.769219, -73.974044
+   5. 40.768831, -73.973203
+   6. 40.767979, -73.973322
+
+### central__Central_Park_S_N_T_5__p07-p10
+  route 2053 ft | Russ 4 waypoints | dp 4 | greedy 4 | old autotune 40
+  drift: dp 78.2 ft | greedy 45.7 ft (angle 0.5°, min-spacing 820 ft) | old run 4.2 ft
+  vs Russ (ordered 1:1): dp mean 219 / max 601 ft | greedy mean 125 / max 301 ft
+  vs Russ (nearest):     dp mean 219 / max 601 ft | greedy mean 125 / max 301 ft | old mean 76 / max 264 ft
+  NOTE: Russ's waypoints stray up to 258 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.767979, -73.973322
+   2. 40.771349, -73.972966
+   3. 40.772444, -73.972527
+   4. 40.772734, -73.973416
+
+### central__Central_Park_S_N_T1__p01-p06
+  route 2595 ft | Russ 6 waypoints | dp 6 | greedy 6 | old autotune 36
+  drift: dp 51.2 ft | greedy 91.5 ft (angle 1°, min-spacing 400 ft) | old run 4.7 ft
+  vs Russ (ordered 1:1): dp mean 445 / max 1046 ft | greedy mean 399 / max 948 ft
+  vs Russ (nearest):     dp mean 172 / max 607 ft | greedy mean 187 / max 607 ft | old mean 143 / max 572 ft
+  NOTE: Russ's waypoints stray up to 572 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.779137, -73.973142
+   2. 40.778212, -73.973056
+   3. 40.777225, -73.974005
+   4. 40.774716, -73.973795
+   5. 40.773945, -73.973028
+   6. 40.773848, -73.971342
+
+### central__Central_Park_S_N_T2__p01-p05
+  route 2246 ft | Russ 5 waypoints | dp 5 | greedy 5 | old autotune 30
+  drift: dp 69.1 ft | greedy 69.1 ft (angle 1°, min-spacing 470 ft) | old run 4.6 ft
+  vs Russ (ordered 1:1): dp mean 265 / max 480 ft | greedy mean 293 / max 561 ft
+  vs Russ (nearest):     dp mean 220 / max 435 ft | greedy mean 187 / max 358 ft | old mean 140 / max 358 ft
+  NOTE: Russ's waypoints stray up to 358 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.778011, -73.966286
+   2. 40.777565, -73.966811
+   3. 40.775551, -73.967330
+   4. 40.774224, -73.969098
+   5. 40.773016, -73.968570
+
+### central__Central_Park_S_N_T2__p05-p08
+  route 2277 ft | Russ 4 waypoints | dp 4 | greedy 4 | old autotune 42
+  drift: dp 89.4 ft | greedy 122.9 ft (angle 36.5°, min-spacing 190 ft) | old run 4.5 ft
+  vs Russ (ordered 1:1): dp mean 201 / max 458 ft | greedy mean 219 / max 438 ft
+  vs Russ (nearest):     dp mean 201 / max 458 ft | greedy mean 167 / max 438 ft | old mean 11 / max 29 ft
+  dp beacons:
+   1. 40.773016, -73.968570
+   2. 40.773040, -73.967059
+   3. 40.776687, -73.964987
+   4. 40.776979, -73.964189
+
+### central__Central_Park_S_N_T3__p01-p05
+  route 1615 ft | Russ 5 waypoints | dp 5 | greedy 5 | old autotune 30
+  drift: dp 52.7 ft | greedy 72.1 ft (angle 4°, min-spacing 300 ft) | old run 4.8 ft
+  vs Russ (ordered 1:1): dp mean 278 / max 827 ft | greedy mean 239 / max 775 ft
+  vs Russ (nearest):     dp mean 196 / max 597 ft | greedy mean 196 / max 597 ft | old mean 160 / max 597 ft
+  NOTE: Russ's waypoints stray up to 593 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.775513, -73.971583
+   2. 40.775094, -73.971129
+   3. 40.773596, -73.970889
+   4. 40.772630, -73.969443
+   5. 40.772135, -73.969632
+
+### prospect__Prospect_Park_Trail_Trip_02__p04-p07
+  route 1315 ft | Russ 4 waypoints | dp 4 | greedy 4 | old autotune 12
+  drift: dp 37.2 ft | greedy 37.2 ft (angle 5.5°, min-spacing 100 ft) | old run 4.3 ft
+  vs Russ (ordered 1:1): dp mean 250 / max 511 ft | greedy mean 250 / max 511 ft
+  vs Russ (nearest):     dp mean 100 / max 293 ft | greedy mean 100 / max 293 ft | old mean 73 / max 258 ft
+  NOTE: Russ's waypoints stray up to 253 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.667154, -73.973778
+   2. 40.666875, -73.974060
+   3. 40.665935, -73.972422
+   4. 40.664587, -73.973603
+
+### prospect__Prospect_Park_Trail_Trip_03__p01-p04
+  route 2257 ft | Russ 4 waypoints | dp 4 | greedy 4 | old autotune 31
+  drift: dp 121.8 ft | greedy 153.8 ft (angle 9°, min-spacing 220 ft) | old run 4.9 ft
+  vs Russ (ordered 1:1): dp mean 494 / max 1234 ft | greedy mean 485 / max 1201 ft
+  vs Russ (nearest):     dp mean 319 / max 761 ft | greedy mean 319 / max 761 ft | old mean 319 / max 761 ft
+  NOTE: Russ's waypoints stray up to 761 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.658909, -73.972729
+   2. 40.658702, -73.971959
+   3. 40.661677, -73.969796
+   4. 40.662437, -73.972078
+
+### prospect__Prospect_Park_Trail_Trip_03__p01-p06
+  route 1893 ft | Russ 6 waypoints | dp 6 | greedy 6 | old autotune 24
+  drift: dp 25.2 ft | greedy 26.1 ft (angle 3°, min-spacing 220 ft) | old run 4.9 ft
+  vs Russ (ordered 1:1): dp mean 493 / max 896 ft | greedy mean 497 / max 931 ft
+  vs Russ (nearest):     dp mean 287 / max 761 ft | greedy mean 287 / max 761 ft | old mean 287 / max 761 ft
+  NOTE: Russ's waypoints stray up to 761 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.658909, -73.972729
+   2. 40.658702, -73.971959
+   3. 40.659878, -73.971036
+   4. 40.660506, -73.970145
+   5. 40.661715, -73.969809
+   6. 40.661901, -73.971033
+
+### prospect__Prospect_Park_Trail_Trip_03__p02-p07
+  route 1990 ft | Russ 6 waypoints | dp 6 | greedy 6 | old autotune 46
+  drift: dp 64.3 ft | greedy 80.0 ft (angle 8.5°, min-spacing 180 ft) | old run 4.1 ft
+  vs Russ (ordered 1:1): dp mean 103 / max 280 ft | greedy mean 124 / max 318 ft
+  vs Russ (nearest):     dp mean 63 / max 248 ft | greedy mean 79 / max 264 ft | old mean 41 / max 226 ft
+  NOTE: Russ's waypoints stray up to 226 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.659603, -73.974340
+   2. 40.660729, -73.974054
+   3. 40.661687, -73.972293
+   4. 40.661470, -73.971699
+   5. 40.662022, -73.971385
+   6. 40.661720, -73.969882
+
+### prospect__Prospect_Park_Trail_Trip_03__p04-p09
+  route 1641 ft | Russ 6 waypoints | dp 6 | greedy 6 | old autotune 23
+  drift: dp 29.4 ft | greedy 41.9 ft (angle 3.5°, min-spacing 280 ft) | old run 4.9 ft
+  vs Russ (ordered 1:1): dp mean 484 / max 1218 ft | greedy mean 582 / max 1440 ft
+  vs Russ (nearest):     dp mean 320 / max 661 ft | greedy mean 326 / max 687 ft | old mean 319 / max 661 ft
+  NOTE: Russ's waypoints stray up to 660 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.662437, -73.972078
+   2. 40.661659, -73.972314
+   3. 40.661381, -73.972539
+   4. 40.660710, -73.974081
+   5. 40.659617, -73.974351
+   6. 40.659107, -73.973538
+
+### prospect__Prospect_Park_Trail_Trip_03__p06-p09
+  route 1945 ft | Russ 4 waypoints | dp 4 | greedy 4 | old autotune 38
+  drift: dp 85.5 ft | greedy 115.6 ft (angle 1°, min-spacing 560 ft) | old run 4.5 ft
+  vs Russ (ordered 1:1): dp mean 535 / max 1217 ft | greedy mean 486 / max 1025 ft
+  vs Russ (nearest):     dp mean 255 / max 696 ft | greedy mean 255 / max 696 ft | old mean 222 / max 565 ft
+  NOTE: Russ's waypoints stray up to 565 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.661901, -73.971033
+   2. 40.660721, -73.974082
+   3. 40.659628, -73.974354
+   4. 40.659107, -73.973538
+
+### prospect__Prospect_Park_Trail_Trip_05__p01-p05
+  route 943 ft | Russ 5 waypoints | dp 5 | greedy 5 | old autotune 12
+  drift: dp 15.7 ft | greedy 16.7 ft (angle 7°, min-spacing 80 ft) | old run 3.5 ft
+  vs Russ (ordered 1:1): dp mean 66 / max 210 ft | greedy mean 73 / max 228 ft
+  vs Russ (nearest):     dp mean 38 / max 149 ft | greedy mean 38 / max 149 ft | old mean 18 / max 51 ft
+  dp beacons:
+   1. 40.665190, -73.970015
+   2. 40.664464, -73.970310
+   3. 40.663482, -73.970241
+   4. 40.663252, -73.970057
+   5. 40.663012, -73.969456
+
+### prospect__Prospect_Park_trail_trip_07__p02-p06
+  route 1639 ft | Russ 5 waypoints | dp 5 | greedy 5 | old autotune 31
+  drift: dp 70.0 ft | greedy 61.5 ft (angle 10.5°, min-spacing 240 ft) | old run 3.2 ft
+  vs Russ (ordered 1:1): dp mean 319 / max 554 ft | greedy mean 318 / max 669 ft
+  vs Russ (nearest):     dp mean 187 / max 339 ft | greedy mean 188 / max 339 ft | old mean 141 / max 286 ft
+  NOTE: Russ's waypoints stray up to 283 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.656598, -73.970079
+   2. 40.657938, -73.968821
+   3. 40.657422, -73.968909
+   4. 40.657131, -73.968499
+   5. 40.656925, -73.966536
+
+### prospect__Prospect_Park_Trail_Trip_08__p01-p05
+  route 1764 ft | Russ 5 waypoints | dp 5 | greedy 5 | old autotune 6
+  drift: dp 2.7 ft | greedy 7.8 ft (angle 0.5°, min-spacing 40 ft) | old run 2.7 ft
+  vs Russ (ordered 1:1): dp mean 481 / max 1358 ft | greedy mean 247 / max 969 ft
+  vs Russ (nearest):     dp mean 214 / max 711 ft | greedy mean 85 / max 211 ft | old mean 214 / max 711 ft
+  dp beacons:
+   1. 40.657119, -73.973834
+   2. 40.652621, -73.972532
+   3. 40.652670, -73.972411
+   4. 40.652756, -73.972321
+   5. 40.652745, -73.972316
+
+### prospect__Prospect_Park_Trail_Trip_10__p01-p04
+  route 2299 ft | Russ 4 waypoints | dp 4 | greedy 4 | old autotune 30
+  drift: dp 75.2 ft | greedy 61.0 ft (angle 12°, min-spacing 210 ft) | old run 3.7 ft
+  vs Russ (ordered 1:1): dp mean 98 / max 356 ft | greedy mean 121 / max 347 ft
+  vs Russ (nearest):     dp mean 98 / max 356 ft | greedy mean 121 / max 347 ft | old mean 77 / max 270 ft
+  NOTE: Russ's waypoints stray up to 269 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.668696, -73.966819
+   2. 40.667710, -73.966196
+   3. 40.666272, -73.966649
+   4. 40.663071, -73.964564
+
+### prospect__Prospect_Park_Trail_Trip_10__p01-p06
+  route 2114 ft | Russ 6 waypoints | dp 6 | greedy 6 | old autotune 8
+  drift: dp 5.7 ft | greedy 6.7 ft (angle 0.5°, min-spacing 20 ft) | old run 3.7 ft
+  vs Russ (ordered 1:1): dp mean 829 / max 2135 ft | greedy mean 762 / max 2135 ft
+  vs Russ (nearest):     dp mean 281 / max 548 ft | greedy mean 269 / max 493 ft | old mean 266 / max 493 ft
+  NOTE: Russ's waypoints stray up to 493 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.668696, -73.966819
+   2. 40.668641, -73.966733
+   3. 40.668744, -73.966564
+   4. 40.668734, -73.966514
+   5. 40.667485, -73.965610
+   6. 40.663899, -73.963156
+
+### prospect__Prospect_Park_Trail_Trip_10__p02-p05
+  route 2025 ft | Russ 4 waypoints | dp 4 | greedy 4 | old autotune 24
+  drift: dp 74.3 ft | greedy 64.9 ft (angle 3°, min-spacing 760 ft) | old run 4.3 ft
+  vs Russ (ordered 1:1): dp mean 263 / max 889 ft | greedy mean 98 / max 217 ft
+  vs Russ (nearest):     dp mean 185 / max 574 ft | greedy mean 98 / max 217 ft | old mean 50 / max 132 ft
+  NOTE: Russ's waypoints stray up to 129 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.667627, -73.967404
+   2. 40.663969, -73.965241
+   3. 40.663437, -73.964643
+   4. 40.663708, -73.963869
+
+### prospect__Prospect_Park_Trail_Trip_10__p03-p06
+  route 1646 ft | Russ 4 waypoints | dp 4 | greedy 4 | old autotune 26
+  drift: dp 39.6 ft | greedy 47.1 ft (angle 2.5°, min-spacing 530 ft) | old run 4.3 ft
+  vs Russ (ordered 1:1): dp mean 77 / max 163 ft | greedy mean 230 / max 674 ft
+  vs Russ (nearest):     dp mean 77 / max 163 ft | greedy mean 87 / max 207 ft | old mean 39 / max 135 ft
+  NOTE: Russ's waypoints stray up to 129 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.666177, -73.966601
+   2. 40.663490, -73.964765
+   3. 40.663435, -73.964212
+   4. 40.663899, -73.963156
+
+### prospect__Prospect_Park_Trail_Trip_10__p04-p08
+  route 1919 ft | Russ 5 waypoints | dp 5 | greedy 5 | old autotune 24
+  drift: dp 31.6 ft | greedy 63.5 ft (angle 2°, min-spacing 480 ft) | old run 4.1 ft
+  vs Russ (ordered 1:1): dp mean 635 / max 1384 ft | greedy mean 503 / max 1206 ft
+  vs Russ (nearest):     dp mean 272 / max 566 ft | greedy mean 256 / max 489 ft | old mean 241 / max 472 ft
+  NOTE: Russ's waypoints stray up to 471 ft from our OSRM route -- paths differ, placement can't agree there.
+  dp beacons:
+   1. 40.663071, -73.964564
+   2. 40.666025, -73.966500
+   3. 40.666874, -73.966262
+   4. 40.667364, -73.965688
+   5. 40.667143, -73.965467
+
+### prospect__Prospect_Park_Trail_Trip_10__p06-p09
+  route 1778 ft | Russ 4 waypoints | dp 4 | greedy 4 | old autotune 9
+  drift: dp 16.1 ft | greedy 16.1 ft (angle 0.5°, min-spacing 140 ft) | old run 4.6 ft
+  vs Russ (ordered 1:1): dp mean 241 / max 700 ft | greedy mean 241 / max 700 ft
+  vs Russ (nearest):     dp mean 210 / max 700 ft | greedy mean 210 / max 700 ft | old mean 75 / max 160 ft
+  dp beacons:
+   1. 40.663899, -73.963156
+   2. 40.667499, -73.965620
+   3. 40.667549, -73.966237
+   4. 40.667853, -73.966267
+
+==============================================================================
+Summary: 30 segments; greedy exact count on 30/30; dp exact on 30/30.
+  ordered offset vs Russ:  dp mean 377 ft | greedy mean 335 ft
+  nearest offset vs Russ:  dp 235 ft | greedy 213 ft | old 172 ft

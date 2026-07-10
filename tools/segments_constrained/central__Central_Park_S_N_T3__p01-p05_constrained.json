@@ -1,0 +1,106 @@
+{
+  "name": "central__Central_Park_S_N_T3__p01-p05",
+  "park": "central_park",
+  "targetCount": 5,
+  "dp": {
+    "beaconCount": 5,
+    "driftFt": 52.70585338125689,
+    "beacons": [
+      [
+        -73.971583,
+        40.775513
+      ],
+      [
+        -73.971129451798,
+        40.77509419403758
+      ],
+      [
+        -73.97088906481416,
+        40.77359551003246
+      ],
+      [
+        -73.96944326265698,
+        40.772630445228536
+      ],
+      [
+        -73.969632,
+        40.772135
+      ]
+    ]
+  },
+  "greedy": {
+    "beaconCount": 5,
+    "angleDeg": 4,
+    "minSpacingFt": 300,
+    "driftFt": 72.08918333843648,
+    "beacons": [
+      [
+        -73.971583,
+        40.775513
+      ],
+      [
+        -73.971218870772,
+        40.77466220294409
+      ],
+      [
+        -73.97088906481416,
+        40.77359551003246
+      ],
+      [
+        -73.96964184400665,
+        40.772694699545035
+      ],
+      [
+        -73.969632,
+        40.772135
+      ]
+    ]
+  },
+  "metrics": {
+    "targetCount": 5,
+    "exactMatch": true,
+    "dpOrderedMeanFt": 278.11483934377827,
+    "dpOrderedMaxFt": 827.292064641912,
+    "nnRussToDpMeanFt": 196.0768838761352,
+    "nnRussToDpMaxFt": 596.6700675201857,
+    "orderedMeanFt": 238.639165770232,
+    "orderedMaxFt": 774.9902438643437,
+    "nnRussToNewMeanFt": 196.0768838761352,
+    "nnRussToNewMaxFt": 596.6700675201857,
+    "nnRussToOldMeanFt": 159.55119008887334,
+    "nnRussToOldMaxFt": 596.6700675201857,
+    "russOffRouteMaxFt": 593.4663193711041
+  },
+  "russWaypoints": [
+    {
+      "lat": 40.77552,
+      "lon": -73.97157,
+      "name": "way point 1 start T1",
+      "description": ""
+    },
+    {
+      "lat": 40.774106,
+      "lon": -73.970904,
+      "name": "test",
+      "description": ""
+    },
+    {
+      "lat": 40.773504,
+      "lon": -73.971548,
+      "name": "Waypoint",
+      "description": ""
+    },
+    {
+      "lat": 40.772448,
+      "lon": -73.972428,
+      "name": "Waypoint",
+      "description": ""
+    },
+    {
+      "lat": 40.77214,
+      "lon": -73.96966,
+      "name": "Waypoint",
+      "description": ""
+    }
+  ]
+}

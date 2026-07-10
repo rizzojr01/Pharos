@@ -186,6 +186,9 @@ export function enforceMinSpacing(
 // --------------------------------------------------------------------------- //
 
 export interface TuneResult {
+  /** Placement method. Absent (legacy trips) means "greedy" autotune. */
+  method?: "greedy" | "dp";
+  /** Greedy-walk parameters; 0 / null placeholders for method "dp". */
   angleDeg: number;
   maxChordFt: number | null;
   minSpacingFt: number | null;
@@ -283,6 +286,124 @@ export function autotune(
     return feasible[0];
   }
   return points.reduce((best, p) => (p.driftFt < best.driftFt ? p : best));
+}
+
+// --------------------------------------------------------------------------- //
+// Corner-first placement (Douglas-Peucker)
+//
+// NOT part of the beacon_placement.py parity surface (parity.test.ts). The
+// greedy walk above places beacons where its chord "breaks" -- the farthest
+// point still within the angle threshold -- which often lands mid-straight
+// while the actual turn apex is swallowed inside the next chord. DP inverts
+// that: start with just the endpoints and repeatedly add the sample with the
+// worst perpendicular deviation from the current chords, so the sharpest
+// corners get beacons first.
+// --------------------------------------------------------------------------- //
+
+export interface DpOptions {
+  stepFt?: number;
+  /** Stop once every chord's worst drift is <= this (ft). Default 0: keep
+   *  splitting until maxCount (or perfectly collinear). */
+  maxDriftFt?: number;
+  /** Hard cap on beacon count, endpoints included. Default unbounded. */
+  maxCount?: number;
+}
+
+interface DpSpan {
+  i: number;
+  j: number;
+  /** Interior sample with max perpendicular deviation from chord i-j (-1 if none). */
+  k: number;
+  d: number;
+}
+
+export function placeBeaconsDP(
+  coords: readonly LonLat[],
+  opts: DpOptions = {},
+): BeaconResult {
+  const stepFt = opts.stepFt ?? 20.0;
+  const maxDriftFt = opts.maxDriftFt ?? 0;
+  const maxCount = opts.maxCount ?? Infinity;
+  const samples = resamplePolyline(coords, stepFt);
+  if (samples.length < 2) {
+    return {
+      beacons: samples.map((s) => [s[0], s[1]] as LonLat),
+      samples,
+      indices: samples.map((_, i) => i),
+    };
+  }
+
+  // Same local-projection drift math as chordDriftFt, so the resulting
+  // per-chord deviations agree with chordDriftFt(samples, indices).
+  const measure = (i: number, j: number): DpSpan => {
+    const a = samples[i];
+    const b = samples[j];
+    const lat0 = (((a[1] + b[1]) / 2) * Math.PI) / 180;
+    const sx = DEG_TO_FT * Math.cos(lat0);
+    const sy = DEG_TO_FT;
+    const bx = (b[0] - a[0]) * sx;
+    const by = (b[1] - a[1]) * sy;
+    const L = Math.hypot(bx, by) || 1.0;
+    let k = -1;
+    let d = 0;
+    for (let m = i + 1; m < j; m++) {
+      const p = samples[m];
+      const px = (p[0] - a[0]) * sx;
+      const py = (p[1] - a[1]) * sy;
+      const dev = Math.abs(px * by - py * bx) / L;
+      if (dev > d) {
+        d = dev;
+        k = m;
+      }
+    }
+    return { i, j, k, d };
+  };
+
+  const spans: DpSpan[] = [measure(0, samples.length - 1)];
+  let count = 2; // endpoints
+  while (count < maxCount) {
+    let wi = 0;
+    for (let s = 1; s < spans.length; s++) {
+      if (spans[s].d > spans[wi].d) wi = s;
+    }
+    const w = spans[wi];
+    if (w.k < 0 || w.d <= maxDriftFt) break;
+    spans.splice(wi, 1, measure(w.i, w.k), measure(w.k, w.j));
+    count++;
+  }
+
+  const indices = spans
+    .map((s) => s.i)
+    .concat(samples.length - 1)
+    .sort((a, b) => a - b);
+  return {
+    beacons: indices.map((i) => [samples[i][0], samples[i][1]] as LonLat),
+    samples,
+    indices,
+  };
+}
+
+/** Drop-in TuneResult wrapper for placeBeaconsDP, so Plan/storage/Navigate
+ *  can treat corner-first placement exactly like an autotune result. */
+export function tuneDP(
+  coords: readonly LonLat[],
+  maxDriftFt: number,
+  opts: { stepFt?: number; maxCount?: number } = {},
+): TuneResult {
+  const result = placeBeaconsDP(coords, {
+    stepFt: opts.stepFt,
+    maxDriftFt,
+    maxCount: opts.maxCount,
+  });
+  return {
+    method: "dp",
+    angleDeg: 0,
+    maxChordFt: null,
+    minSpacingFt: null,
+    driftFt: chordDriftFt(result.samples, result.indices),
+    beaconCount: result.beacons.length,
+    result,
+  };
 }
 
 // --------------------------------------------------------------------------- //

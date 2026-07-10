@@ -2,10 +2,10 @@
  * Spatial audio guidance engine.
  *
  *     [ToneBuffer] -> [Source] -> [Panner] -> [DistGain] -> [AccGain] -> [Gate] -> [Master] -> dest
- *                                    ^           ^            ^           ^
- *                                    |           |            |           |
- *                              lateral cue    distance    GPS-accuracy   on/off-axis
- *                                          attenuation    confidence       envelope
+ *                        ^           ^           ^            ^           ^
+ *                        |           |           |            |           |
+ *                  pitch = align   lateral    distance    GPS-accuracy  pulse rate
+ *                  (playbackRate)   cue      attenuation   confidence   (user setting)
  *
  * Two panner implementations are runtime-swappable for A/B testing:
  *
@@ -27,12 +27,16 @@
  * All numeric updates are smoothed with `setTargetAtTime` over ~150 ms so
  * frequent location/heading ticks don't pop or zip.
  *
- * Two modes:
- *   - "continuous" (default): always-on tone, gain modulated by alignment.
- *   - "rhythmic"  : tone gated into pulses; period shrinks as you face
- *                   directly at the beacon, and within ~14 deg of on-axis
- *                   the gate stays fully open (continuous tone) so the
- *                   user has an unambiguous "you're facing it" cue.
+ * ALIGNMENT is encoded as PITCH (the looping beacon's playbackRate): facing
+ * the beacon plays it up ~an octave, facing away drops it down. This is the
+ * primary "am I pointed at it?" cue and also disambiguates front/back (which
+ * the stereo pan axis collapses). Pitch is fully decoupled from the pulse
+ * rate below.
+ *
+ * Two modes (both carry alignment via pitch):
+ *   - "continuous" (default): always-on, unbroken tone.
+ *   - "rhythmic"  : tone gated into pulses at a USER-CHOSEN rate (a
+ *                   listenability preference), independent of alignment.
  */
 
 import type { LonLat } from "./beacon";
@@ -46,10 +50,30 @@ const REF_DIST_M = 20;
 const DIST_ROLLOFF = 0.3;
 const DIST_GAIN_FLOOR = 0.4;
 
-// At >= this alignment (cos of off-axis angle) the rhythmic gate stops
-// pulsing and holds open: the user gets a continuous tone meaning "you
-// are facing the beacon". 0.97 ~= within 14 deg of dead-on.
-const ALIGN_CONTINUOUS_THRESHOLD = 0.97;
+// Alignment -> pitch (playbackRate of the looping beacon buffer). Facing
+// away plays it down, dead-on plays it up. ~0.8..1.6 spans roughly an
+// octave: clearly perceptible without getting chipmunky. Decoupled from
+// the pulse rate, which is a separate user listenability setting.
+const PITCH_OFF_AXIS = 0.8;   // playbackRate at alignment 0 (facing away)
+const PITCH_ON_AXIS = 1.6;    // playbackRate at alignment 1 (dead-on)
+
+// Rhythmic-mode pulse rate: user-controlled, NOT tied to alignment. Clamped
+// to a sane audible band. Slower = more listenable.
+const PULSE_HZ_MIN = 0.5;     // 1 pulse / 2 s (slowest, most listenable)
+const PULSE_HZ_MAX = 4.0;     // 4 pulses / s (fastest)
+const DEFAULT_PULSE_HZ = 1.5;
+
+/** Map alignment (0 = facing away, 1 = dead-on) to a playback-rate pitch. */
+export function alignmentToPitch(alignment: number): number {
+  const a = Math.max(0, Math.min(1, alignment));
+  return PITCH_OFF_AXIS + (PITCH_ON_AXIS - PITCH_OFF_AXIS) * a;
+}
+
+/** Clamp a requested pulse rate (pulses/sec) to the supported band. */
+export function clampPulseHz(hz: number): number {
+  if (!Number.isFinite(hz)) return DEFAULT_PULSE_HZ;
+  return Math.max(PULSE_HZ_MIN, Math.min(PULSE_HZ_MAX, hz));
+}
 
 // GPS-accuracy attenuation. <= ACC_FULL_M: full gain (GPS is roughly the
 // arrival-radius scale, so audio cues are trustworthy). >= ACC_MUTE_M:
@@ -89,6 +113,8 @@ export interface AudioEngineOptions {
   panMode?: PanMode;
   beaconSound?: BeaconSound;
   masterGain?: number;
+  /** Rhythmic-mode pulse rate in pulses/sec (listenability preference). */
+  pulseHz?: number;
 }
 
 export class AudioEngine {
@@ -108,6 +134,7 @@ export class AudioEngine {
   private panMode: PanMode;
   private beaconSound: BeaconSound;
   private gateMasterGain = 1;
+  private pulseHz = DEFAULT_PULSE_HZ;   // user listenability setting
   private rhythmTimer: number | null = null;
   private alignment = 0;       // 0 = pointing wrong way, 1 = on-axis
   private lastPos: LonLat | null = null;
@@ -120,6 +147,7 @@ export class AudioEngine {
     this.panMode = opts.panMode ?? "stereo";
     this.beaconSound = opts.beaconSound ?? "tone";
     this.gateMasterGain = opts.masterGain ?? 0.85;
+    this.pulseHz = clampPulseHz(opts.pulseHz ?? DEFAULT_PULSE_HZ);
   }
 
   /** Lazy-initialize the AudioContext. MUST be called from a user gesture. */
@@ -169,6 +197,7 @@ export class AudioEngine {
     this.toneSrc = this.ctx.createBufferSource();
     this.toneSrc.buffer = this.toneBuf;
     this.toneSrc.loop = true;
+    this.toneSrc.playbackRate.value = alignmentToPitch(this.alignment);
     if (!this.panner) return;
     this.toneSrc.connect(this.panner);
     this.toneSrc.start();
@@ -249,8 +278,7 @@ export class AudioEngine {
     setSmooth(this.distanceGain.gain, dg, t);
 
     // Alignment in [0, 1]: 1 = facing the beacon, 0 = facing exactly
-    // away. Drives the gate (continuous mode volume, rhythmic mode
-    // pulse rate).
+    // away. Drives the beacon PITCH (higher = on-target) in both modes.
     this.alignment = Math.max(0, Math.cos(offRad));
     this.applyAlignment(this.alignment);
   }
@@ -261,6 +289,20 @@ export class AudioEngine {
     this.mode = mode;
     this.stopRhythmScheduler();
     this.applyAlignment(this.alignment);
+  }
+
+  /**
+   * Set the rhythmic-mode pulse rate (pulses/sec). A user listenability
+   * preference, fully decoupled from alignment; slower is more listenable.
+   * Clamped to the supported band. Restarts the scheduler so the new rate
+   * is heard immediately.
+   */
+  setPulseRate(hz: number): void {
+    this.pulseHz = clampPulseHz(hz);
+    if (this.running && this.mode === "rhythmic") {
+      this.stopRhythmScheduler();
+      this.ensureRhythmScheduler();
+    }
   }
 
   /**
@@ -283,6 +325,7 @@ export class AudioEngine {
       this.toneSrc = this.ctx.createBufferSource();
       this.toneSrc.buffer = this.toneBuf;
       this.toneSrc.loop = true;
+      this.toneSrc.playbackRate.value = alignmentToPitch(this.alignment);
       this.toneSrc.connect(this.panner);
       this.toneSrc.start();
     }
@@ -385,21 +428,19 @@ export class AudioEngine {
   private applyAlignment(a: number): void {
     if (!this.gate || !this.ctx || !this.running) return;
     const t = this.ctx.currentTime;
+
+    // Alignment is carried by PITCH in both modes: higher = more on-target.
+    if (this.toneSrc) {
+      setSmooth(this.toneSrc.playbackRate, alignmentToPitch(a), t);
+    }
+
     if (this.mode === "continuous") {
+      // Steady, unbroken tone. Loudness is left to the distance / GPS-accuracy
+      // stages; alignment is entirely in the pitch above.
       this.stopRhythmScheduler();
-      // Map alignment 0 -> floor (0.25), 1 -> 1. Linear is fine perceptually
-      // because we're driving the *envelope*, not the spectral content.
-      const target = 0.25 + 0.75 * a;
-      setSmooth(this.gate.gain, target, t, SMOOTH_TC);
-    } else if (a >= ALIGN_CONTINUOUS_THRESHOLD) {
-      // Inside the on-axis cone: drop the pulses and hold the gate open
-      // so the user hears an unbroken tone -- the "you're facing it" cue.
-      this.stopRhythmScheduler();
-      this.gate.gain.cancelScheduledValues(t);
       setSmooth(this.gate.gain, 1, t, SMOOTH_TC);
     } else {
-      // Off-axis: pulse rate scales with alignment. Make sure a scheduler
-      // is running.
+      // Rhythmic: pulse at the user's chosen rate, regardless of alignment.
       this.ensureRhythmScheduler();
     }
   }
@@ -410,21 +451,11 @@ export class AudioEngine {
       if (!this.ctx || !this.gate || !this.running || this.mode !== "rhythmic") {
         return;
       }
-      // If we've slipped into the on-axis cone since the last tick, hand
-      // off to applyAlignment which will hold the gate open.
-      if (this.alignment >= ALIGN_CONTINUOUS_THRESHOLD) {
-        this.rhythmTimer = null;
-        this.applyAlignment(this.alignment);
-        return;
-      }
-      // Period: 1000 ms at off-axis -> 180 ms just below the continuous
-      // threshold. Curve is non-linear so the speed-up accelerates as
-      // the user gets close to dead-on.
-      const a = this.alignment;
-      const period = 1.0 - 0.82 * Math.pow(a, 0.6);
-      // Pulse width grows with alignment so the duty cycle visibly
-      // climbs toward "always on" before flipping fully continuous.
-      const pulse = 0.06 + 0.18 * a;
+      // Pulse period is the user's listenability setting -- constant, and
+      // independent of alignment (that's carried by pitch). Read pulseHz each
+      // tick so a live slider change is picked up on the next pulse.
+      const period = 1 / this.pulseHz;              // seconds
+      const pulse = Math.min(0.15, period * 0.4);   // on-time
       const t0 = this.ctx.currentTime + 0.01;
       const g = this.gate.gain;
       g.cancelScheduledValues(t0);

@@ -1,0 +1,92 @@
+{
+  "name": "central__Central_Park_S_N_T_5__p07-p10",
+  "park": "central_park",
+  "targetCount": 4,
+  "dp": {
+    "beaconCount": 4,
+    "driftFt": 78.22185329472653,
+    "beacons": [
+      [
+        -73.973322,
+        40.767979
+      ],
+      [
+        -73.97296600025716,
+        40.77134898302733
+      ],
+      [
+        -73.97252730213252,
+        40.77244441276832
+      ],
+      [
+        -73.973416,
+        40.772734
+      ]
+    ]
+  },
+  "greedy": {
+    "beaconCount": 4,
+    "angleDeg": 0.5,
+    "minSpacingFt": 820,
+    "driftFt": 45.729057026300694,
+    "beacons": [
+      [
+        -73.973322,
+        40.767979
+      ],
+      [
+        -73.9729465340889,
+        40.77022324809635
+      ],
+      [
+        -73.97264903082575,
+        40.77250377429157
+      ],
+      [
+        -73.973416,
+        40.772734
+      ]
+    ]
+  },
+  "metrics": {
+    "targetCount": 4,
+    "exactMatch": true,
+    "dpOrderedMeanFt": 218.65065483891632,
+    "dpOrderedMaxFt": 600.501020830094,
+    "nnRussToDpMeanFt": 218.65065483891632,
+    "nnRussToDpMaxFt": 600.501020830094,
+    "orderedMeanFt": 125.44528463246628,
+    "orderedMaxFt": 301.3457316866944,
+    "nnRussToNewMeanFt": 125.44528463246628,
+    "nnRussToNewMaxFt": 301.3457316866944,
+    "nnRussToOldMeanFt": 75.74526060604782,
+    "nnRussToOldMaxFt": 263.77229570449293,
+    "russOffRouteMaxFt": 257.88169490836145
+  },
+  "russWaypoints": [
+    {
+      "lat": 40.767979,
+      "lon": -73.973329,
+      "name": "Waypoint",
+      "description": ""
+    },
+    {
+      "lat": 40.769703,
+      "lon": -73.972986,
+      "name": "Waypoint",
+      "description": ""
+    },
+    {
+      "lat": 40.772303,
+      "lon": -73.971591,
+      "name": "Waypoint",
+      "description": ""
+    },
+    {
+      "lat": 40.772757,
+      "lon": -73.973415,
+      "name": "Waypoint",
+      "description": ""
+    }
+  ]
+}
