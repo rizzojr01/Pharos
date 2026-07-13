@@ -13,6 +13,11 @@
     "verbatimModuleSyntax": false,
     "skipLibCheck": true,
     "allowSyntheticDefaultImports": true,
+    // routing.ts imports "./beacon.ts" with an explicit extension so the
+    // node-run tools/ scripts (--experimental-strip-types) can resolve it.
+    // Vite never uses tsc to emit, so noEmit is accurate here.
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "types": ["node", "svelte", "vite/client"]

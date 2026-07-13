@@ -16,7 +16,13 @@
  * them directly from the (WKWebView) browser context.
  */
 
-import type { LonLat } from "./beacon";
+// Explicit .ts extension: this module is also imported by the node-run
+// tools/ scripts (--experimental-strip-types), whose ESM loader needs it.
+import {
+  polylineLengthFt,
+  resamplePolyline,
+  type LonLat,
+} from "./beacon.ts";
 
 export type Profile =
   | "auto"
@@ -30,6 +36,13 @@ export type Profile =
 interface OsrmEndpoint {
   kind: "osrm";
   url: string;
+  /** Request alternatives and pick the geometrically smoothest candidate
+   *  (see pickSmoothestRoute). OSRM's turn-penalized profile only prices
+   *  turns at junctions -- curvature inside a way is invisible to it -- so
+   *  the smoothest candidate (e.g. Central Park's bridle path over the
+   *  wiggly reservoir track) often ranks second. Measuring the returned
+   *  geometries client-side closes that gap. */
+  pickSmoothest?: boolean;
 }
 
 interface ValhallaEndpoint {
@@ -61,7 +74,7 @@ const PROFILES: Record<Profile, Endpoint[]> = {
     { kind: "valhalla", url: VALHALLA, costing: "pedestrian" },
   ],
   "pedestrian-smooth": [
-    { kind: "osrm", url: OSRM_FOOT_SMOOTH },
+    { kind: "osrm", url: OSRM_FOOT_SMOOTH, pickSmoothest: true },
     // graceful degradation: an ordinary walking route beats no route
     { kind: "osrm", url: OSRM_FOOT_PHAROS },
     { kind: "osrm", url: OSRM_FOOT },
@@ -105,6 +118,69 @@ async function fetchWithTimeout(
   }
 }
 
+/** Bend severity: direction changes measured over a +-3-sample (60 ft)
+ *  window on the 20 ft-resampled polyline. Each deduplicated bend sharper
+ *  than 30 degrees contributes (peakAngle/90)^2, so one right angle costs 1
+ *  and a gentle 45-degree kink 0.25. Distinguishes "one hard corner" from
+ *  "several mild bends" where a flat count cannot. */
+function bendSeverity(coords: readonly LonLat[], threshDeg = 30): number {
+  const s = resamplePolyline(coords, 20);
+  const w = 3;
+  const angles: number[] = [];
+  for (let m = w; m < s.length - w; m++) {
+    const a = s[m - w];
+    const p = s[m];
+    const b = s[m + w];
+    const sx = Math.cos((p[1] * Math.PI) / 180);
+    const ux = (p[0] - a[0]) * sx;
+    const uy = p[1] - a[1];
+    const vx = (b[0] - p[0]) * sx;
+    const vy = b[1] - p[1];
+    const lu = Math.hypot(ux, uy);
+    const lv = Math.hypot(vx, vy);
+    if (lu === 0 || lv === 0) {
+      angles.push(0);
+      continue;
+    }
+    const cos = Math.min(1, Math.max(-1, (ux * vx + uy * vy) / (lu * lv)));
+    angles.push((Math.acos(cos) * 180) / Math.PI);
+  }
+  let severity = 0;
+  let last = -10;
+  for (let i = 0; i < angles.length; i++) {
+    if (angles[i] > threshDeg && i - last > 6) {
+      const peak = Math.max(...angles.slice(Math.max(0, i - 3), i + 4));
+      severity += (peak / 90) ** 2;
+      last = i;
+    }
+  }
+  return severity;
+}
+
+/** Among route candidates within +10% of the shortest, pick the lowest bend
+ *  severity; near-ties (<0.05) go to the shorter route. Exported for tests. */
+export function pickSmoothestRoute(
+  candidates: ReadonlyArray<readonly LonLat[]>,
+): number {
+  if (candidates.length <= 1) return 0;
+  const lens = candidates.map((c) => polylineLengthFt(c));
+  const cap = Math.min(...lens) * 1.1;
+  let best = -1;
+  let bestSev = Infinity;
+  candidates.forEach((c, i) => {
+    if (lens[i] > cap) return;
+    const sev = bendSeverity(c);
+    if (
+      sev < bestSev - 0.05 ||
+      (Math.abs(sev - bestSev) <= 0.05 && best >= 0 && lens[i] < lens[best])
+    ) {
+      best = i;
+      bestSev = Math.min(sev, bestSev);
+    }
+  });
+  return best < 0 ? 0 : best;
+}
+
 async function fetchOsrm(
   endpoint: OsrmEndpoint,
   start: LonLat,
@@ -112,7 +188,8 @@ async function fetchOsrm(
 ): Promise<RouteResult> {
   const url =
     `${endpoint.url}/${start[0]},${start[1]};${end[0]},${end[1]}` +
-    `?overview=full&geometries=geojson`;
+    `?overview=full&geometries=geojson` +
+    (endpoint.pickSmoothest ? `&alternatives=3` : "");
   const resp = await fetchWithTimeout(url);
   if (!resp.ok) {
     throw new RoutingError(`OSRM HTTP ${resp.status}`);
@@ -121,12 +198,13 @@ async function fetchOsrm(
   if (data.code !== "Ok" || !data.routes?.length) {
     throw new RoutingError(`OSRM error: ${data.message ?? data.code}`);
   }
-  const route = data.routes[0];
-  const coords: LonLat[] = (route.geometry.coordinates as number[][]).map(
-    (c) => [c[0], c[1]] as LonLat,
+  const all: LonLat[][] = data.routes.map((r: any) =>
+    (r.geometry.coordinates as number[][]).map((c) => [c[0], c[1]] as LonLat),
   );
+  const idx = endpoint.pickSmoothest ? pickSmoothestRoute(all) : 0;
+  const route = data.routes[idx];
   return {
-    coords,
+    coords: all[idx],
     backend: "osrm-foot/bike",
     distanceFt:
       typeof route.distance === "number" ? route.distance * 3.28084 : null,
