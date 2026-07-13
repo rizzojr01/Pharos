@@ -94,6 +94,8 @@
     "dpTurnOrderedMaxFt": 827.292064641912,
     "nnRussToDpTurnMeanFt": 196.0768838761352,
     "nnRussToDpTurnMaxFt": 596.6700675201857,
+    "nnRussToDpSmoothMeanFt": 120.12238144591235,
+    "nnRussToDpSmoothMaxFt": 459.6875201999363,
     "orderedMeanFt": 238.639165770232,
     "orderedMaxFt": 774.9902438643437,
     "nnRussToNewMeanFt": 196.0768838761352,
