@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Geolocation } from "@capacitor/geolocation";
 
-  import { autotune, polylineLengthFt, tuneDP, type LonLat } from "./lib/beacon";
+  import { polylineLengthFt, tuneDP, type LonLat } from "./lib/beacon";
   import { fetchRoute, geocode, type GeocodeResult } from "./lib/routing";
   import { fetchCrossings } from "./lib/crossings";
   import { fetchSurfaces, summarizeSurface } from "./lib/surface";
@@ -41,7 +41,6 @@
 
   let driftFt = $state(5);
   let stepFt = $state(20);
-  let placement = $state<"greedy" | "dp">("greedy");
   let routePref = $state<"shortest" | "smoothest">("shortest");
 
   let busy = $state(false);
@@ -172,12 +171,11 @@
       );
       // Run beacon placement and the OSM Overpass queries in parallel; the
       // crossing and surface fetches are best-effort and never block routing.
+      // Corner-first (DP) placement: anchors beacons at the sharpest turns
+      // first and needs fewer beacons than the greedy walk at the same drift
+      // budget, so it's the only placement mode.
       const [tune, crossings, surface] = await Promise.all([
-        Promise.resolve(
-          placement === "dp"
-            ? tuneDP(route.coords, driftFt, { stepFt })
-            : autotune(route.coords, driftFt, { stepFt }),
-        ),
+        Promise.resolve(tuneDP(route.coords, driftFt, { stepFt })),
         fetchCrossings(route.coords).catch(() => []),
         fetchSurfaces(route.coords).catch(() => []),
       ]);
@@ -350,18 +348,9 @@
       junctions -- easier to follow with audio guidance.
     </p>
 
-    <span id="placement-label" class="label">Beacon placement</span>
-    <div class="tabs" role="tablist" aria-labelledby="placement-label">
-      <button type="button" role="tab" aria-selected={placement === "greedy"}
-              onclick={() => (placement = "greedy")}>Fewest beacons</button>
-      <button type="button" role="tab" aria-selected={placement === "dp"}
-              onclick={() => (placement = "dp")}>Corner-first</button>
-    </div>
     <p class="muted small">
-      Fewest beacons meets the drift budget with the longest straight chords.
-      Corner-first anchors beacons at the sharpest turns first (Douglas-Peucker)
-      -- beacons land on corners where you change heading, sometimes a few more
-      of them.
+      Beacons anchor at the sharpest turns first (corner-first), so audio cues
+      land where you change heading.
     </p>
   </fieldset>
 
