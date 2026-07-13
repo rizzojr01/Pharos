@@ -25,7 +25,9 @@
  *   segment_beacons_output.txt     human-readable per-segment list + summary
  *
  * Requires network egress to the OSM routing backends used by routing.ts:
- *   routing.openstreetmap.de   (OSRM foot, primary)
+ *   pharos-osrm.fly.dev        (self-hosted distance-true OSRM foot, primary;
+ *                               override with OSRM_FOOT_URL for local Docker)
+ *   routing.openstreetmap.de   (OSRM foot, fallback)
  *   valhalla1.openstreetmap.de (Valhalla pedestrian, fallback)
  *
  * Usage:

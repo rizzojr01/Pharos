@@ -1,0 +1,2 @@
+# Only the processed graph ships; the raw extract stays local.
+data/nyc.osm.pbf

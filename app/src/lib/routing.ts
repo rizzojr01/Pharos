@@ -5,10 +5,15 @@
  * ordered fallback chain so that one dead public server doesn't block the
  * whole pipeline.
  *
- * `routing.openstreetmap.de` (FOSSGIS-hosted OSRM) returns
- * `Access-Control-Allow-Origin: *` so we can call it directly from the
- * browser. If that ever changes, swap in a one-line serverless proxy
- * without touching this module's public interface.
+ * Pedestrian routing goes to our self-hosted OSRM first (stock foot profile
+ * with `weight_name = 'distance'` — see osrm/README.md). The public FOSSGIS
+ * profile penalizes unpaved surfaces, which steered routes off paths like
+ * Central Park's reservoir running track even when they were shorter AND
+ * faster; ours returns the shortest mapped footpath. FOSSGIS + Valhalla
+ * remain as fallbacks so a dead Fly machine doesn't break the app.
+ *
+ * All endpoints return `Access-Control-Allow-Origin: *`, so we can call
+ * them directly from the (WKWebView) browser context.
  */
 
 import type { LonLat } from "./beacon";
@@ -28,6 +33,11 @@ interface ValhallaEndpoint {
 
 type Endpoint = OsrmEndpoint | ValhallaEndpoint;
 
+/** Self-hosted distance-true foot router (osrm/README.md). Overridable via
+ *  OSRM_FOOT_URL so the offline tools can target a local Docker instance. */
+const OSRM_FOOT_PHAROS =
+  (typeof process !== "undefined" && process.env?.OSRM_FOOT_URL) ||
+  "https://pharos-osrm.fly.dev/route/v1/foot";
 const OSRM_FOOT = "https://routing.openstreetmap.de/routed-foot/route/v1/foot";
 const OSRM_BIKE = "https://routing.openstreetmap.de/routed-bike/route/v1/bike";
 const OSRM_CAR = "https://router.project-osrm.org/route/v1/driving";
@@ -36,6 +46,7 @@ const VALHALLA = "https://valhalla1.openstreetmap.de/route";
 const PROFILES: Record<Profile, Endpoint[]> = {
   auto: [{ kind: "osrm", url: OSRM_CAR }],
   pedestrian: [
+    { kind: "osrm", url: OSRM_FOOT_PHAROS },
     { kind: "osrm", url: OSRM_FOOT },
     { kind: "valhalla", url: VALHALLA, costing: "pedestrian" },
   ],

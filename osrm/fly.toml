@@ -1,0 +1,26 @@
+# Fly.io config for the Pharos self-hosted OSRM foot router.
+#
+# First-time setup (from osrm/):
+#   fly auth login
+#   fly launch --copy-config --no-deploy   # creates the app, keeps this file
+#   fly deploy
+#
+# Machines auto-suspend when idle and resume on the next request (~1s),
+# so an idle router costs ~nothing.
+app = "pharos-osrm"
+primary_region = "ewr" # Newark — closest to NYC users
+
+[build]
+  dockerfile = "Dockerfile"
+
+[http_service]
+  internal_port = 5000
+  force_https = true
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  min_machines_running = 0
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory = "1gb"
