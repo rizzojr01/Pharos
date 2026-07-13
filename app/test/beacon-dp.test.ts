@@ -84,6 +84,65 @@ describe("placeBeaconsDP", () => {
   });
 });
 
+describe("placeBeaconsDP turnGain", () => {
+  /** Path built in local feet then projected to lon/lat: an eastward line
+   *  with (a) a long smooth arc bowing 150 ft south (big deviation, ~8-degree
+   *  bends at the 20 ft step) and (b) a short square jog 80 ft north (small
+   *  deviation, 90-degree corners). Classic DP must spend a lone interior
+   *  beacon on the arc apex; turn-weighted DP must spend it on the jog. */
+  const FT_PER_DEG_LAT = 364_000;
+  const FT_PER_DEG_LON = 364_000 * Math.cos((40.77 * Math.PI) / 180);
+  const pt = (xFt: number, yFt: number): LonLat => [
+    -73.97 + xFt / FT_PER_DEG_LON,
+    40.77 + yFt / FT_PER_DEG_LAT,
+  ];
+  const ARC_THEN_JOG: LonLat[] = [
+    // shallow parabolic arc over 800 ft, bowing 150 ft south: big deviation,
+    // ~13-degree direction change at the apex over the +-60 ft angle window
+    ...Array.from({ length: 21 }, (_, i) => {
+      const x = 40 * i;
+      const t = (2 * x) / 800 - 1;
+      return pt(x, -150 * (1 - t * t));
+    }),
+    pt(1200, 0), // straight run
+    // square jog: 80 ft north, 80 ft east, back south -- two 90-degree corners
+    pt(1200, 80),
+    pt(1280, 80),
+    pt(1280, 0),
+    pt(1600, 0), // straight to end
+  ];
+  const JOG: LonLat = pt(1240, 80);
+
+  it("is identical to classic DP at turnGain 0 / unset", () => {
+    const a = placeBeaconsDP(ARC_THEN_JOG, { maxCount: 4 });
+    const b = placeBeaconsDP(ARC_THEN_JOG, { maxCount: 4, turnGain: 0 });
+    expect(b.indices).toEqual(a.indices);
+  });
+
+  it("redirects a scarce beacon from the arc to the sharp corner", () => {
+    const plain = placeBeaconsDP(ARC_THEN_JOG, { maxCount: 3 });
+    const turn = placeBeaconsDP(ARC_THEN_JOG, { maxCount: 3, turnGain: 2 });
+    const distToJog = (r: typeof plain) =>
+      Math.min(...r.beacons.map((b) => haversineFt(b, JOG)));
+    // Classic DP parks the interior beacon on the arc, far from the jog.
+    expect(distToJog(plain)).toBeGreaterThan(150);
+    // Turn-weighted DP marks the corner (within a couple resample steps).
+    expect(distToJog(turn)).toBeLessThan(60);
+  });
+
+  it("still honors the raw-drift budget when uncapped", () => {
+    const r = placeBeaconsDP(ARC_THEN_JOG, { maxDriftFt: 5, turnGain: 2 });
+    expect(chordDriftFt(r.samples, r.indices)).toBeLessThanOrEqual(5);
+  });
+
+  it("keeps the exact-count contract", () => {
+    for (const n of [2, 3, 4, 5, 6]) {
+      const r = placeBeaconsDP(ARC_THEN_JOG, { maxCount: n, turnGain: 2 });
+      expect(r.beacons).toHaveLength(n);
+    }
+  });
+});
+
 describe("tuneDP", () => {
   it("returns a TuneResult-compatible shape with consistent drift", () => {
     const t = tuneDP(ZIGZAG, 5, { stepFt: 20 });

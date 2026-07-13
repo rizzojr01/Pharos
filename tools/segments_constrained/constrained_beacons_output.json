@@ -5,23 +5,23 @@
     "targetCount": 5,
     "dp": {
       "beaconCount": 5,
-      "driftFt": 302.8025679573481,
+      "driftFt": 111.86802027429314,
       "beacons": [
         [
           -73.962108,
           40.788893
         ],
         [
-          -73.96412986439908,
-          40.78939737017976
+          -73.96580219710278,
+          40.78800364585229
         ],
         [
-          -73.96667850918254,
-          40.78792055159868
+          -73.96671761658943,
+          40.785334284800754
         ],
         [
-          -73.9678491058296,
-          40.78374165303438
+          -73.96364795477447,
+          40.78355241079075
         ],
         [
           -73.962716,
@@ -31,25 +31,25 @@
     },
     "greedy": {
       "beaconCount": 5,
-      "angleDeg": 22.5,
-      "minSpacingFt": 840,
-      "driftFt": 255.03952680941921,
+      "angleDeg": 1.5,
+      "minSpacingFt": 1080,
+      "driftFt": 68.95599274727563,
       "beacons": [
         [
           -73.962108,
           40.788893
         ],
         [
-          -73.96525346297891,
-          40.78864556333101
+          -73.96585207629904,
+          40.78796409599862
         ],
         [
-          -73.96734801667587,
-          40.78564788734067
+          -73.96666901342466,
+          40.785067206316604
         ],
         [
-          -73.96680166377044,
-          40.78269426951266
+          -73.96335682387374,
+          40.7832394703732
         ],
         [
           -73.962716,
@@ -60,17 +60,21 @@
     "metrics": {
       "targetCount": 5,
       "exactMatch": true,
-      "dpOrderedMeanFt": 319.1870307290733,
-      "dpOrderedMaxFt": 552.6514181781403,
-      "nnRussToDpMeanFt": 277.007951840262,
-      "nnRussToDpMaxFt": 545.6555981783993,
-      "orderedMeanFt": 267.7116120082983,
-      "orderedMaxFt": 837.9446337146627,
-      "nnRussToNewMeanFt": 157.92947495322463,
-      "nnRussToNewMaxFt": 356.50885385278167,
-      "nnRussToOldMeanFt": 61.7530177205324,
-      "nnRussToOldMaxFt": 133.1104993883453,
-      "russOffRouteMaxFt": 130.75592909712813
+      "dpOrderedMeanFt": 325.29795281392865,
+      "dpOrderedMaxFt": 1007.8797348367046,
+      "nnRussToDpMeanFt": 148.89411209175384,
+      "nnRussToDpMaxFt": 471.85878221986513,
+      "dpTurnOrderedMeanFt": 191.2466481071539,
+      "dpTurnOrderedMaxFt": 459.80244860930884,
+      "nnRussToDpTurnMeanFt": 162.71902802225355,
+      "nnRussToDpTurnMaxFt": 459.80244860930884,
+      "orderedMeanFt": 374.63485284441106,
+      "orderedMaxFt": 1137.34353334369,
+      "nnRussToNewMeanFt": 154.7737419779475,
+      "nnRussToNewMaxFt": 570.0322279164359,
+      "nnRussToOldMeanFt": 59.25876634179921,
+      "nnRussToOldMaxFt": 177.63393000904586,
+      "russOffRouteMaxFt": 172.69466901812697
     }
   },
   {
@@ -79,19 +83,19 @@
     "targetCount": 4,
     "dp": {
       "beaconCount": 4,
-      "driftFt": 282.49280610686486,
+      "driftFt": 159.17890812867202,
       "beacons": [
         [
           -73.966819,
           40.784977
         ],
         [
-          -73.9673774968539,
-          40.787083335770255
+          -73.9654621327286,
+          40.788196432823874
         ],
         [
-          -73.96419333165505,
-          40.78937652401954
+          -73.96108131931292,
+          40.78906366961833
         ],
         [
           -73.957316,
@@ -101,21 +105,21 @@
     },
     "greedy": {
       "beaconCount": 4,
-      "angleDeg": 13.5,
-      "minSpacingFt": 880,
-      "driftFt": 253.25451638925804,
+      "angleDeg": 12.5,
+      "minSpacingFt": 970,
+      "driftFt": 111.87997853901058,
       "beacons": [
         [
           -73.966819,
           40.784977
         ],
         [
-          -73.96643433757795,
-          40.78811288705876
+          -73.96575442645427,
+          40.78803631481191
         ],
         [
-          -73.96045544877207,
-          40.78969771843213
+          -73.9602496238398,
+          40.78900336746565
         ],
         [
           -73.957316,
@@ -126,17 +130,21 @@
     "metrics": {
       "targetCount": 4,
       "exactMatch": true,
-      "dpOrderedMeanFt": 1141.1992011547627,
-      "dpOrderedMaxFt": 2274.546261984893,
+      "dpOrderedMeanFt": 1037.2346534114256,
+      "dpOrderedMaxFt": 2405.083333022984,
       "nnRussToDpMeanFt": 806.2704233523564,
       "nnRussToDpMaxFt": 1608.905224606759,
-      "orderedMeanFt": 1097.151862046531,
-      "orderedMaxFt": 2474.62252233241,
+      "dpTurnOrderedMeanFt": 1028.7274863578264,
+      "dpTurnOrderedMaxFt": 2401.4455616504956,
+      "nnRussToDpTurnMeanFt": 806.2704233523564,
+      "nnRussToDpTurnMaxFt": 1608.905224606759,
+      "orderedMeanFt": 1007.8184939422308,
+      "orderedMaxFt": 2376.865818192576,
       "nnRussToNewMeanFt": 806.2704233523564,
       "nnRussToNewMaxFt": 1608.905224606759,
-      "nnRussToOldMeanFt": 797.8434493679779,
-      "nnRussToOldMaxFt": 1608.905224606759,
-      "russOffRouteMaxFt": 1608.9088758036849
+      "nnRussToOldMeanFt": 793.8934192174654,
+      "nnRussToOldMaxFt": 1583.1475329356624,
+      "russOffRouteMaxFt": 1583.1659847723067
     }
   },
   {
@@ -145,31 +153,31 @@
     "targetCount": 7,
     "dp": {
       "beaconCount": 7,
-      "driftFt": 136.62693161632936,
+      "driftFt": 89.4187419340041,
       "beacons": [
         [
           -73.962108,
           40.788893
         ],
         [
-          -73.96201161149195,
-          40.789203652872985
+          -73.963994307572,
+          40.78828589717196
         ],
         [
-          -73.96419117424335,
-          40.78938359553565
+          -73.96525862967829,
+          40.788269050274984
         ],
         [
-          -73.96706851187794,
-          40.787525526032866
+          -73.96606707294026,
+          40.78774409136837
         ],
         [
-          -73.9675457733891,
-          40.786559781701676
+          -73.96765617914367,
+          40.783540165472694
         ],
         [
-          -73.96768587102875,
-          40.782703928819956
+          -73.96788374031547,
+          40.782159650725525
         ],
         [
           -73.969095,
@@ -179,33 +187,33 @@
     },
     "greedy": {
       "beaconCount": 7,
-      "angleDeg": 4,
-      "minSpacingFt": 540,
-      "driftFt": 115.9693872786498,
+      "angleDeg": 3.5,
+      "minSpacingFt": 530,
+      "driftFt": 59.71345739970546,
       "beacons": [
         [
           -73.962108,
           40.788893
         ],
         [
-          -73.96412986439908,
-          40.78939737017976
+          -73.9639847446442,
+          40.78845020565892
         ],
         [
-          -73.9663741727817,
-          40.78815506444169
+          -73.96585207629904,
+          40.78796409599862
         ],
         [
-          -73.96752822680803,
-          40.786668600782576
+          -73.9672035628121,
+          40.78427766130966
         ],
         [
-          -73.96711129040587,
-          40.78490583321322
+          -73.96770376556007,
+          40.78267705765464
         ],
         [
-          -73.96764317425347,
-          40.78329769747444
+          -73.9687768968897,
+          40.78090645567634
         ],
         [
           -73.969095,
@@ -216,16 +224,20 @@
     "metrics": {
       "targetCount": 7,
       "exactMatch": true,
-      "dpOrderedMeanFt": 696.2147822410207,
-      "dpOrderedMaxFt": 1288.2922490545307,
-      "nnRussToDpMeanFt": 279.8801226572349,
-      "nnRussToDpMaxFt": 611.7931204919454,
-      "orderedMeanFt": 432.5211628746185,
-      "orderedMaxFt": 703.734006430217,
-      "nnRussToNewMeanFt": 136.7566917226997,
-      "nnRussToNewMaxFt": 376.98276298121397,
-      "nnRussToOldMeanFt": 77.84874746035017,
-      "nnRussToOldMaxFt": 203.98189227574244,
+      "dpOrderedMeanFt": 380.81030177310515,
+      "dpOrderedMaxFt": 1022.5928791827619,
+      "nnRussToDpMeanFt": 227.932670027118,
+      "nnRussToDpMaxFt": 583.9616752729902,
+      "dpTurnOrderedMeanFt": 672.3805461998292,
+      "dpTurnOrderedMaxFt": 1554.5249312283493,
+      "nnRussToDpTurnMeanFt": 351.75828834174933,
+      "nnRussToDpTurnMaxFt": 984.3511484478063,
+      "orderedMeanFt": 280.35023667454396,
+      "orderedMaxFt": 599.2957739487075,
+      "nnRussToNewMeanFt": 236.47043632685805,
+      "nnRussToNewMaxFt": 599.2957739487075,
+      "nnRussToOldMeanFt": 73.82596832745195,
+      "nnRussToOldMaxFt": 205.61374350915187,
       "russOffRouteMaxFt": 196.84031947490854
     }
   },
@@ -302,6 +314,10 @@
       "dpOrderedMaxFt": 577.7691441103672,
       "nnRussToDpMeanFt": 150.46180219793382,
       "nnRussToDpMaxFt": 443.1326461049129,
+      "dpTurnOrderedMeanFt": 80.74965089124386,
+      "dpTurnOrderedMaxFt": 211.13532170593018,
+      "nnRussToDpTurnMeanFt": 80.74965089124386,
+      "nnRussToDpTurnMaxFt": 211.13532170593018,
       "orderedMeanFt": 107.310146532293,
       "orderedMaxFt": 306.58215412872045,
       "nnRussToNewMeanFt": 107.310146532293,
@@ -317,15 +333,11 @@
     "targetCount": 5,
     "dp": {
       "beaconCount": 5,
-      "driftFt": 89.29787693911993,
+      "driftFt": 104.32489887183647,
       "beacons": [
         [
           -73.955404,
           40.793401
-        ],
-        [
-          -73.95587950118747,
-          40.79364978069179
         ],
         [
           -73.95786196826167,
@@ -336,6 +348,10 @@
           40.79356192662099
         ],
         [
+          -73.96192519107082,
+          40.79256495594933
+        ],
+        [
           -73.962088,
           40.791681
         ]
@@ -343,25 +359,25 @@
     },
     "greedy": {
       "beaconCount": 5,
-      "angleDeg": 16.5,
+      "angleDeg": 12.5,
       "minSpacingFt": 290,
-      "driftFt": 93.7180769295812,
+      "driftFt": 94.16134706745153,
       "beacons": [
         [
           -73.955404,
           40.793401
         ],
         [
-          -73.96004250478912,
-          40.793497117659165
+          -73.95934954546337,
+          40.79333935145436
         ],
         [
-          -73.96117167375402,
-          40.79324406834807
+          -73.96098239750079,
+          40.79340906711496
         ],
         [
-          -73.9615618543422,
-          40.79229318056751
+          -73.9623110828531,
+          40.7917317366255
         ],
         [
           -73.962088,
@@ -372,15 +388,19 @@
     "metrics": {
       "targetCount": 5,
       "exactMatch": true,
-      "dpOrderedMeanFt": 438.4703066068165,
-      "dpOrderedMaxFt": 857.3010191014661,
+      "dpOrderedMeanFt": 340.23574286018896,
+      "dpOrderedMaxFt": 968.2095689681657,
       "nnRussToDpMeanFt": 232.11710239392536,
       "nnRussToDpMaxFt": 619.2985206474881,
-      "orderedMeanFt": 389.19164378753646,
-      "orderedMaxFt": 1001.2287645860965,
-      "nnRussToNewMeanFt": 349.01168799841287,
-      "nnRussToNewMaxFt": 856.434864812042,
-      "nnRussToOldMeanFt": 211.10625117417808,
+      "dpTurnOrderedMeanFt": 422.68010984523187,
+      "dpTurnOrderedMaxFt": 1026.0406937166429,
+      "nnRussToDpTurnMeanFt": 391.0817918516126,
+      "nnRussToDpTurnMaxFt": 948.3204650385707,
+      "orderedMeanFt": 351.163165206266,
+      "orderedMaxFt": 1000.797466139126,
+      "nnRussToNewMeanFt": 281.13842313789917,
+      "nnRussToNewMaxFt": 714.2752799627724,
+      "nnRussToOldMeanFt": 209.28434293868818,
       "nnRussToOldMaxFt": 619.2985206474881,
       "russOffRouteMaxFt": 617.5527730915744
     }
@@ -466,6 +486,10 @@
       "dpOrderedMaxFt": 1027.5427365348976,
       "nnRussToDpMeanFt": 272.16982492364497,
       "nnRussToDpMaxFt": 650.1773451036865,
+      "dpTurnOrderedMeanFt": 451.06573764356693,
+      "dpTurnOrderedMaxFt": 1027.5427365348976,
+      "nnRussToDpTurnMeanFt": 231.04754552326963,
+      "nnRussToDpTurnMaxFt": 570.4606062408247,
       "orderedMeanFt": 309.3241137105197,
       "orderedMaxFt": 594.9827529142196,
       "nnRussToNewMeanFt": 229.76547039664393,
@@ -481,31 +505,31 @@
     "targetCount": 7,
     "dp": {
       "beaconCount": 7,
-      "driftFt": 84.42830516246086,
+      "driftFt": 74.43098182274113,
       "beacons": [
         [
           -73.956334,
           40.79902
         ],
         [
-          -73.9560051770265,
-          40.79783772026949
+          -73.95591068188914,
+          40.79862049102261
         ],
         [
-          -73.9570100985506,
-          40.79725319316773
+          -73.95642321791611,
+          40.797557620155615
         ],
         [
-          -73.95660468501679,
-          40.79638659454278
+          -73.95606709111883,
+          40.79716084252212
         ],
         [
-          -73.95706024225042,
-          40.79527240505244
+          -73.9570617940314,
+          40.795281405382134
         ],
         [
-          -73.95827665856677,
-          40.79472636573291
+          -73.95827373009092,
+          40.79473511651513
         ],
         [
           -73.958096,
@@ -515,33 +539,33 @@
     },
     "greedy": {
       "beaconCount": 7,
-      "angleDeg": 0.5,
-      "minSpacingFt": 370,
-      "driftFt": 92.03143279494408,
+      "angleDeg": 16.5,
+      "minSpacingFt": 210,
+      "driftFt": 61.85139097916512,
       "beacons": [
         [
           -73.956334,
           40.79902
         ],
         [
-          -73.95611114687776,
-          40.79798121113677
+          -73.95592904732244,
+          40.79845890535513
         ],
         [
-          -73.95703043059588,
-          40.79721557885157
+          -73.95618850880797,
+          40.79766966663871
         ],
         [
-          -73.95668405657186,
-          40.79623383028445
+          -73.95625544840551,
+          40.796935563347205
         ],
         [
-          -73.95711995749859,
-          40.79524288142937
+          -73.95716818724281,
+          40.79521532157553
         ],
         [
-          -73.95827665856677,
-          40.79472636573291
+          -73.95827373009092,
+          40.79473511651513
         ],
         [
           -73.958096,
@@ -552,17 +576,21 @@
     "metrics": {
       "targetCount": 7,
       "exactMatch": true,
-      "dpOrderedMeanFt": 126.56493231428635,
-      "dpOrderedMaxFt": 335.2489658344311,
-      "nnRussToDpMeanFt": 104.24925097474147,
-      "nnRussToDpMaxFt": 236.6712881032169,
-      "orderedMeanFt": 131.19026298469632,
-      "orderedMaxFt": 394.6769959517875,
-      "nnRussToNewMeanFt": 108.072976028178,
-      "nnRussToNewMaxFt": 281.15420074405495,
-      "nnRussToOldMeanFt": 33.85399599186395,
-      "nnRussToOldMaxFt": 171.13008711605156,
-      "russOffRouteMaxFt": 171.0860856584974
+      "dpOrderedMeanFt": 46.2474217624486,
+      "dpOrderedMaxFt": 151.183445449107,
+      "nnRussToDpMeanFt": 46.2474217624486,
+      "nnRussToDpMaxFt": 151.183445449107,
+      "dpTurnOrderedMeanFt": 53.10719746860335,
+      "dpTurnOrderedMaxFt": 175.1875286075908,
+      "nnRussToDpTurnMeanFt": 53.10719746860335,
+      "nnRussToDpTurnMaxFt": 175.1875286075908,
+      "orderedMeanFt": 66.00561916239482,
+      "orderedMaxFt": 183.99571977134508,
+      "nnRussToNewMeanFt": 66.00561916239482,
+      "nnRussToNewMaxFt": 183.99571977134508,
+      "nnRussToOldMeanFt": 9.122492428720902,
+      "nnRussToOldMaxFt": 18.129466138163366,
+      "russOffRouteMaxFt": 17.42491543254183
     }
   },
   {
@@ -630,6 +658,10 @@
       "dpOrderedMaxFt": 552.2290658381545,
       "nnRussToDpMeanFt": 159.05657377991454,
       "nnRussToDpMaxFt": 552.2290658381545,
+      "dpTurnOrderedMeanFt": 159.05657377991454,
+      "dpTurnOrderedMaxFt": 552.2290658381545,
+      "nnRussToDpTurnMeanFt": 159.05657377991454,
+      "nnRussToDpTurnMaxFt": 552.2290658381545,
       "orderedMeanFt": 97.50921030340439,
       "orderedMaxFt": 240.56279962772408,
       "nnRussToNewMeanFt": 97.50921030340439,
@@ -664,8 +696,8 @@
           40.770308596741714
         ],
         [
-          -73.97565372991633,
-          40.77421703118284
+          -73.97552318365463,
+          40.77425444008597
         ],
         [
           -73.974595,
@@ -675,8 +707,8 @@
     },
     "greedy": {
       "beaconCount": 6,
-      "angleDeg": 3.5,
-      "minSpacingFt": 420,
+      "angleDeg": 5,
+      "minSpacingFt": 410,
       "driftFt": 93.80955348557355,
       "beacons": [
         [
@@ -688,16 +720,16 @@
           40.76895033537873
         ],
         [
-          -73.978182,
-          40.770091047293754
+          -73.97818277639227,
+          40.77020068910498
         ],
         [
-          -73.97732530019601,
-          40.771473096354356
+          -73.97727561027435,
+          40.771512963849645
         ],
         [
-          -73.97583776558488,
-          40.77398104065291
+          -73.97574529964771,
+          40.77397183396258
         ],
         [
           -73.974595,
@@ -708,17 +740,21 @@
     "metrics": {
       "targetCount": 6,
       "exactMatch": true,
-      "dpOrderedMeanFt": 786.6753772691033,
+      "dpOrderedMeanFt": 781.8291303658626,
       "dpOrderedMaxFt": 1513.7374229375816,
-      "nnRussToDpMeanFt": 706.7214489119369,
-      "nnRussToDpMaxFt": 1445.575384274943,
-      "orderedMeanFt": 748.0074832055806,
-      "orderedMaxFt": 1332.7673891864363,
-      "nnRussToNewMeanFt": 668.5835796430696,
-      "nnRussToNewMaxFt": 1280.0726128124736,
-      "nnRussToOldMeanFt": 637.0993039736153,
-      "nnRussToOldMaxFt": 1197.5819882976302,
-      "russOffRouteMaxFt": 1193.8485171715395
+      "nnRussToDpMeanFt": 705.3952845117245,
+      "nnRussToDpMaxFt": 1437.618397873669,
+      "dpTurnOrderedMeanFt": 778.629297243279,
+      "dpTurnOrderedMaxFt": 1513.7374229375816,
+      "nnRussToDpTurnMeanFt": 706.7214489119369,
+      "nnRussToDpTurnMaxFt": 1445.575384274943,
+      "orderedMeanFt": 741.5102356563448,
+      "orderedMaxFt": 1330.5463000014768,
+      "nnRussToNewMeanFt": 666.8247952992227,
+      "nnRussToNewMaxFt": 1268.915683855827,
+      "nnRussToOldMeanFt": 632.7996155181495,
+      "nnRussToOldMaxFt": 1179.4088146096062,
+      "russOffRouteMaxFt": 1178.1168505117496
     }
   },
   {
@@ -794,6 +830,10 @@
       "dpOrderedMaxFt": 635.7831295192967,
       "nnRussToDpMeanFt": 146.44071986519756,
       "nnRussToDpMaxFt": 476.3037128182408,
+      "dpTurnOrderedMeanFt": 189.85596279463866,
+      "dpTurnOrderedMaxFt": 635.7831295192967,
+      "nnRussToDpTurnMeanFt": 163.27606001112932,
+      "nnRussToDpTurnMaxFt": 476.3037128182408,
       "orderedMeanFt": 188.99330494826947,
       "orderedMaxFt": 559.6066948174761,
       "nnRussToNewMeanFt": 154.79659123027977,
@@ -860,6 +900,10 @@
       "dpOrderedMaxFt": 600.501020830094,
       "nnRussToDpMeanFt": 218.65065483891632,
       "nnRussToDpMaxFt": 600.501020830094,
+      "dpTurnOrderedMeanFt": 218.65065483891632,
+      "dpTurnOrderedMaxFt": 600.501020830094,
+      "nnRussToDpTurnMeanFt": 218.65065483891632,
+      "nnRussToDpTurnMaxFt": 600.501020830094,
       "orderedMeanFt": 125.44528463246628,
       "orderedMaxFt": 301.3457316866944,
       "nnRussToNewMeanFt": 125.44528463246628,
@@ -942,6 +986,10 @@
       "dpOrderedMaxFt": 1046.1323824835,
       "nnRussToDpMeanFt": 172.27587280439272,
       "nnRussToDpMaxFt": 607.3382879288894,
+      "dpTurnOrderedMeanFt": 449.437698704535,
+      "dpTurnOrderedMaxFt": 1046.1323824835,
+      "nnRussToDpTurnMeanFt": 172.27587280439272,
+      "nnRussToDpTurnMaxFt": 607.3382879288894,
       "orderedMeanFt": 398.6803674592407,
       "orderedMaxFt": 947.648074667845,
       "nnRussToNewMeanFt": 187.28168345820313,
@@ -1016,6 +1064,10 @@
       "dpOrderedMaxFt": 480.3272668353674,
       "nnRussToDpMeanFt": 220.12152205462408,
       "nnRussToDpMaxFt": 434.5380077556784,
+      "dpTurnOrderedMeanFt": 288.4877147060649,
+      "dpTurnOrderedMaxFt": 526.6408982756194,
+      "nnRussToDpTurnMeanFt": 229.27937387056187,
+      "nnRussToDpTurnMaxFt": 480.3272668353674,
       "orderedMeanFt": 292.8905359280917,
       "orderedMaxFt": 560.500083713027,
       "nnRussToNewMeanFt": 187.01797782476999,
@@ -1082,6 +1134,10 @@
       "dpOrderedMaxFt": 457.96071135046253,
       "nnRussToDpMeanFt": 200.5509517866796,
       "nnRussToDpMaxFt": 457.96071135046253,
+      "dpTurnOrderedMeanFt": 239.06620945342462,
+      "dpTurnOrderedMaxFt": 477.0165808527283,
+      "nnRussToDpTurnMeanFt": 239.06620945342462,
+      "nnRussToDpTurnMaxFt": 477.0165808527283,
       "orderedMeanFt": 219.36608885586412,
       "orderedMaxFt": 438.0701625069572,
       "nnRussToNewMeanFt": 167.32701099726054,
@@ -1156,6 +1212,10 @@
       "dpOrderedMaxFt": 827.292064641912,
       "nnRussToDpMeanFt": 196.0768838761352,
       "nnRussToDpMaxFt": 596.6700675201857,
+      "dpTurnOrderedMeanFt": 278.11483934377827,
+      "dpTurnOrderedMaxFt": 827.292064641912,
+      "nnRussToDpTurnMeanFt": 196.0768838761352,
+      "nnRussToDpTurnMaxFt": 596.6700675201857,
       "orderedMeanFt": 238.639165770232,
       "orderedMaxFt": 774.9902438643437,
       "nnRussToNewMeanFt": 196.0768838761352,
@@ -1171,7 +1231,7 @@
     "targetCount": 4,
     "dp": {
       "beaconCount": 4,
-      "driftFt": 37.23751299228043,
+      "driftFt": 54.60754713411262,
       "beacons": [
         [
           -73.973778,
@@ -1182,8 +1242,8 @@
           40.666874574331274
         ],
         [
-          -73.972421796568,
-          40.66593476618341
+          -73.97277327269194,
+          40.66557369024282
         ],
         [
           -73.973603,
@@ -1193,21 +1253,21 @@
     },
     "greedy": {
       "beaconCount": 4,
-      "angleDeg": 5.5,
-      "minSpacingFt": 100,
-      "driftFt": 37.23751299228043,
+      "angleDeg": 13,
+      "minSpacingFt": 210,
+      "driftFt": 79.9232151692079,
       "beacons": [
         [
           -73.973778,
           40.667154
         ],
         [
-          -73.97406045834762,
-          40.666874574331274
+          -73.97376332544286,
+          40.666514737857135
         ],
         [
-          -73.972421796568,
-          40.66593476618341
+          -73.97294685914466,
+          40.66583370635266
         ],
         [
           -73.973603,
@@ -1218,17 +1278,21 @@
     "metrics": {
       "targetCount": 4,
       "exactMatch": true,
-      "dpOrderedMeanFt": 249.72610268257012,
+      "dpOrderedMeanFt": 208.84494668852886,
       "dpOrderedMaxFt": 511.13564305926303,
-      "nnRussToDpMeanFt": 100.07950407529592,
-      "nnRussToDpMaxFt": 293.07878137948285,
-      "orderedMeanFt": 249.72610268257012,
-      "orderedMaxFt": 511.13564305926303,
-      "nnRussToNewMeanFt": 100.07950407529592,
-      "nnRussToNewMaxFt": 293.07878137948285,
-      "nnRussToOldMeanFt": 72.97517186107726,
-      "nnRussToOldMaxFt": 258.4884474002614,
-      "russOffRouteMaxFt": 252.68981173924888
+      "nnRussToDpMeanFt": 138.39110237069556,
+      "nnRussToDpMaxFt": 446.32517456108144,
+      "dpTurnOrderedMeanFt": 208.84494668852886,
+      "dpTurnOrderedMaxFt": 511.13564305926303,
+      "nnRussToDpTurnMeanFt": 138.39110237069556,
+      "nnRussToDpTurnMaxFt": 446.32517456108144,
+      "orderedMeanFt": 205.42776607529993,
+      "orderedMaxFt": 432.7424494047694,
+      "nnRussToNewMeanFt": 122.17090862963163,
+      "nnRussToNewMaxFt": 381.4443995968257,
+      "nnRussToOldMeanFt": 100.93526468360002,
+      "nnRussToOldMaxFt": 326.4213490638872,
+      "russOffRouteMaxFt": 322.86460282108783
     }
   },
   {
@@ -1237,19 +1301,19 @@
     "targetCount": 4,
     "dp": {
       "beaconCount": 4,
-      "driftFt": 121.78271266615077,
+      "driftFt": 118.86147955648454,
       "beacons": [
         [
           -73.972729,
           40.658909
         ],
         [
-          -73.9719590215805,
-          40.65870169354903
+          -73.97423590865154,
+          40.65945702742195
         ],
         [
-          -73.96979595877089,
-          40.661677286778925
+          -73.9743474219621,
+          40.659978380844656
         ],
         [
           -73.972078,
@@ -1259,21 +1323,21 @@
     },
     "greedy": {
       "beaconCount": 4,
-      "angleDeg": 9,
-      "minSpacingFt": 220,
-      "driftFt": 153.84913521726318,
+      "angleDeg": 10,
+      "minSpacingFt": 530,
+      "driftFt": 110.51828257982352,
       "beacons": [
         [
           -73.972729,
           40.658909
         ],
         [
-          -73.9719590215805,
-          40.65870169354903
+          -73.97435547569843,
+          40.65992389968708
         ],
         [
-          -73.96994698246233,
-          40.6617466090673
+          -73.97226912035144,
+          40.66207444421716
         ],
         [
           -73.972078,
@@ -1284,17 +1348,21 @@
     "metrics": {
       "targetCount": 4,
       "exactMatch": true,
-      "dpOrderedMeanFt": 493.54170371799785,
-      "dpOrderedMaxFt": 1233.7744411147403,
-      "nnRussToDpMeanFt": 319.45118699314884,
-      "nnRussToDpMaxFt": 760.9938849231154,
-      "orderedMeanFt": 485.42268905437527,
-      "orderedMaxFt": 1201.2983824602497,
-      "nnRussToNewMeanFt": 319.45118699314884,
-      "nnRussToNewMaxFt": 760.9938849231154,
-      "nnRussToOldMeanFt": 319.45118699314884,
-      "nnRussToOldMaxFt": 760.9938849231154,
-      "russOffRouteMaxFt": 760.991398970746
+      "dpOrderedMeanFt": 87.34854259340881,
+      "dpOrderedMaxFt": 283.67218873593566,
+      "nnRussToDpMeanFt": 87.34854259340881,
+      "nnRussToDpMaxFt": 283.67218873593566,
+      "dpTurnOrderedMeanFt": 17.877352306413258,
+      "dpTurnOrderedMaxFt": 62.22548641842044,
+      "nnRussToDpTurnMeanFt": 17.877352306413258,
+      "nnRussToDpTurnMaxFt": 62.22548641842044,
+      "orderedMeanFt": 204.80355911303664,
+      "orderedMaxFt": 700.7365635335522,
+      "nnRussToNewMeanFt": 105.47976051007774,
+      "nnRussToNewMaxFt": 303.4413691217165,
+      "nnRussToOldMeanFt": 3.356980552042297,
+      "nnRussToOldMaxFt": 5.7874275879534585,
+      "russOffRouteMaxFt": 3.496299093753758
     }
   },
   {
@@ -1303,27 +1371,27 @@
     "targetCount": 6,
     "dp": {
       "beaconCount": 6,
-      "driftFt": 25.162647516951058,
+      "driftFt": 35.16215588299253,
       "beacons": [
         [
           -73.972729,
           40.658909
         ],
         [
-          -73.9719590215805,
-          40.65870169354903
+          -73.97223989763212,
+          40.658841962148045
         ],
         [
-          -73.97103640894537,
-          40.659877676963966
+          -73.97173402060534,
+          40.659054496161296
         ],
         [
-          -73.97014511360258,
-          40.66050567302538
+          -73.97021547398192,
+          40.660821416637646
         ],
         [
-          -73.96980867413534,
-          40.661714844140995
+          -73.9698860686684,
+          40.6617128969974
         ],
         [
           -73.971033,
@@ -1333,29 +1401,29 @@
     },
     "greedy": {
       "beaconCount": 6,
-      "angleDeg": 3,
-      "minSpacingFt": 220,
-      "driftFt": 26.085385070783612,
+      "angleDeg": 2,
+      "minSpacingFt": 270,
+      "driftFt": 49.63451454587306,
       "beacons": [
         [
           -73.972729,
           40.658909
         ],
         [
-          -73.9719590215805,
-          40.65870169354903
+          -73.97173402060534,
+          40.659054496161296
         ],
         [
-          -73.97083633852482,
-          40.66003554809905
+          -73.97108328969878,
+          40.65995463230786
         ],
         [
-          -73.97018260806676,
-          40.66045912213323
+          -73.97031935145786,
+          40.66067726522161
         ],
         [
-          -73.96987741124241,
-          40.66173177528237
+          -73.9698860686684,
+          40.6617128969974
         ],
         [
           -73.971033,
@@ -1366,12 +1434,16 @@
     "metrics": {
       "targetCount": 6,
       "exactMatch": true,
-      "dpOrderedMeanFt": 492.7803547773473,
-      "dpOrderedMaxFt": 896.2985396308419,
+      "dpOrderedMeanFt": 456.03376296853577,
+      "dpOrderedMaxFt": 890.1910141402524,
       "nnRussToDpMeanFt": 286.617510677387,
       "nnRussToDpMaxFt": 760.9938849231154,
-      "orderedMeanFt": 496.5028923885465,
-      "orderedMaxFt": 931.1917427098905,
+      "dpTurnOrderedMeanFt": 466.4027303996225,
+      "dpTurnOrderedMaxFt": 890.1910141402524,
+      "nnRussToDpTurnMeanFt": 286.617510677387,
+      "nnRussToDpTurnMaxFt": 760.9938849231154,
+      "orderedMeanFt": 474.5224350882333,
+      "orderedMaxFt": 874.6824608188981,
       "nnRussToNewMeanFt": 286.617510677387,
       "nnRussToNewMaxFt": 760.9938849231154,
       "nnRussToOldMeanFt": 286.617510677387,
@@ -1452,6 +1524,10 @@
       "dpOrderedMaxFt": 280.39439238857295,
       "nnRussToDpMeanFt": 63.01556301107681,
       "nnRussToDpMaxFt": 247.55100042897035,
+      "dpTurnOrderedMeanFt": 100.18043694919099,
+      "dpTurnOrderedMaxFt": 280.39439238857295,
+      "nnRussToDpTurnMeanFt": 63.01556301107681,
+      "nnRussToDpTurnMaxFt": 247.55100042897035,
       "orderedMeanFt": 124.46953774428466,
       "orderedMaxFt": 318.13992733214803,
       "nnRussToNewMeanFt": 79.06682313132943,
@@ -1534,6 +1610,10 @@
       "dpOrderedMaxFt": 1218.3606513267275,
       "nnRussToDpMeanFt": 320.3748202935055,
       "nnRussToDpMaxFt": 660.7043701028264,
+      "dpTurnOrderedMeanFt": 610.998264053713,
+      "dpTurnOrderedMaxFt": 1384.0688493013322,
+      "nnRussToDpTurnMeanFt": 319.87126310509365,
+      "nnRussToDpTurnMaxFt": 660.7043701028264,
       "orderedMeanFt": 581.945968958949,
       "orderedMaxFt": 1439.7865240463632,
       "nnRussToNewMeanFt": 326.3102076895752,
@@ -1600,6 +1680,10 @@
       "dpOrderedMaxFt": 1217.3274607095123,
       "nnRussToDpMeanFt": 255.033138485034,
       "nnRussToDpMaxFt": 695.7245575854413,
+      "dpTurnOrderedMeanFt": 530.8089258897869,
+      "dpTurnOrderedMaxFt": 1217.3274607095123,
+      "nnRussToDpTurnMeanFt": 255.033138485034,
+      "nnRussToDpTurnMaxFt": 695.7245575854413,
       "orderedMeanFt": 485.87866406159765,
       "orderedMaxFt": 1024.8951057717072,
       "nnRussToNewMeanFt": 255.033138485034,
@@ -1674,6 +1758,10 @@
       "dpOrderedMaxFt": 210.13852740891454,
       "nnRussToDpMeanFt": 37.85957287954737,
       "nnRussToDpMaxFt": 148.7119887240974,
+      "dpTurnOrderedMeanFt": 66.02687887917202,
+      "dpTurnOrderedMaxFt": 210.13852740891454,
+      "nnRussToDpTurnMeanFt": 37.85957287954737,
+      "nnRussToDpTurnMaxFt": 148.7119887240974,
       "orderedMeanFt": 73.08436349576164,
       "orderedMaxFt": 227.56760780791322,
       "nnRussToNewMeanFt": 38.20808429555069,
@@ -1689,23 +1777,23 @@
     "targetCount": 5,
     "dp": {
       "beaconCount": 5,
-      "driftFt": 70.00133102139273,
+      "driftFt": 22.390883188138453,
       "beacons": [
         [
           -73.970079,
           40.656598
         ],
         [
-          -73.96882097976537,
-          40.65793825886303
+          -73.96925177737435,
+          40.656429712279035
         ],
         [
-          -73.96890932162906,
-          40.657422072266925
+          -73.96773615530037,
+          40.65644921827043
         ],
         [
-          -73.96849929143788,
-          40.657131430479296
+          -73.96706739593071,
+          40.65625612081386
         ],
         [
           -73.966536,
@@ -1715,25 +1803,25 @@
     },
     "greedy": {
       "beaconCount": 5,
-      "angleDeg": 10.5,
-      "minSpacingFt": 240,
-      "driftFt": 61.505218296586676,
+      "angleDeg": 5.5,
+      "minSpacingFt": 60,
+      "driftFt": 28.18514018320525,
       "beacons": [
         [
           -73.970079,
           40.656598
         ],
         [
-          -73.96951449135159,
-          40.65727717915015
+          -73.96896289281268,
+          40.65643455549519
         ],
         [
-          -73.96882097976537,
-          40.65793825886303
+          -73.967397545576,
+          40.656354456918805
         ],
         [
-          -73.96873646062654,
-          40.65725660267568
+          -73.96706739593071,
+          40.65625612081386
         ],
         [
           -73.966536,
@@ -1744,17 +1832,21 @@
     "metrics": {
       "targetCount": 5,
       "exactMatch": true,
-      "dpOrderedMeanFt": 318.7952882659803,
-      "dpOrderedMaxFt": 553.9040836054659,
-      "nnRussToDpMeanFt": 187.2631863807575,
-      "nnRussToDpMaxFt": 339.061831090218,
-      "orderedMeanFt": 318.04156669535416,
-      "orderedMaxFt": 668.5282030460677,
-      "nnRussToNewMeanFt": 187.7456135170954,
-      "nnRussToNewMaxFt": 339.061831090218,
-      "nnRussToOldMeanFt": 140.82382648771903,
-      "nnRussToOldMaxFt": 285.79829867096856,
-      "russOffRouteMaxFt": 283.45067036554406
+      "dpOrderedMeanFt": 29.488572973405155,
+      "dpOrderedMaxFt": 62.212050743031085,
+      "nnRussToDpMeanFt": 29.488572973405155,
+      "nnRussToDpMaxFt": 62.212050743031085,
+      "dpTurnOrderedMeanFt": 29.488572973405155,
+      "dpTurnOrderedMaxFt": 62.212050743031085,
+      "nnRussToDpTurnMeanFt": 29.488572973405155,
+      "nnRussToDpTurnMaxFt": 62.212050743031085,
+      "orderedMeanFt": 16.572778497963807,
+      "orderedMaxFt": 39.85113797429501,
+      "nnRussToNewMeanFt": 16.572778497963807,
+      "nnRussToNewMaxFt": 39.85113797429501,
+      "nnRussToOldMeanFt": 29.488572973405155,
+      "nnRussToOldMaxFt": 62.212050743031085,
+      "russOffRouteMaxFt": 5.842848035268129
     }
   },
   {
@@ -1822,6 +1914,10 @@
       "dpOrderedMaxFt": 1358.4618701253098,
       "nnRussToDpMeanFt": 213.8619657331059,
       "nnRussToDpMaxFt": 710.908525181753,
+      "dpTurnOrderedMeanFt": 480.68029035239294,
+      "dpTurnOrderedMaxFt": 1358.4618701253098,
+      "nnRussToDpTurnMeanFt": 213.8619657331059,
+      "nnRussToDpTurnMaxFt": 710.908525181753,
       "orderedMeanFt": 246.63273244946657,
       "orderedMaxFt": 969.0675074508347,
       "nnRussToNewMeanFt": 85.26134514404484,
@@ -1888,6 +1984,10 @@
       "dpOrderedMaxFt": 355.79756790410266,
       "nnRussToDpMeanFt": 98.28795250511853,
       "nnRussToDpMaxFt": 355.79756790410266,
+      "dpTurnOrderedMeanFt": 98.28795250511853,
+      "dpTurnOrderedMaxFt": 355.79756790410266,
+      "nnRussToDpTurnMeanFt": 98.28795250511853,
+      "nnRussToDpTurnMaxFt": 355.79756790410266,
       "orderedMeanFt": 120.6768590044241,
       "orderedMaxFt": 347.17387401619465,
       "nnRussToNewMeanFt": 120.6768590044241,
@@ -1903,27 +2003,27 @@
     "targetCount": 6,
     "dp": {
       "beaconCount": 6,
-      "driftFt": 5.680913943164439,
+      "driftFt": 12.765213059199695,
       "beacons": [
         [
           -73.966819,
           40.668696
         ],
         [
-          -73.9667326871505,
-          40.668641105327055
+          -73.96650858488009,
+          40.66850457654629
         ],
         [
-          -73.96656413937274,
-          40.6687435521386
+          -73.96596028986725,
+          40.667672374133794
         ],
         [
-          -73.96651428476821,
-          40.66873394002984
+          -73.96570476770349,
+          40.66748315832231
         ],
         [
-          -73.9656096441951,
-          40.66748458409696
+          -73.96560237245714,
+          40.6674740758051
         ],
         [
           -73.963156,
@@ -1933,29 +2033,29 @@
     },
     "greedy": {
       "beaconCount": 6,
-      "angleDeg": 0.5,
-      "minSpacingFt": 20,
-      "driftFt": 6.73956136650423,
+      "angleDeg": 3.5,
+      "minSpacingFt": 40,
+      "driftFt": 17.231674505446257,
       "beacons": [
         [
           -73.966819,
           40.668696
         ],
         [
-          -73.9667326871505,
-          40.668641105327055
+          -73.96668787840854,
+          40.66857429730324
         ],
         [
-          -73.96662380725968,
-          40.66871322958594
+          -73.96654795872303,
+          40.668546748349605
         ],
         [
-          -73.96651428476821,
-          40.66873394002984
+          -73.96580906378614,
+          40.66755452390377
         ],
         [
-          -73.96493782209387,
-          40.66651374291021
+          -73.96564127254712,
+          40.66750935007431
         ],
         [
           -73.963156,
@@ -1966,16 +2066,20 @@
     "metrics": {
       "targetCount": 6,
       "exactMatch": true,
-      "dpOrderedMeanFt": 829.0737216818803,
-      "dpOrderedMaxFt": 2135.2400355880673,
-      "nnRussToDpMeanFt": 281.3150247198618,
-      "nnRussToDpMaxFt": 547.9514438342447,
-      "orderedMeanFt": 761.5329074271772,
-      "orderedMaxFt": 2135.2400355880673,
-      "nnRussToNewMeanFt": 268.88765413576766,
-      "nnRussToNewMaxFt": 493.0089476690854,
-      "nnRussToOldMeanFt": 266.4936587512143,
-      "nnRussToOldMaxFt": 493.0089476690854,
+      "dpOrderedMeanFt": 683.9901654879827,
+      "dpOrderedMaxFt": 1640.274373152924,
+      "nnRussToDpMeanFt": 276.3858765583688,
+      "nnRussToDpMaxFt": 534.9326991468162,
+      "dpTurnOrderedMeanFt": 745.3951951130445,
+      "dpTurnOrderedMaxFt": 1722.5340387886285,
+      "nnRussToDpTurnMeanFt": 278.1689568426419,
+      "nnRussToDpTurnMaxFt": 545.6311808524547,
+      "orderedMeanFt": 739.2188265879086,
+      "orderedMaxFt": 1671.5396243745897,
+      "nnRussToNewMeanFt": 278.4923540197049,
+      "nnRussToNewMaxFt": 546.1348536373631,
+      "nnRussToOldMeanFt": 276.3858765583688,
+      "nnRussToOldMaxFt": 534.9326991468162,
       "russOffRouteMaxFt": 493.010859040213
     }
   },
@@ -2036,6 +2140,10 @@
       "dpOrderedMaxFt": 888.89127502974,
       "nnRussToDpMeanFt": 184.5236001097075,
       "nnRussToDpMaxFt": 573.8227541200264,
+      "dpTurnOrderedMeanFt": 333.2547923528835,
+      "dpTurnOrderedMaxFt": 1103.3621594833728,
+      "nnRussToDpTurnMeanFt": 191.46107512766312,
+      "nnRussToDpTurnMaxFt": 573.8227541200264,
       "orderedMeanFt": 98.29718540880204,
       "orderedMaxFt": 217.0364343034056,
       "nnRussToNewMeanFt": 98.29718540880204,
@@ -2102,6 +2210,10 @@
       "dpOrderedMaxFt": 162.81066263052165,
       "nnRussToDpMeanFt": 76.8188192970566,
       "nnRussToDpMaxFt": 162.81066263052165,
+      "dpTurnOrderedMeanFt": 63.551006846553925,
+      "dpTurnOrderedMaxFt": 146.95709268824064,
+      "nnRussToDpTurnMeanFt": 63.551006846553925,
+      "nnRussToDpTurnMaxFt": 146.95709268824064,
       "orderedMeanFt": 229.5480511819111,
       "orderedMaxFt": 673.8440328364544,
       "nnRussToNewMeanFt": 87.34042821199554,
@@ -2176,6 +2288,10 @@
       "dpOrderedMaxFt": 1383.5534411140193,
       "nnRussToDpMeanFt": 271.93103018233006,
       "nnRussToDpMaxFt": 565.5480552308283,
+      "dpTurnOrderedMeanFt": 633.6006899115837,
+      "dpTurnOrderedMaxFt": 1377.4090844432342,
+      "nnRussToDpTurnMeanFt": 271.93103018233006,
+      "nnRussToDpTurnMaxFt": 565.5480552308283,
       "orderedMeanFt": 502.85980680472676,
       "orderedMaxFt": 1205.902443864244,
       "nnRussToNewMeanFt": 255.81500742826333,
@@ -2191,7 +2307,7 @@
     "targetCount": 4,
     "dp": {
       "beaconCount": 4,
-      "driftFt": 16.09694914451681,
+      "driftFt": 24.029643058675973,
       "beacons": [
         [
           -73.963156,
@@ -2202,8 +2318,8 @@
           40.667498916532104
         ],
         [
-          -73.96623707298787,
-          40.66754870663397
+          -73.96573217944695,
+          40.66749746130829
         ],
         [
           -73.966267,
@@ -2213,21 +2329,21 @@
     },
     "greedy": {
       "beaconCount": 4,
-      "angleDeg": 0.5,
-      "minSpacingFt": 140,
-      "driftFt": 16.09694914451681,
+      "angleDeg": 1,
+      "minSpacingFt": 150,
+      "driftFt": 18.476068259216568,
       "beacons": [
         [
           -73.963156,
           40.663899
         ],
         [
-          -73.96561956224022,
-          40.667498916532104
+          -73.96567376531455,
+          40.66749594680775
         ],
         [
-          -73.96623707298787,
-          40.66754870663397
+          -73.96609687134863,
+          40.667802782162845
         ],
         [
           -73.966267,
@@ -2238,16 +2354,20 @@
     "metrics": {
       "targetCount": 4,
       "exactMatch": true,
-      "dpOrderedMeanFt": 241.39387849622,
+      "dpOrderedMeanFt": 213.3056568034498,
       "dpOrderedMaxFt": 699.9524399196181,
       "nnRussToDpMeanFt": 210.07470074800761,
       "nnRussToDpMaxFt": 699.9524399196181,
-      "orderedMeanFt": 241.39387849622,
-      "orderedMaxFt": 699.9524399196181,
-      "nnRussToNewMeanFt": 210.07470074800761,
-      "nnRussToNewMaxFt": 699.9524399196181,
-      "nnRussToOldMeanFt": 75.10292220074646,
-      "nnRussToOldMaxFt": 160.06532573057348,
+      "dpTurnOrderedMeanFt": 247.65927084461578,
+      "dpTurnOrderedMaxFt": 699.9524399196181,
+      "nnRussToDpTurnMeanFt": 210.07470074800761,
+      "nnRussToDpTurnMaxFt": 699.9524399196181,
+      "orderedMeanFt": 252.02958295668185,
+      "orderedMaxFt": 705.9580109297505,
+      "nnRussToNewMeanFt": 212.76775236459048,
+      "nnRussToNewMaxFt": 705.9580109297505,
+      "nnRussToOldMeanFt": 60.11658261927647,
+      "nnRussToOldMaxFt": 136.3128962103802,
       "russOffRouteMaxFt": 19.102179972872896
     }
   }

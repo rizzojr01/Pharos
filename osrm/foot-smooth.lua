@@ -1,0 +1,337 @@
+-- Foot profile, smoothest-route (Pharos)
+--
+-- foot-distance.lua plus a per-junction turn penalty: each turn adds
+-- TURN_PENALTY_METERS x (angle/180)^2 meters-equivalent to the route weight,
+-- so the router trades a bounded amount of extra distance for gentler,
+-- fewer-turn routes. A U-turn costs like walking an extra 100 m, a 90-degree
+-- turn ~25 m, a gentle 30-degree bend ~3 m, straight-through ~0.
+--
+-- Built for guided navigation of blind users: junction turns are where
+-- guidance errors happen, so a route that goes marginally farther but turns
+-- less is easier to follow. Curvature inside a single path (e.g. the
+-- reservoir running track's arc) is NOT penalized -- only decision points
+-- between ways are.
+
+api_version = 2
+
+Set = require('lib/set')
+Sequence = require('lib/sequence')
+Handlers = require("lib/way_handlers")
+find_access_tag = require("lib/access").find_access_tag
+
+function setup()
+  local walking_speed = 5
+  return {
+    properties = {
+      weight_name                   = 'distance',
+      max_speed_for_map_matching    = 40/3.6, -- kmph -> m/s
+      call_tagless_node_function    = false,
+      traffic_signal_penalty        = 2,
+      u_turn_penalty                = 2,
+      continue_straight_at_waypoint = false,
+      use_turn_restrictions         = false,
+      -- preserve short road crossings for pedestrian safety analysis
+      max_collapse_distance         = 10,
+    },
+
+    default_mode            = mode.walking,
+    default_speed           = walking_speed,
+    oneway_handling         = 'specific',     -- respect 'oneway:foot' but not 'oneway'
+
+    barrier_blacklist = Set {
+      'yes',
+      'wall',
+      'fence'
+    },
+
+    access_tag_whitelist = Set {
+      'yes',
+      'foot',
+      'permissive',
+      'designated'
+    },
+
+    access_tag_blacklist = Set {
+      'no',
+      'agricultural',
+      'forestry',
+      'private',
+      'delivery',
+      -- When a way is tagged with `foot=use_sidepath` a parallel way suitable
+      -- for pedestrians is mapped and must be used instead (by law in some
+      -- countries). For purposes of routing pedestrians, this value should be
+      -- treated as 'no access for pedestrians'.
+      'use_sidepath',
+    },
+
+    restricted_access_tag_list = Set { },
+
+    restricted_highway_whitelist = Set { },
+
+    construction_whitelist = Set {},
+
+    access_tags_hierarchy = Sequence {
+      'foot',
+      'access'
+    },
+
+    -- tags disallow access to in combination with highway=service
+    service_access_tag_blacklist = Set { },
+
+    restrictions = Sequence {
+      'foot'
+    },
+
+    -- list of suffixes to suppress in name change instructions
+    suffix_list = Set {
+      'N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW', 'North', 'South', 'West', 'East'
+    },
+
+    avoid = Set {
+      'impassable',
+      'proposed',
+      'motorroad'
+    },
+
+    speeds = Sequence {
+      highway = {
+        primary         = walking_speed,
+        primary_link    = walking_speed,
+        secondary       = walking_speed,
+        secondary_link  = walking_speed,
+        tertiary        = walking_speed,
+        tertiary_link   = walking_speed,
+        unclassified    = walking_speed,
+        residential     = walking_speed,
+        living_street   = walking_speed,
+        service         = walking_speed,
+        track           = walking_speed,
+        path            = walking_speed,
+        steps           = walking_speed,
+        pedestrian      = walking_speed,
+        platform        = walking_speed,
+        footway         = walking_speed,
+        pier            = walking_speed,
+      },
+
+      railway = {
+        platform        = walking_speed
+      },
+
+      amenity = {
+        parking         = walking_speed,
+        parking_entrance= walking_speed
+      },
+
+      man_made = {
+        pier            = walking_speed
+      }
+    },
+
+    route_speeds = {
+      ferry = 5
+    },
+
+    bridge_speeds = {
+    },
+
+    surface_speeds = {
+      fine_gravel =   walking_speed*0.75,
+      gravel =        walking_speed*0.75,
+      pebblestone =   walking_speed*0.75,
+      mud =           walking_speed*0.5,
+      sand =          walking_speed*0.5
+    },
+
+    tracktype_speeds = {
+    },
+
+    smoothness_speeds = {
+    }
+  }
+end
+
+function process_node(profile, node, result)
+  -- parse access and barrier tags
+  local access = find_access_tag(node, profile.access_tags_hierarchy)
+  if access then
+    if profile.access_tag_blacklist[access] then
+      result.barrier = true
+    end
+  else
+    local barrier = node:get_value_by_key("barrier")
+    if barrier then
+      --  make an exception for rising bollard barriers
+      local bollard = node:get_value_by_key("bollard")
+      local rising_bollard = bollard and "rising" == bollard
+
+      -- make an exception for fence with sensory=audible/audio (virtual livestock fences)
+      local sensory = node:get_value_by_key("sensory")
+      local audible_fence = barrier == "fence" and sensory and (sensory == "audible" or sensory == "audio")
+
+      if profile.barrier_blacklist[barrier] and not rising_bollard and not audible_fence then
+        result.barrier = true
+      end
+    end
+  end
+
+  -- check if node is a traffic light
+  local tag = node:get_value_by_key("highway")
+  if "traffic_signals" == tag then
+    -- Direction should only apply to vehicles
+    result.traffic_lights = true
+  end
+end
+
+-- Block ways where the sidewalk is mapped as a separate parallel way.
+-- Tags like `sidewalk=separate`, `sidewalk:both=separate`, or
+-- `sidewalk:left/right=separate` indicate that the pedestrian path is
+-- already captured by a distinct OSM way, so routing along this
+-- carriageway would duplicate it. Explicit `foot=yes/permissive/designated`
+-- can still override this inference.
+local function handle_sidewalk_separate(profile, way, result, data)
+  local sidewalk = way:get_value_by_key('sidewalk')
+  local sidewalk_both = way:get_value_by_key('sidewalk:both')
+  local sidewalk_left = way:get_value_by_key('sidewalk:left')
+  local sidewalk_right = way:get_value_by_key('sidewalk:right')
+
+  if sidewalk ~= 'separate' and sidewalk_both ~= 'separate'
+      and sidewalk_left ~= 'separate' and sidewalk_right ~= 'separate' then
+    return
+  end
+
+  -- An explicit non-blacklisted foot access tag (e.g. foot=yes/permissive/destination)
+  -- overrides the sidewalk inference for each direction independently.
+  if not (data.forward_access and not profile.access_tag_blacklist[data.forward_access]) then
+    result.forward_mode = mode.inaccessible
+  end
+  if not (data.backward_access and not profile.access_tag_blacklist[data.backward_access]) then
+    result.backward_mode = mode.inaccessible
+  end
+
+  if result.forward_mode == mode.inaccessible and result.backward_mode == mode.inaccessible then
+    return false
+  end
+end
+
+-- main entry point for processsing a way
+function process_way(profile, way, result)
+  -- the intial filtering of ways based on presence of tags
+  -- affects processing times significantly, because all ways
+  -- have to be checked.
+  -- to increase performance, prefetching and intial tag check
+  -- is done in directly instead of via a handler.
+
+  -- in general we should  try to abort as soon as
+  -- possible if the way is not routable, to avoid doing
+  -- unnecessary work. this implies we should check things that
+  -- commonly forbids access early, and handle edge cases later.
+
+  -- data table for storing intermediate values during processing
+  local data = {
+    -- prefetch tags
+    highway = way:get_value_by_key('highway'),
+    bridge = way:get_value_by_key('bridge'),
+    route = way:get_value_by_key('route'),
+    man_made = way:get_value_by_key('man_made'),
+    railway = way:get_value_by_key('railway'),
+    platform = way:get_value_by_key('platform'),
+    amenity = way:get_value_by_key('amenity'),
+    public_transport = way:get_value_by_key('public_transport')
+  }
+
+  -- perform an quick initial check and abort if the way is
+  -- obviously not routable. here we require at least one
+  -- of the prefetched tags to be present, ie. the data table
+  -- cannot be empty
+  if next(data) == nil then     -- is the data table empty?
+    return
+  end
+
+  local handlers = Sequence {
+    -- set the default mode for this profile. if can be changed later
+    -- in case it turns we're e.g. on a ferry
+    WayHandlers.default_mode,
+
+    -- check various tags that could indicate that the way is not
+    -- routable. this includes things like status=impassable,
+    -- toll=yes and oneway=reversible
+    WayHandlers.blocked_ways,
+
+    -- determine access status by checking our hierarchy of
+    -- access tags, e.g: motorcar, motor_vehicle, vehicle
+    WayHandlers.access,
+
+    -- block ways whose sidewalk is separately mapped (sidewalk:*=separate),
+    -- unless foot access is explicitly whitelisted
+    handle_sidewalk_separate,
+
+    -- check whether forward/backward directons are routable
+    WayHandlers.oneway,
+
+    -- check whether forward/backward directons are routable
+    WayHandlers.destinations,
+
+    -- check whether we're using a special transport mode
+    WayHandlers.ferries,
+    WayHandlers.movables,
+
+    -- compute speed taking into account way type, maxspeed tags, etc.
+    WayHandlers.speed,
+    WayHandlers.surface,
+
+    -- handle conveying tag on escalators and moving walkways
+    WayHandlers.conveying,
+
+    -- handle turn lanes and road classification, used for guidance
+    WayHandlers.classification,
+
+    -- handle various other flags
+    WayHandlers.roundabouts,
+    WayHandlers.startpoint,
+
+    -- set name, ref and pronunciation
+    WayHandlers.names,
+
+    -- set weight properties of the way
+    WayHandlers.weights
+  }
+
+  WayHandlers.run(profile, way, result, data, handlers)
+end
+
+-- Extra walking distance (meters-equivalent) a full U-turn is "worth"
+-- avoiding; other angles scale quadratically so straight-through stays free.
+local TURN_PENALTY_METERS = 100
+
+function process_turn (profile, turn)
+  turn.duration = 0.
+
+  if turn.direction_modifier == direction_modifier.u_turn then
+     turn.duration = turn.duration + profile.properties.u_turn_penalty
+  end
+
+  -- smoothness: with weight_name='distance' the weight unit is meters, so
+  -- this literally prices a turn in extra walking distance.
+  if turn.angle ~= nil then
+    local a = math.abs(turn.angle) / 180.0
+    turn.weight = turn.weight + TURN_PENALTY_METERS * a * a
+  end
+
+  if turn.has_traffic_light then
+     turn.duration = profile.properties.traffic_signal_penalty
+  end
+  if profile.properties.weight_name == 'routability' then
+      -- penalize turns from non-local access only segments onto local access only tags
+      if not turn.source_restricted and turn.target_restricted then
+          turn.weight = turn.weight + 3000
+      end
+  end
+end
+
+return {
+  setup = setup,
+  process_way =  process_way,
+  process_node = process_node,
+  process_turn = process_turn
+}

@@ -54,6 +54,9 @@ import {
 } from "../app/src/lib/beacon.ts";
 
 const STEP_FT = 20; // Plan.svelte default resample step (same as prior runs)
+/** Corner bias for the turn-weighted DP variant: 1.5 is the smallest gain
+ *  that marks the 81 St gatehouse corner within Russ's 5-beacon budget. */
+const TURN_GAIN = 1.5;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const segmentsDir = join(here, "segments");
@@ -89,9 +92,17 @@ interface SegmentReport {
   park: string;
   routeLenFt: number;
   routeCoords: LonLat[];
+  /** Turn-penalized "smoothest" route for the same start/end (overlay only;
+   *  beacons are placed on the shortest route). Null if the smooth profile
+   *  wasn't available when run_segment_beacons.mts last ran. */
+  smoothRouteCoords: LonLat[] | null;
+  smoothRouteLenFt: number | null;
   russ: RussWaypoint[];
   /** Corner-first Douglas-Peucker, constrained to exactly Russ's count. */
   dp: { beacons: LonLat[]; driftFt: number; beaconCount: number };
+  /** DP with turn-angle bias (deviation x turn factor) at the same count:
+   *  spends the budget on sharp corners over gentle arcs. */
+  dpTurn: { beacons: LonLat[]; driftFt: number; beaconCount: number };
   /** Greedy walk with params swept to hit Russ's count. */
   constrained: ConstrainedPick;
   old: { beaconCount: number; beacons: LonLat[]; driftFt: number };
@@ -104,6 +115,12 @@ interface SegmentReport {
     /** each Russ waypoint -> nearest DP beacon */
     nnRussToDpMeanFt: number;
     nnRussToDpMaxFt: number;
+    /** i-th turn-weighted DP beacon vs i-th Russ waypoint */
+    dpTurnOrderedMeanFt: number;
+    dpTurnOrderedMaxFt: number;
+    /** each Russ waypoint -> nearest turn-weighted DP beacon */
+    nnRussToDpTurnMeanFt: number;
+    nnRussToDpTurnMaxFt: number;
     /** i-th greedy-constrained beacon vs i-th Russ waypoint (counts match) */
     orderedMeanFt: number | null;
     orderedMaxFt: number | null;
@@ -334,6 +351,12 @@ function toTxt(reports: SegmentReport[]): string {
       `greedy ${mean((t) => t.metrics.nnRussToNewMeanFt).toFixed(0)} ft | ` +
       `old ${mean((t) => t.metrics.nnRussToOldMeanFt).toFixed(0)} ft`,
   );
+  out.push(
+    `  turn-weighted dp (gain ${TURN_GAIN}): ordered mean ` +
+      `${mean((t) => t.metrics.dpTurnOrderedMeanFt).toFixed(0)} ft | nearest ` +
+      `${mean((t) => t.metrics.nnRussToDpTurnMeanFt).toFixed(0)} ft ` +
+      `(marks turn apexes first; not expected to beat plain dp vs Russ)`,
+  );
   return out.join("\n") + "\n";
 }
 
@@ -342,8 +365,10 @@ function toHtml(reports: SegmentReport[]): string {
     name: t.name,
     park: t.park,
     routeCoords: t.routeCoords,
+    smoothRouteCoords: t.smoothRouteCoords,
     russ: t.russ,
     dp: t.dp.beacons,
+    dpTurn: t.dpTurn.beacons,
     constrained: t.constrained.result.beacons,
     old: t.old.beacons,
     stats: {
@@ -353,7 +378,10 @@ function toHtml(reports: SegmentReport[]): string {
       minSpacingFt: t.constrained.minSpacingFt,
       driftFt: t.constrained.driftFt,
       dpDriftFt: t.dp.driftFt,
+      dpTurnDriftFt: t.dpTurn.driftFt,
       oldCount: t.old.beaconCount,
+      smoothRouteLenFt:
+        t.smoothRouteLenFt == null ? null : Math.round(t.smoothRouteLenFt),
     },
   }));
   return `<!doctype html>
@@ -383,9 +411,11 @@ function toHtml(reports: SegmentReport[]): string {
   <div class="legend">
     <label><input type="checkbox" id="ckRuss" checked> <span style="background:#d33"></span>Russ's waypoints (numbered)</label>
     <label><input type="checkbox" id="ckDp" checked> <span style="background:#2a9d2a"></span>Pharos corner-first DP, N=Russ (numbered)</label>
+    <label><input type="checkbox" id="ckDpT"> <span style="background:#8e34c9"></span>Pharos turn-weighted DP (gain ${TURN_GAIN}, numbered)</label>
     <label><input type="checkbox" id="ckNew"> <span style="background:#e08a00"></span>Pharos greedy constrained-to-N</label>
     <label><input type="checkbox" id="ckOld"> <span style="background:#36c"></span>Pharos old autotune (drift 5 ft)</label>
-    <label><input type="checkbox" id="ckRoute" checked> <span style="background:#888;border-radius:2px;height:4px"></span>OSRM route</label>
+    <label><input type="checkbox" id="ckRoute" checked> <span style="background:#888;border-radius:2px;height:4px"></span>OSRM route (shortest)</label>
+    <label><input type="checkbox" id="ckSmooth"> <span style="background:#12a5a5;border-radius:2px;height:4px"></span>OSRM route (smoothest, turn-penalized)</label>
   </div>
   <h3>Stats</h3>
   <table class="stats" id="stats"></table>
@@ -408,7 +438,7 @@ DATA.forEach((d, i) => {
   sel.appendChild(o);
 });
 
-let layers = { route: null, russ: null, dp: null, cons: null, old: null };
+let layers = { route: null, smooth: null, russ: null, dp: null, dpTurn: null, cons: null, old: null };
 function numIcon(n, color) {
   return L.divIcon({ className: "num-icon", iconSize: [18, 18],
     html: '<div style="background:' + color + '">' + n + "</div>" });
@@ -420,6 +450,10 @@ function show(i) {
   Object.values(layers).forEach(l => l && map.removeLayer(l));
   const latlngs = d.routeCoords.map(c => [c[1], c[0]]);
   layers.route = L.polyline(latlngs, { color: "#888", weight: 3, opacity: 0.8 });
+  layers.smooth = d.smoothRouteCoords
+    ? L.polyline(d.smoothRouteCoords.map(c => [c[1], c[0]]),
+        { color: "#12a5a5", weight: 3, opacity: 0.85, dashArray: "8 6" })
+    : null;
   layers.old = L.layerGroup(d.old.map(b =>
     L.circleMarker([b[1], b[0]], { radius: 3, color: "#36c", fillColor: "#36c", fillOpacity: 0.8, weight: 1 })));
   layers.cons = L.layerGroup(d.constrained.map((b, n) =>
@@ -428,6 +462,9 @@ function show(i) {
   layers.dp = L.layerGroup(d.dp.map((b, n) =>
     L.marker([b[1], b[0]], { icon: numIcon(n + 1, "#2a9d2a"), zIndexOffset: 750 })
       .bindTooltip("Pharos corner-first #" + (n + 1))));
+  layers.dpTurn = L.layerGroup(d.dpTurn.map((b, n) =>
+    L.marker([b[1], b[0]], { icon: numIcon(n + 1, "#8e34c9"), zIndexOffset: 650 })
+      .bindTooltip("Pharos turn-weighted #" + (n + 1))));
   layers.russ = L.layerGroup(d.russ.map((w, n) =>
     L.marker([w.lat, w.lon], { icon: numIcon(n + 1, "#d33"), zIndexOffset: 1000 })
       .bindTooltip("Russ #" + (n + 1) + (w.name ? ": " + w.name : "") +
@@ -436,17 +473,23 @@ function show(i) {
   map.fitBounds(L.latLngBounds(latlngs).pad(0.15));
 
   const s = d.stats;
+  const smoothDelta = s.smoothRouteLenFt == null ? "—"
+    : ft(s.smoothRouteLenFt) + " (+" + Math.round(1000 * (s.smoothRouteLenFt - s.routeLenFt) / s.routeLenFt) / 10 + "%)";
   document.getElementById("stats").innerHTML = [
-    ["Route length", ft(s.routeLenFt)],
+    ["Route length (shortest)", ft(s.routeLenFt)],
+    ["Route length (smoothest)", smoothDelta],
     ["Russ waypoints", s.targetCount],
     ["Corner-first (DP) beacons", d.dp.length],
     ["Greedy constrained beacons", d.constrained.length + (s.exactMatch ? "" : " (inexact)")],
     ["Old autotune beacons", s.oldCount],
     ["DP drift", ft(s.dpDriftFt)],
+    ["Turn-DP drift", ft(s.dpTurnDriftFt)],
     ["Greedy drift", ft(s.driftFt) + " (angle " + s.angleDeg + "°, spacing " + (s.minSpacingFt ?? "—") + " ft)"],
     ["Ordered (DP) mean / max", ft(s.dpOrderedMeanFt) + " / " + ft(s.dpOrderedMaxFt)],
+    ["Ordered (turn-DP) mean / max", ft(s.dpTurnOrderedMeanFt) + " / " + ft(s.dpTurnOrderedMaxFt)],
     ["Ordered (greedy) mean / max", ft(s.orderedMeanFt) + " / " + ft(s.orderedMaxFt)],
     ["Nearest (DP) mean / max", ft(s.nnRussToDpMeanFt) + " / " + ft(s.nnRussToDpMaxFt)],
+    ["Nearest (turn-DP) mean / max", ft(s.nnRussToDpTurnMeanFt) + " / " + ft(s.nnRussToDpTurnMaxFt)],
     ["Nearest (greedy) mean / max", ft(s.nnRussToNewMeanFt) + " / " + ft(s.nnRussToNewMaxFt)],
     ["Nearest (old) mean / max", ft(s.nnRussToOldMeanFt) + " / " + ft(s.nnRussToOldMaxFt)],
     ["Russ off-route max", ft(s.russOffRouteMaxFt)],
@@ -455,8 +498,10 @@ function show(i) {
 function sync() {
   const want = {
     route: document.getElementById("ckRoute").checked,
+    smooth: document.getElementById("ckSmooth").checked,
     russ: document.getElementById("ckRuss").checked,
     dp: document.getElementById("ckDp").checked,
+    dpTurn: document.getElementById("ckDpT").checked,
     cons: document.getElementById("ckNew").checked,
     old: document.getElementById("ckOld").checked,
   };
@@ -465,7 +510,7 @@ function sync() {
     if (want[k]) layers[k].addTo(map); else map.removeLayer(layers[k]);
   }
 }
-["ckRoute", "ckRuss", "ckDp", "ckNew", "ckOld"].forEach(id =>
+["ckRoute", "ckSmooth", "ckRuss", "ckDp", "ckDpT", "ckNew", "ckOld"].forEach(id =>
   document.getElementById(id).addEventListener("change", sync));
 sel.addEventListener("change", () => show(Number(sel.value)));
 show(0);
@@ -496,9 +541,16 @@ async function main() {
     const pick = constrainedPlace(coords, targetN);
     const dpRes = placeBeaconsDP(coords, { maxCount: targetN, stepFt: STEP_FT });
     const dpDrift = chordDriftFt(dpRes.samples, dpRes.indices);
+    const dpTurnRes = placeBeaconsDP(coords, {
+      maxCount: targetN,
+      stepFt: STEP_FT,
+      turnGain: TURN_GAIN,
+    });
+    const dpTurnDrift = chordDriftFt(dpTurnRes.samples, dpTurnRes.indices);
     const russPts: LonLat[] = russ.map((w) => [w.lon, w.lat] as LonLat);
     const newPts = pick.result.beacons;
     const dpPts = dpRes.beacons;
+    const dpTurnPts = dpTurnRes.beacons;
     const oldPts: LonLat[] = old.beacons;
 
     const exact = pick.beaconCount === targetN;
@@ -506,7 +558,9 @@ async function main() {
       ? russPts.map((p, i) => haversineFt(p, newPts[i]))
       : null;
     const dpOrdered = russPts.map((p, i) => haversineFt(p, dpPts[i]));
+    const dpTurnOrdered = russPts.map((p, i) => haversineFt(p, dpTurnPts[i]));
     const nnDp = nnStats(russPts, dpPts);
+    const nnDpTurn = nnStats(russPts, dpTurnPts);
     const nnNew = nnStats(russPts, newPts);
     const nnOld = nnStats(russPts, oldPts);
     const offRoute = Math.max(...russPts.map((p) => distToPolylineFt(p, coords)));
@@ -516,8 +570,15 @@ async function main() {
       park: r.park,
       routeLenFt: polylineLengthFt(coords),
       routeCoords: coords,
+      smoothRouteCoords: old.smoothRouteCoords ?? null,
+      smoothRouteLenFt: old.smoothRouteLenFt ?? null,
       russ,
       dp: { beacons: dpPts, driftFt: dpDrift, beaconCount: dpPts.length },
+      dpTurn: {
+        beacons: dpTurnPts,
+        driftFt: dpTurnDrift,
+        beaconCount: dpTurnPts.length,
+      },
       constrained: pick,
       old: { beaconCount: old.beaconCount, beacons: oldPts, driftFt: old.driftFt },
       metrics: {
@@ -527,6 +588,11 @@ async function main() {
         dpOrderedMaxFt: Math.max(...dpOrdered),
         nnRussToDpMeanFt: nnDp.meanFt,
         nnRussToDpMaxFt: nnDp.maxFt,
+        dpTurnOrderedMeanFt:
+          dpTurnOrdered.reduce((a, b) => a + b, 0) / dpTurnOrdered.length,
+        dpTurnOrderedMaxFt: Math.max(...dpTurnOrdered),
+        nnRussToDpTurnMeanFt: nnDpTurn.meanFt,
+        nnRussToDpTurnMaxFt: nnDpTurn.maxFt,
         orderedMeanFt: ordered
           ? ordered.reduce((a, b) => a + b, 0) / ordered.length
           : null,
@@ -559,6 +625,12 @@ async function main() {
             beaconCount: t.dp.beaconCount,
             driftFt: t.dp.driftFt,
             beacons: t.dp.beacons,
+          },
+          dpTurn: {
+            turnGain: TURN_GAIN,
+            beaconCount: t.dpTurn.beaconCount,
+            driftFt: t.dpTurn.driftFt,
+            beacons: t.dpTurn.beacons,
           },
           greedy: {
             beaconCount: t.constrained.beaconCount,
