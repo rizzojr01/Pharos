@@ -31,7 +31,9 @@
  *   constrained_beacons_output.json full structured result per segment
  *   constrained_beacons_output.csv  flat rows: route,beacon_index,lat,lon,is_endpoint
  *   constrained_beacons_output.txt  human-readable per-segment comparison
- *   compare_beacons.html            Leaflet map: Russ vs constrained vs old
+ *
+ * (The public compare_beacons.html page is generated separately by
+ *  gen_compare_page.mts and shows only app-parity options.)
  *
  * Usage:
  *   node --experimental-strip-types tools/run_constrained_beacons.mts
@@ -368,175 +370,6 @@ function toTxt(reports: SegmentReport[]): string {
   return out.join("\n") + "\n";
 }
 
-function toHtml(reports: SegmentReport[]): string {
-  const data = reports.map((t) => ({
-    name: t.name,
-    park: t.park,
-    routeCoords: t.routeCoords,
-    smoothRouteCoords: t.smoothRouteCoords,
-    russ: t.russ,
-    dp: t.dp.beacons,
-    dpTurn: t.dpTurn.beacons,
-    dpSmooth: t.dpSmooth?.beacons ?? null,
-    constrained: t.constrained.result.beacons,
-    old: t.old.beacons,
-    stats: {
-      ...t.metrics,
-      routeLenFt: Math.round(t.routeLenFt),
-      angleDeg: t.constrained.angleDeg,
-      minSpacingFt: t.constrained.minSpacingFt,
-      driftFt: t.constrained.driftFt,
-      dpDriftFt: t.dp.driftFt,
-      dpTurnDriftFt: t.dpTurn.driftFt,
-      oldCount: t.old.beaconCount,
-      smoothRouteLenFt:
-        t.smoothRouteLenFt == null ? null : Math.round(t.smoothRouteLenFt),
-    },
-  }));
-  return `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>Pharos beacons vs Russ's waypoints</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"><\/script>
-<style>
-  body { margin: 0; font: 14px/1.45 -apple-system, sans-serif; display: flex; height: 100vh; }
-  #side { width: 380px; padding: 12px 16px; overflow-y: auto; border-right: 1px solid #ddd; box-sizing: border-box; }
-  #map { flex: 1; }
-  select { width: 100%; font-size: 14px; padding: 4px; margin-bottom: 10px; }
-  .legend span { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
-  .stats td { padding: 1px 8px 1px 0; }
-  label { display: block; margin: 2px 0; }
-  h3 { margin: 8px 0 4px; }
-  .num-icon { background: transparent; border: none; }
-  .num-icon div { width: 18px; height: 18px; border-radius: 50%; color: #fff; font: bold 11px/18px sans-serif; text-align: center; box-shadow: 0 0 3px rgba(0,0,0,.5); }
-</style>
-</head>
-<body>
-<div id="side">
-  <h2 style="margin-top:0">Beacons vs Russ</h2>
-  <select id="seg"></select>
-  <div class="legend">
-    <label><input type="checkbox" id="ckRuss" checked> <span style="background:#d33"></span>Russ's waypoints (numbered)</label>
-    <label><input type="checkbox" id="ckDp" checked> <span style="background:#2a9d2a"></span>Pharos corner-first DP, N=Russ (numbered)</label>
-    <label><input type="checkbox" id="ckDpT"> <span style="background:#8e34c9"></span>Pharos turn-weighted DP (gain ${TURN_GAIN}, numbered)</label>
-    <label><input type="checkbox" id="ckNew"> <span style="background:#e08a00"></span>Pharos greedy constrained-to-N</label>
-    <label><input type="checkbox" id="ckOld"> <span style="background:#36c"></span>Pharos old autotune (drift 5 ft)</label>
-    <label><input type="checkbox" id="ckRoute" checked> <span style="background:#888;border-radius:2px;height:4px"></span>OSRM route (shortest)</label>
-    <label><input type="checkbox" id="ckSmooth"> <span style="background:#12a5a5;border-radius:2px;height:4px"></span>OSRM route (smoothest, turn-penalized)</label>
-    <label><input type="checkbox" id="ckDpS"> <span style="background:#0b6e6e"></span>Pharos corner-first DP on smoothest (numbered)</label>
-  </div>
-  <h3>Stats</h3>
-  <table class="stats" id="stats"></table>
-  <p style="color:#666">Ordered = i-th beacon vs i-th Russ waypoint.
-  Nearest = each Russ waypoint to its closest beacon. "Russ off-route" = how far
-  his waypoints stray from the OSRM path (large = different path walked).</p>
-</div>
-<div id="map"></div>
-<script>
-const DATA = ${JSON.stringify(data)};
-const map = L.map("map");
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 19, attribution: "&copy; OpenStreetMap contributors",
-}).addTo(map);
-
-const sel = document.getElementById("seg");
-DATA.forEach((d, i) => {
-  const o = document.createElement("option");
-  o.value = i; o.textContent = d.name;
-  sel.appendChild(o);
-});
-
-let layers = { route: null, smooth: null, russ: null, dp: null, dpTurn: null, dpSmooth: null, cons: null, old: null };
-function numIcon(n, color) {
-  return L.divIcon({ className: "num-icon", iconSize: [18, 18],
-    html: '<div style="background:' + color + '">' + n + "</div>" });
-}
-function ft(v) { return v == null ? "—" : Math.round(v) + " ft"; }
-
-function show(i) {
-  const d = DATA[i];
-  Object.values(layers).forEach(l => l && map.removeLayer(l));
-  const latlngs = d.routeCoords.map(c => [c[1], c[0]]);
-  layers.route = L.polyline(latlngs, { color: "#888", weight: 3, opacity: 0.8 });
-  layers.smooth = d.smoothRouteCoords
-    ? L.polyline(d.smoothRouteCoords.map(c => [c[1], c[0]]),
-        { color: "#12a5a5", weight: 3, opacity: 0.85, dashArray: "8 6" })
-    : null;
-  layers.old = L.layerGroup(d.old.map(b =>
-    L.circleMarker([b[1], b[0]], { radius: 3, color: "#36c", fillColor: "#36c", fillOpacity: 0.8, weight: 1 })));
-  layers.cons = L.layerGroup(d.constrained.map((b, n) =>
-    L.marker([b[1], b[0]], { icon: numIcon(n + 1, "#e08a00"), zIndexOffset: 500 })
-      .bindTooltip("Pharos greedy #" + (n + 1))));
-  layers.dp = L.layerGroup(d.dp.map((b, n) =>
-    L.marker([b[1], b[0]], { icon: numIcon(n + 1, "#2a9d2a"), zIndexOffset: 750 })
-      .bindTooltip("Pharos corner-first #" + (n + 1))));
-  layers.dpTurn = L.layerGroup(d.dpTurn.map((b, n) =>
-    L.marker([b[1], b[0]], { icon: numIcon(n + 1, "#8e34c9"), zIndexOffset: 650 })
-      .bindTooltip("Pharos turn-weighted #" + (n + 1))));
-  layers.dpSmooth = d.dpSmooth
-    ? L.layerGroup(d.dpSmooth.map((b, n) =>
-        L.marker([b[1], b[0]], { icon: numIcon(n + 1, "#0b6e6e"), zIndexOffset: 600 })
-          .bindTooltip("Pharos corner-first (smoothest route) #" + (n + 1))))
-    : null;
-  layers.russ = L.layerGroup(d.russ.map((w, n) =>
-    L.marker([w.lat, w.lon], { icon: numIcon(n + 1, "#d33"), zIndexOffset: 1000 })
-      .bindTooltip("Russ #" + (n + 1) + (w.name ? ": " + w.name : "") +
-        (w.description ? " — " + w.description : ""))));
-  sync();
-  map.fitBounds(L.latLngBounds(latlngs).pad(0.15));
-
-  const s = d.stats;
-  const smoothDelta = s.smoothRouteLenFt == null ? "—"
-    : ft(s.smoothRouteLenFt) + " (+" + Math.round(1000 * (s.smoothRouteLenFt - s.routeLenFt) / s.routeLenFt) / 10 + "%)";
-  document.getElementById("stats").innerHTML = [
-    ["Route length (shortest)", ft(s.routeLenFt)],
-    ["Route length (smoothest)", smoothDelta],
-    ["Russ waypoints", s.targetCount],
-    ["Corner-first (DP) beacons", d.dp.length],
-    ["Greedy constrained beacons", d.constrained.length + (s.exactMatch ? "" : " (inexact)")],
-    ["Old autotune beacons", s.oldCount],
-    ["DP drift", ft(s.dpDriftFt)],
-    ["Turn-DP drift", ft(s.dpTurnDriftFt)],
-    ["Greedy drift", ft(s.driftFt) + " (angle " + s.angleDeg + "°, spacing " + (s.minSpacingFt ?? "—") + " ft)"],
-    ["Ordered (DP) mean / max", ft(s.dpOrderedMeanFt) + " / " + ft(s.dpOrderedMaxFt)],
-    ["Ordered (turn-DP) mean / max", ft(s.dpTurnOrderedMeanFt) + " / " + ft(s.dpTurnOrderedMaxFt)],
-    ["Ordered (greedy) mean / max", ft(s.orderedMeanFt) + " / " + ft(s.orderedMaxFt)],
-    ["Nearest (DP) mean / max", ft(s.nnRussToDpMeanFt) + " / " + ft(s.nnRussToDpMaxFt)],
-    ["Nearest (turn-DP) mean / max", ft(s.nnRussToDpTurnMeanFt) + " / " + ft(s.nnRussToDpTurnMaxFt)],
-    ["Nearest (DP on smoothest) mean / max", ft(s.nnRussToDpSmoothMeanFt) + " / " + ft(s.nnRussToDpSmoothMaxFt)],
-    ["Nearest (greedy) mean / max", ft(s.nnRussToNewMeanFt) + " / " + ft(s.nnRussToNewMaxFt)],
-    ["Nearest (old) mean / max", ft(s.nnRussToOldMeanFt) + " / " + ft(s.nnRussToOldMaxFt)],
-    ["Russ off-route max", ft(s.russOffRouteMaxFt)],
-  ].map(r => "<tr><td>" + r[0] + "</td><td><b>" + r[1] + "</b></td></tr>").join("");
-}
-function sync() {
-  const want = {
-    route: document.getElementById("ckRoute").checked,
-    smooth: document.getElementById("ckSmooth").checked,
-    russ: document.getElementById("ckRuss").checked,
-    dp: document.getElementById("ckDp").checked,
-    dpTurn: document.getElementById("ckDpT").checked,
-    dpSmooth: document.getElementById("ckDpS").checked,
-    cons: document.getElementById("ckNew").checked,
-    old: document.getElementById("ckOld").checked,
-  };
-  for (const k in layers) {
-    if (!layers[k]) continue;
-    if (want[k]) layers[k].addTo(map); else map.removeLayer(layers[k]);
-  }
-}
-["ckRoute", "ckSmooth", "ckRuss", "ckDp", "ckDpT", "ckDpS", "ckNew", "ckOld"].forEach(id =>
-  document.getElementById(id).addEventListener("change", sync));
-sel.addEventListener("change", () => show(Number(sel.value)));
-show(0);
-<\/script>
-</body>
-</html>
-`;
-}
-
 // --- Main --------------------------------------------------------------------- //
 async function main() {
   const routes: Route[] = JSON.parse(
@@ -715,10 +548,9 @@ async function main() {
   await writeFile(join(outDir, "constrained_beacons_output.csv"), toCsv(reports));
   const txt = toTxt(reports);
   await writeFile(join(outDir, "constrained_beacons_output.txt"), txt);
-  await writeFile(join(outDir, "compare_beacons.html"), toHtml(reports));
 
   process.stderr.write(
-    `\nWrote per-segment files + aggregates + compare_beacons.html to tools/segments_constrained/\n\n`,
+    `\nWrote per-segment files + aggregates to tools/segments_constrained/\n\n`,
   );
   process.stdout.write(txt);
 }
