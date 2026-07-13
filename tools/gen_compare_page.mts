@@ -8,11 +8,15 @@
  *   Beacon placement   Fewest beacons | Corner-first
  *                      (autotune / tuneDP, drift 5 ft, step 20 ft --
  *                       Plan.svelte defaults)
+ *   Beacon count       Drift budget (app) | Match Russ's N (benchmark)
+ *                      (the N-mode constrains both methods to exactly
+ *                       Russ's beacon count for a 1:1 comparison)
  *
  * Russ's hand-placed waypoints stay as the reference layer, with
- * nearest-beacon stats for the selected combination.
+ * nearest-beacon stats for the selected combination (plus ordered i-th vs
+ * i-th stats in the match-N mode).
  *
- * Count-constrained and turn-weighted research variants live in
+ * Turn-weighted and other research variants live in
  * run_constrained_beacons.mts outputs (JSON/CSV/TXT), not on this page.
  *
  * Inputs (no network -- reuses the segment pipeline's outputs):
@@ -31,12 +35,15 @@ import { dirname, join } from "node:path";
 
 import {
   autotune,
+  chordDriftFt,
+  placeBeaconsDP,
   polylineLengthFt,
   tuneDP,
   EARTH_RADIUS_FT,
   type LonLat,
   type TuneResult,
 } from "../app/src/lib/beacon.ts";
+import { constrainedPlace } from "./constrained_place.mts";
 
 const DRIFT_FT = 5; // Plan.svelte default ("Maximum drift")
 const STEP_FT = 20; // Plan.svelte default resample step
@@ -92,25 +99,49 @@ function nnStats(from: readonly LonLat[], to: readonly LonLat[]) {
   return { meanFt: sum / from.length, maxFt: max };
 }
 
-/** One placement = beacons + drift + nearest-vs-Russ stats. */
+/** One placement = beacons + drift + nearest-vs-Russ stats. In "matchN" mode
+ *  both methods are constrained to exactly Russ's beacon count (the page's
+ *  1:1 benchmark), and ordered i-th-vs-i-th stats are added. */
 function place(
   coords: LonLat[] | null,
   russPts: LonLat[],
   method: "greedy" | "dp",
+  matchN: boolean,
 ) {
   if (!coords) return null;
-  const tune: TuneResult =
-    method === "dp"
-      ? tuneDP(coords, DRIFT_FT, { stepFt: STEP_FT })
-      : autotune(coords, DRIFT_FT, { stepFt: STEP_FT });
-  const beacons = tune.result.beacons.map((b) => [b[0], b[1]] as LonLat);
+  let beacons: LonLat[];
+  let driftFt: number;
+  if (!matchN) {
+    const tune: TuneResult =
+      method === "dp"
+        ? tuneDP(coords, DRIFT_FT, { stepFt: STEP_FT })
+        : autotune(coords, DRIFT_FT, { stepFt: STEP_FT });
+    beacons = tune.result.beacons.map((b) => [b[0], b[1]] as LonLat);
+    driftFt = tune.driftFt;
+  } else if (method === "dp") {
+    const r = placeBeaconsDP(coords, { maxCount: russPts.length, stepFt: STEP_FT });
+    beacons = r.beacons.map((b) => [b[0], b[1]] as LonLat);
+    driftFt = chordDriftFt(r.samples, r.indices);
+  } else {
+    const pick = constrainedPlace(coords, russPts.length, STEP_FT);
+    beacons = pick.result.beacons.map((b) => [b[0], b[1]] as LonLat);
+    driftFt = pick.driftFt;
+  }
   const nn = nnStats(russPts, beacons);
+  const ordered =
+    matchN && beacons.length === russPts.length
+      ? russPts.map((p, i) => haversineFt(p, beacons[i]))
+      : null;
   return {
     beacons,
     count: beacons.length,
-    driftFt: Math.round(tune.driftFt * 10) / 10,
+    driftFt: Math.round(driftFt * 10) / 10,
     nnMeanFt: Math.round(nn.meanFt),
     nnMaxFt: Math.round(nn.maxFt),
+    ordMeanFt: ordered
+      ? Math.round(ordered.reduce((a, b) => a + b, 0) / ordered.length)
+      : null,
+    ordMaxFt: ordered ? Math.round(Math.max(...ordered)) : null,
   };
 }
 
@@ -142,8 +173,10 @@ async function main() {
           russOffRouteMaxFt: Math.round(
             Math.max(...russPts.map((p) => distToPolylineFt(p, shortest))),
           ),
-          greedy: place(shortest, russPts, "greedy"),
-          dp: place(shortest, russPts, "dp"),
+          greedy: place(shortest, russPts, "greedy", false),
+          dp: place(shortest, russPts, "dp", false),
+          greedyN: place(shortest, russPts, "greedy", true),
+          dpN: place(shortest, russPts, "dp", true),
         },
         smoothest: smooth
           ? {
@@ -152,8 +185,10 @@ async function main() {
               russOffRouteMaxFt: Math.round(
                 Math.max(...russPts.map((p) => distToPolylineFt(p, smooth))),
               ),
-              greedy: place(smooth, russPts, "greedy"),
-              dp: place(smooth, russPts, "dp"),
+              greedy: place(smooth, russPts, "greedy", false),
+              dp: place(smooth, russPts, "dp", false),
+              greedyN: place(smooth, russPts, "greedy", true),
+              dpN: place(smooth, russPts, "dp", true),
             }
           : null,
       },
@@ -201,16 +236,25 @@ async function main() {
     <button data-v="dp" aria-selected="false">Corner-first</button>
   </div>
 
+  <h3>Beacon count</h3>
+  <div class="tabs" id="countTabs">
+    <button data-v="drift" aria-selected="true">Drift budget (app)</button>
+    <button data-v="matchN" aria-selected="false">Match Russ's N</button>
+  </div>
+
   <label><input type="checkbox" id="ckRuss" checked>
     <span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:#d33;vertical-align:-1px"></span>
     Russ's waypoints (numbered)</label>
 
   <h3>Stats</h3>
   <table class="stats" id="stats"></table>
-  <p class="muted">Same options and defaults as the app's Plan screen
-  (drift ${DRIFT_FT} ft, step ${STEP_FT} ft). Nearest = each Russ waypoint to
-  its closest Pharos beacon. "Russ off-route" = how far his waypoints stray
-  from the selected route (large = he walked a different path).</p>
+  <p class="muted">Route and placement match the app's Plan screen (drift
+  ${DRIFT_FT} ft, step ${STEP_FT} ft defaults). "Match Russ's N" is the
+  benchmark mode: both methods constrained to exactly Russ's beacon count for
+  a 1:1 comparison. Nearest = each Russ waypoint to its closest Pharos
+  beacon; Ordered = i-th beacon vs i-th Russ waypoint (match-N only). "Russ
+  off-route" = how far his waypoints stray from the selected route (large =
+  he walked a different path).</p>
 </div>
 <div id="map"></div>
 <script>
@@ -230,6 +274,7 @@ DATA.forEach((d, i) => {
 
 let routePref = "shortest";
 let placement = "greedy";
+let countMode = "drift";
 let layers = { route: null, beacons: null, russ: null };
 
 function numIcon(n, color) {
@@ -241,27 +286,34 @@ function ft(v) { return v == null ? "—" : v.toLocaleString() + " ft"; }
 function show() {
   const d = DATA[Number(sel.value)];
   const r = d.routes[routePref] ?? d.routes.shortest;
-  const p = r[placement];
+  const p = r[countMode === "matchN" ? placement + "N" : placement];
   Object.values(layers).forEach(l => l && map.removeLayer(l));
   const latlngs = r.coords.map(c => [c[1], c[0]]);
   layers.route = L.polyline(latlngs, { color: COLORS.route, weight: 3, opacity: 0.85 }).addTo(map);
+  // few beacons (match-N): numbered like Russ's; many (drift mode): dots
   layers.beacons = L.layerGroup(p.beacons.map((b, n) =>
-    L.circleMarker([b[1], b[0]], { radius: 4, color: COLORS.beacons, fillColor: COLORS.beacons, fillOpacity: 0.9, weight: 1 })
-      .bindTooltip("Beacon " + (n + 1) + " of " + p.count))).addTo(map);
+    p.count <= 12
+      ? L.marker([b[1], b[0]], { icon: numIcon(n + 1, COLORS.beacons), zIndexOffset: 500 })
+          .bindTooltip("Pharos #" + (n + 1))
+      : L.circleMarker([b[1], b[0]], { radius: 4, color: COLORS.beacons, fillColor: COLORS.beacons, fillOpacity: 0.9, weight: 1 })
+          .bindTooltip("Beacon " + (n + 1) + " of " + p.count))).addTo(map);
   layers.russ = L.layerGroup(d.russ.map((w, n) =>
     L.marker([w.lat, w.lon], { icon: numIcon(n + 1, "#d33"), zIndexOffset: 1000 })
       .bindTooltip("Russ #" + (n + 1) + (w.name ? ": " + w.name : ""))));
   if (document.getElementById("ckRuss").checked) layers.russ.addTo(map);
   map.fitBounds(L.latLngBounds(latlngs).pad(0.15));
 
-  document.getElementById("stats").innerHTML = [
+  const rows = [
     ["Route length", ft(r.lenFt)],
-    ["Beacons", p.count],
+    ["Beacons", p.count + (countMode === "matchN" && p.count !== d.russ.length ? " (inexact)" : "")],
     ["Worst drift", p.driftFt + " ft"],
     ["Russ waypoints", d.russ.length],
     ["Nearest-to-Russ mean / max", ft(p.nnMeanFt) + " / " + ft(p.nnMaxFt)],
-    ["Russ off-route max", ft(r.russOffRouteMaxFt)],
-  ].map(row => "<tr><td>" + row[0] + "</td><td><b>" + row[1] + "</b></td></tr>").join("");
+  ];
+  if (p.ordMeanFt != null) rows.push(["Ordered mean / max", ft(p.ordMeanFt) + " / " + ft(p.ordMaxFt)]);
+  rows.push(["Russ off-route max", ft(r.russOffRouteMaxFt)]);
+  document.getElementById("stats").innerHTML =
+    rows.map(row => "<tr><td>" + row[0] + "</td><td><b>" + row[1] + "</b></td></tr>").join("");
 }
 
 function wireTabs(id, set) {
@@ -275,6 +327,7 @@ function wireTabs(id, set) {
 }
 wireTabs("routeTabs", v => (routePref = v));
 wireTabs("placeTabs", v => (placement = v));
+wireTabs("countTabs", v => (countMode = v));
 document.getElementById("ckRuss").addEventListener("change", show);
 sel.addEventListener("change", show);
 show();

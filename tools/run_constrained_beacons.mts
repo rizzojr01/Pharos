@@ -45,15 +45,13 @@ import { dirname, join } from "node:path";
 
 import {
   chordDriftFt,
-  enforceMinSpacing,
   haversineFt,
-  placeBeacons,
   placeBeaconsDP,
   polylineLengthFt,
   EARTH_RADIUS_FT,
-  type BeaconResult,
   type LonLat,
 } from "../app/src/lib/beacon.ts";
+import { constrainedPlace, type ConstrainedPick } from "./constrained_place.mts";
 
 const STEP_FT = 20; // Plan.svelte default resample step (same as prior runs)
 /** Corner bias for the turn-weighted DP variant: 1.5 is the smallest gain
@@ -79,14 +77,6 @@ interface RussWaypoint {
   lon: number;
   name: string;
   description: string;
-}
-
-interface ConstrainedPick {
-  angleDeg: number;
-  minSpacingFt: number | null;
-  driftFt: number;
-  beaconCount: number;
-  result: BeaconResult;
 }
 
 interface SegmentReport {
@@ -189,52 +179,6 @@ async function loadRussWaypoints(r: Route): Promise<RussWaypoint[]> {
       description: f[iDesc] ?? "",
     };
   });
-}
-
-// --- Count-constrained parameter search --------------------------------------- //
-/**
- * Sweep angle x min-spacing; return the result whose beacon count is closest
- * to targetN (exact when reachable), tie-broken by smaller drift.
- */
-function constrainedPlace(
-  coords: readonly LonLat[],
-  targetN: number,
-  stepFt = STEP_FT,
-): ConstrainedPick {
-  const spacings: (number | null)[] = [null];
-  for (let s = 10; s <= 1200; s += 10) spacings.push(s);
-
-  let best: ConstrainedPick | null = null;
-  for (let ang = 0.5; ang <= 90; ang += 0.5) {
-    const base = placeBeacons(coords, ang, stepFt, null);
-    for (const ms of spacings) {
-      const r = ms == null ? base : enforceMinSpacing(base, ms);
-      const cand: ConstrainedPick = {
-        angleDeg: ang,
-        minSpacingFt: ms,
-        driftFt: chordDriftFt(r.samples, r.indices),
-        beaconCount: r.beacons.length,
-        result: r,
-      };
-      if (better(cand, best, targetN)) best = cand;
-      // min-spacing only ever removes beacons; once we're below target,
-      // larger spacings can't help.
-      if (r.beacons.length < targetN) break;
-    }
-  }
-  return best!;
-}
-
-function better(
-  a: ConstrainedPick,
-  b: ConstrainedPick | null,
-  targetN: number,
-): boolean {
-  if (!b) return true;
-  const da = Math.abs(a.beaconCount - targetN);
-  const db = Math.abs(b.beaconCount - targetN);
-  if (da !== db) return da < db;
-  return a.driftFt < b.driftFt;
 }
 
 // --- Metrics ------------------------------------------------------------------ //
