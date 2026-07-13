@@ -24,6 +24,29 @@
       ]
     ]
   },
+  "dpTurn": {
+    "turnGain": 1.5,
+    "beaconCount": 4,
+    "driftFt": 54.60754713411262,
+    "beacons": [
+      [
+        -73.973778,
+        40.667154
+      ],
+      [
+        -73.97406045834762,
+        40.666874574331274
+      ],
+      [
+        -73.97277327269194,
+        40.66557369024282
+      ],
+      [
+        -73.973603,
+        40.664587
+      ]
+    ]
+  },
   "greedy": {
     "beaconCount": 4,
     "angleDeg": 13,
@@ -55,6 +78,10 @@
     "dpOrderedMaxFt": 511.13564305926303,
     "nnRussToDpMeanFt": 138.39110237069556,
     "nnRussToDpMaxFt": 446.32517456108144,
+    "dpTurnOrderedMeanFt": 208.84494668852886,
+    "dpTurnOrderedMaxFt": 511.13564305926303,
+    "nnRussToDpTurnMeanFt": 138.39110237069556,
+    "nnRussToDpTurnMaxFt": 446.32517456108144,
     "orderedMeanFt": 205.42776607529993,
     "orderedMaxFt": 432.7424494047694,
     "nnRussToNewMeanFt": 122.17090862963163,

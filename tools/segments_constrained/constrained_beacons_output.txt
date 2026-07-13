@@ -394,3 +394,4 @@ walk with params swept to hit N (greedy). Beacons listed as lat, lon.
 Summary: 30 segments; greedy exact count on 30/30; dp exact on 30/30.
   ordered offset vs Russ:  dp mean 325 ft | greedy mean 305 ft
   nearest offset vs Russ:  dp 215 ft | greedy 201 ft | old 157 ft
+  turn-weighted dp (gain 1.5): ordered mean 338 ft | nearest 221 ft (marks turn apexes first; not expected to beat plain dp vs Russ)

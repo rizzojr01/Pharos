@@ -307,14 +307,56 @@ export interface DpOptions {
   maxDriftFt?: number;
   /** Hard cap on beacon count, endpoints included. Default unbounded. */
   maxCount?: number;
+  /** Corner bias: selection priority becomes
+   *  deviation x (1 + turnGain x turnAngle / 90deg), so a right-angle corner
+   *  with turnGain=2 outranks a straight-line sample of 3x its deviation.
+   *  Deviation measures how far a chord strays; it under-values corners whose
+   *  detour is shallow (a sharp jog that returns to the line within ~50 ft
+   *  loses to a gentle arc bowing out hundreds). The bias spends the beacon
+   *  budget on turn apexes first. maxDriftFt still applies to RAW deviation,
+   *  so the drift guarantee is unchanged. Default 0: pure deviation. */
+  turnGain?: number;
 }
 
 interface DpSpan {
   i: number;
   j: number;
-  /** Interior sample with max perpendicular deviation from chord i-j (-1 if none). */
+  /** Interior sample with max selection score for chord i-j (-1 if none). */
   k: number;
+  /** Selection score at k: raw deviation x turn factor. */
   d: number;
+  /** Max RAW deviation over the span, for the maxDriftFt stop criterion. */
+  dRaw: number;
+}
+
+/** Turn angle (deg) at each sample: direction change between the incoming and
+ *  outgoing legs over a +-window samples span. 0 = straight, 180 = U-turn.
+ *  The window smooths over resampling noise (default 3 samples = 60 ft at
+ *  the 20 ft step). */
+function turnAnglesDeg(
+  samples: readonly LonLat[],
+  window = 3,
+): Float64Array {
+  const n = samples.length;
+  const out = new Float64Array(n);
+  for (let m = 1; m < n - 1; m++) {
+    const a = samples[Math.max(0, m - window)];
+    const p = samples[m];
+    const b = samples[Math.min(n - 1, m + window)];
+    const lat0 = (p[1] * Math.PI) / 180;
+    const sx = DEG_TO_FT * Math.cos(lat0);
+    const sy = DEG_TO_FT;
+    const ux = (p[0] - a[0]) * sx;
+    const uy = (p[1] - a[1]) * sy;
+    const vx = (b[0] - p[0]) * sx;
+    const vy = (b[1] - p[1]) * sy;
+    const lu = Math.hypot(ux, uy);
+    const lv = Math.hypot(vx, vy);
+    if (lu === 0 || lv === 0) continue;
+    const cos = Math.min(1, Math.max(-1, (ux * vx + uy * vy) / (lu * lv)));
+    out[m] = (Math.acos(cos) * 180) / Math.PI;
+  }
+  return out;
 }
 
 export function placeBeaconsDP(
@@ -324,6 +366,7 @@ export function placeBeaconsDP(
   const stepFt = opts.stepFt ?? 20.0;
   const maxDriftFt = opts.maxDriftFt ?? 0;
   const maxCount = opts.maxCount ?? Infinity;
+  const turnGain = opts.turnGain ?? 0;
   const samples = resamplePolyline(coords, stepFt);
   if (samples.length < 2) {
     return {
@@ -332,6 +375,10 @@ export function placeBeaconsDP(
       indices: samples.map((_, i) => i),
     };
   }
+
+  // With turnGain=0 every factor is 1 and the walk reduces to classic DP.
+  const angles = turnGain > 0 ? turnAnglesDeg(samples) : null;
+  const factor = (m: number) => (angles ? 1 + (turnGain * angles[m]) / 90 : 1);
 
   // Same local-projection drift math as chordDriftFt, so the resulting
   // per-chord deviations agree with chordDriftFt(samples, indices).
@@ -346,17 +393,20 @@ export function placeBeaconsDP(
     const L = Math.hypot(bx, by) || 1.0;
     let k = -1;
     let d = 0;
+    let dRaw = 0;
     for (let m = i + 1; m < j; m++) {
       const p = samples[m];
       const px = (p[0] - a[0]) * sx;
       const py = (p[1] - a[1]) * sy;
       const dev = Math.abs(px * by - py * bx) / L;
-      if (dev > d) {
-        d = dev;
+      if (dev > dRaw) dRaw = dev;
+      const score = dev * factor(m);
+      if (score > d) {
+        d = score;
         k = m;
       }
     }
-    return { i, j, k, d };
+    return { i, j, k, d, dRaw };
   };
 
   const spans: DpSpan[] = [measure(0, samples.length - 1)];
@@ -366,8 +416,16 @@ export function placeBeaconsDP(
     for (let s = 1; s < spans.length; s++) {
       if (spans[s].d > spans[wi].d) wi = s;
     }
+    // Score ranks the queue, but the maxDriftFt contract is on raw drift: once
+    // the score-ranked pick is already within drift, split whatever span still
+    // violates it (turnGain=0 makes both picks identical).
+    if (spans[wi].k >= 0 && spans[wi].dRaw <= maxDriftFt) {
+      for (let s = 0; s < spans.length; s++) {
+        if (spans[s].dRaw > spans[wi].dRaw) wi = s;
+      }
+    }
     const w = spans[wi];
-    if (w.k < 0 || w.d <= maxDriftFt) break;
+    if (w.k < 0 || w.dRaw <= maxDriftFt || w.d <= 0) break;
     spans.splice(wi, 1, measure(w.i, w.k), measure(w.k, w.j));
     count++;
   }
@@ -388,12 +446,13 @@ export function placeBeaconsDP(
 export function tuneDP(
   coords: readonly LonLat[],
   maxDriftFt: number,
-  opts: { stepFt?: number; maxCount?: number } = {},
+  opts: { stepFt?: number; maxCount?: number; turnGain?: number } = {},
 ): TuneResult {
   const result = placeBeaconsDP(coords, {
     stepFt: opts.stepFt,
     maxDriftFt,
     maxCount: opts.maxCount,
+    turnGain: opts.turnGain,
   });
   return {
     method: "dp",
