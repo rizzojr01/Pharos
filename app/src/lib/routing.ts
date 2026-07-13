@@ -18,7 +18,14 @@
 
 import type { LonLat } from "./beacon";
 
-export type Profile = "auto" | "pedestrian" | "bicycle";
+export type Profile =
+  | "auto"
+  | "pedestrian"
+  /** Turn-penalized foot routing: trades ~1% extra distance for ~25% fewer
+   *  sharp junction turns (see osrm/foot-smooth.lua). Falls back to plain
+   *  pedestrian endpoints when the self-hosted router is unreachable. */
+  | "pedestrian-smooth"
+  | "bicycle";
 
 interface OsrmEndpoint {
   kind: "osrm";
@@ -38,6 +45,9 @@ type Endpoint = OsrmEndpoint | ValhallaEndpoint;
 const OSRM_FOOT_PHAROS =
   (typeof process !== "undefined" && process.env?.OSRM_FOOT_URL) ||
   "https://pharos-osrm.fly.dev/route/v1/foot";
+const OSRM_FOOT_SMOOTH =
+  (typeof process !== "undefined" && process.env?.OSRM_FOOT_SMOOTH_URL) ||
+  "https://pharos-osrm.fly.dev/smooth/route/v1/foot";
 const OSRM_FOOT = "https://routing.openstreetmap.de/routed-foot/route/v1/foot";
 const OSRM_BIKE = "https://routing.openstreetmap.de/routed-bike/route/v1/bike";
 const OSRM_CAR = "https://router.project-osrm.org/route/v1/driving";
@@ -46,6 +56,13 @@ const VALHALLA = "https://valhalla1.openstreetmap.de/route";
 const PROFILES: Record<Profile, Endpoint[]> = {
   auto: [{ kind: "osrm", url: OSRM_CAR }],
   pedestrian: [
+    { kind: "osrm", url: OSRM_FOOT_PHAROS },
+    { kind: "osrm", url: OSRM_FOOT },
+    { kind: "valhalla", url: VALHALLA, costing: "pedestrian" },
+  ],
+  "pedestrian-smooth": [
+    { kind: "osrm", url: OSRM_FOOT_SMOOTH },
+    // graceful degradation: an ordinary walking route beats no route
     { kind: "osrm", url: OSRM_FOOT_PHAROS },
     { kind: "osrm", url: OSRM_FOOT },
     { kind: "valhalla", url: VALHALLA, costing: "pedestrian" },

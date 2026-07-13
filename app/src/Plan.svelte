@@ -42,6 +42,7 @@
   let driftFt = $state(5);
   let stepFt = $state(20);
   let placement = $state<"greedy" | "dp">("greedy");
+  let routePref = $state<"shortest" | "smoothest">("shortest");
 
   let busy = $state(false);
   let locBusy = $state(false);
@@ -164,7 +165,11 @@
     summary = null;
     announce("Planning route.", { interrupt: true });
     try {
-      const route = await fetchRoute(s.pos, e.pos, "pedestrian");
+      const route = await fetchRoute(
+        s.pos,
+        e.pos,
+        routePref === "smoothest" ? "pedestrian-smooth" : "pedestrian",
+      );
       // Run beacon placement and the OSM Overpass queries in parallel; the
       // crossing and surface fetches are best-effort and never block routing.
       const [tune, crossings, surface] = await Promise.all([
@@ -330,6 +335,19 @@
     <p class="muted small">
       Lower drift = more beacons placed closer together. 5 ft is a good
       default; 1 ft hugs the path tightly but adds ~2x the beacons.
+    </p>
+
+    <span id="route-pref-label" class="label">Route preference</span>
+    <div class="tabs" role="tablist" aria-labelledby="route-pref-label">
+      <button type="button" role="tab" aria-selected={routePref === "shortest"}
+              onclick={() => (routePref = "shortest")}>Shortest</button>
+      <button type="button" role="tab" aria-selected={routePref === "smoothest"}
+              onclick={() => (routePref = "smoothest")}>Smoothest</button>
+    </div>
+    <p class="muted small">
+      Shortest takes the shortest mapped footpath. Smoothest trades a little
+      extra distance (about 1% on average) for noticeably fewer sharp turns at
+      junctions -- easier to follow with audio guidance.
     </p>
 
     <span id="placement-label" class="label">Beacon placement</span>

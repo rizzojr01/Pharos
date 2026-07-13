@@ -1,14 +1,22 @@
-# Self-hosted OSRM (foot, distance-true profile) for Pharos.
+# Self-hosted OSRM for Pharos: two foot graphs behind one port.
+#   /route/v1/foot/...        shortest mapped footpath (foot-distance.lua)
+#   /smooth/route/v1/foot/... fewest/gentlest turns    (foot-smooth.lua)
 #
-# The routing graph is prebuilt locally (see osrm/README.md) and baked into
-# the image, so the Fly machine only runs osrm-routed — no extract at boot.
+# Graphs are prebuilt locally (see osrm/README.md) and baked into the image,
+# so the Fly machine only runs the routers -- no extract at boot.
 #
 # Build + deploy:
 #   cd osrm && fly deploy
 FROM ghcr.io/project-osrm/osrm-backend:latest
 
-COPY data/ /data/
+RUN apt-get update && apt-get install -y --no-install-recommends nginx \
+  && rm -rf /var/lib/apt/lists/*
 
-EXPOSE 5000
-ENTRYPOINT ["osrm-routed"]
-CMD ["--algorithm", "mld", "--ip", "0.0.0.0", "--port", "5000", "/data/nyc.osrm"]
+COPY data/ /data/
+COPY data-smooth/ /data-smooth/
+COPY nginx.conf /etc/nginx/nginx.conf
+COPY start.sh /start.sh
+RUN chmod +x /start.sh
+
+EXPOSE 8080
+ENTRYPOINT ["/bin/bash", "/start.sh"]

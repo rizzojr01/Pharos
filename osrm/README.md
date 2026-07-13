@@ -1,21 +1,32 @@
-# Self-hosted OSRM (foot, distance-true)
+# Self-hosted OSRM (two foot profiles behind one port)
 
 Pharos routes pedestrians with OSRM, but the public FOSSGIS profile weights
 `surface=fine_gravel` ~20% worse per meter, steering routes off paths like
 Central Park's reservoir running track (shorter *and* faster) onto paved
-roads. `foot-distance.lua` is the stock foot profile with
-`weight_name = 'distance'`, so the router returns the shortest mapped
-footpath. See ALGORITHM.md history / gh-pages `compare_beacons.html`.
+roads. We serve two profiles from one Fly app (nginx path routing, see
+`nginx.conf` / `start.sh`):
 
-## Rebuild the graph (needed when the map data or profile changes)
+| path | profile | behavior |
+|---|---|---|
+| `/route/v1/foot/...` | `foot-distance.lua` | `weight_name='distance'`: shortest mapped footpath |
+| `/smooth/route/v1/foot/...` | `foot-smooth.lua` | + per-junction turn penalty (100 m-equiv x (angle/180)^2): ~1% longer, ~25% fewer sharp turns |
+
+See ALGORITHM.md history / gh-pages `compare_beacons.html`.
+
+## Rebuild the graphs (needed when the map data or a profile changes)
 
 ```sh
 cd osrm
 curl -L -o data/nyc.osm.pbf "https://download.bbbike.org/osm/bbbike/NewYork/NewYork.osm.pbf"
+cp data/nyc.osm.pbf data-smooth/nyc-smooth.osm.pbf
 docker run --rm -v "$PWD/data:/data" -v "$PWD/foot-distance.lua:/opt/foot-distance.lua:ro" \
   ghcr.io/project-osrm/osrm-backend:latest osrm-extract -p /opt/foot-distance.lua /data/nyc.osm.pbf
 docker run --rm -v "$PWD/data:/data" ghcr.io/project-osrm/osrm-backend:latest osrm-partition /data/nyc.osrm
 docker run --rm -v "$PWD/data:/data" ghcr.io/project-osrm/osrm-backend:latest osrm-customize /data/nyc.osrm
+docker run --rm -v "$PWD/data-smooth:/data" -v "$PWD/foot-smooth.lua:/opt/foot-smooth.lua:ro" \
+  ghcr.io/project-osrm/osrm-backend:latest osrm-extract -p /opt/foot-smooth.lua /data/nyc-smooth.osm.pbf
+docker run --rm -v "$PWD/data-smooth:/data" ghcr.io/project-osrm/osrm-backend:latest osrm-partition /data/nyc-smooth.osrm
+docker run --rm -v "$PWD/data-smooth:/data" ghcr.io/project-osrm/osrm-backend:latest osrm-customize /data/nyc-smooth.osrm
 ```
 
 ## Run locally (regenerating demo data, development)
@@ -39,7 +50,9 @@ fly launch --copy-config --no-deploy   # first time only
 fly deploy
 ```
 
-Serves at `https://pharos-osrm.fly.dev/route/v1/foot/...` — the app's
-primary pedestrian endpoint in `app/src/lib/routing.ts`.
+Serves at `https://pharos-osrm.fly.dev/route/v1/foot/...` (shortest) and
+`https://pharos-osrm.fly.dev/smooth/route/v1/foot/...` (smoothest) — the
+app's pedestrian endpoints in `app/src/lib/routing.ts`.
 
-`data/` is gitignored (multi-GB graph); rebuild it before deploying.
+`data/` and `data-smooth/` are gitignored (multi-GB graphs); rebuild both
+before deploying.
