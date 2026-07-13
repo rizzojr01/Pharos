@@ -8,10 +8,18 @@
  *   Beacon count       Drift budget (app) | Match Russ's N (benchmark)
  *                      (the N-mode constrains placement to exactly Russ's
  *                       beacon count for a 1:1 comparison)
+ *   Maximum drift      0-25 ft slider (app default 5 ft), live like the
+ *                      app's Plan screen
  *
- * Placement is always corner-first (tuneDP / placeBeaconsDP, drift 5 ft,
- * step 20 ft -- the app's only placement mode; it needs fewer beacons than
- * the greedy walk at the same drift budget).
+ * Placement is always corner-first (placeBeaconsDP, step 20 ft -- the app's
+ * only placement mode; it needs fewer beacons than the greedy walk at the
+ * same drift budget).
+ *
+ * The slider works on a static page because DP is hierarchical: the split
+ * order is independent of the drift budget, so we precompute the full
+ * sequence (beacon + the global worst deviation at the moment it was added)
+ * and the client takes the prefix until that worst deviation falls to the
+ * slider value -- bit-identical to running placeBeaconsDP at that budget.
  *
  * Russ's hand-placed waypoints stay as the reference layer, with
  * nearest-beacon stats for the selected combination (plus ordered i-th vs
@@ -38,10 +46,9 @@ import {
   chordDriftFt,
   placeBeaconsDP,
   polylineLengthFt,
-  tuneDP,
+  resamplePolyline,
   EARTH_RADIUS_FT,
   type LonLat,
-  type TuneResult,
 } from "../app/src/lib/beacon.ts";
 
 const DRIFT_FT = 5; // Plan.svelte default ("Maximum drift")
@@ -98,26 +105,16 @@ function nnStats(from: readonly LonLat[], to: readonly LonLat[]) {
   return { meanFt: sum / from.length, maxFt: max };
 }
 
-/** One placement = beacons + drift + nearest-vs-Russ stats. Corner-first
- *  (DP) only -- the app's sole placement mode. In "matchN" mode placement is
- *  constrained to exactly Russ's beacon count (the page's 1:1 benchmark),
- *  and ordered i-th-vs-i-th stats are added. */
-function place(coords: LonLat[] | null, russPts: LonLat[], matchN: boolean) {
+/** Match-N placement (the page's 1:1 benchmark): corner-first DP constrained
+ *  to exactly Russ's beacon count, with nearest and ordered stats. */
+function placeMatchN(coords: LonLat[] | null, russPts: LonLat[]) {
   if (!coords) return null;
-  let beacons: LonLat[];
-  let driftFt: number;
-  if (!matchN) {
-    const tune: TuneResult = tuneDP(coords, DRIFT_FT, { stepFt: STEP_FT });
-    beacons = tune.result.beacons.map((b) => [b[0], b[1]] as LonLat);
-    driftFt = tune.driftFt;
-  } else {
-    const r = placeBeaconsDP(coords, { maxCount: russPts.length, stepFt: STEP_FT });
-    beacons = r.beacons.map((b) => [b[0], b[1]] as LonLat);
-    driftFt = chordDriftFt(r.samples, r.indices);
-  }
+  const r = placeBeaconsDP(coords, { maxCount: russPts.length, stepFt: STEP_FT });
+  const beacons = r.beacons.map((b) => [b[0], b[1]] as LonLat);
+  const driftFt = chordDriftFt(r.samples, r.indices);
   const nn = nnStats(russPts, beacons);
   const ordered =
-    matchN && beacons.length === russPts.length
+    beacons.length === russPts.length
       ? russPts.map((p, i) => haversineFt(p, beacons[i]))
       : null;
   return {
@@ -130,6 +127,71 @@ function place(coords: LonLat[] | null, russPts: LonLat[], matchN: boolean) {
       ? Math.round(ordered.reduce((a, b) => a + b, 0) / ordered.length)
       : null,
     ordMaxFt: ordered ? Math.round(Math.max(...ordered)) : null,
+  };
+}
+
+/**
+ * Full corner-first split sequence for the drift slider. DP's split order
+ * doesn't depend on the budget -- the budget only decides where the loop
+ * stops -- so the client can reconstruct placeBeaconsDP(coords, {maxDriftFt:
+ * D}) for ANY D by taking sequence entries while the recorded global-worst
+ * deviation exceeds D. Mirrors the measure/split loop in beacon.ts
+ * (turnGain 0 path) exactly.
+ *
+ * Entry format: [lon, lat, sampleIdx, worstDevFtBeforeThisSplit].
+ */
+function dpSequence(coords: LonLat[]) {
+  const samples = resamplePolyline(coords, STEP_FT);
+  const last = samples.length - 1;
+  const measure = (i: number, j: number) => {
+    const a = samples[i];
+    const b = samples[j];
+    const lat0 = (((a[1] + b[1]) / 2) * Math.PI) / 180;
+    const sx = DEG_TO_FT * Math.cos(lat0);
+    const sy = DEG_TO_FT;
+    const bx = (b[0] - a[0]) * sx;
+    const by = (b[1] - a[1]) * sy;
+    const L = Math.hypot(bx, by) || 1.0;
+    let k = -1;
+    let d = 0;
+    for (let m = i + 1; m < j; m++) {
+      const p = samples[m];
+      const px = (p[0] - a[0]) * sx;
+      const py = (p[1] - a[1]) * sy;
+      const dev = Math.abs(px * by - py * bx) / L;
+      if (dev > d) {
+        d = dev;
+        k = m;
+      }
+    }
+    return { i, j, k, d };
+  };
+
+  const spans = [measure(0, last)];
+  const seq: [number, number, number, number][] = [];
+  for (;;) {
+    let wi = 0;
+    for (let s = 1; s < spans.length; s++) {
+      if (spans[s].d > spans[wi].d) wi = s;
+    }
+    const w = spans[wi];
+    if (w.k < 0 || w.d <= 0) break;
+    const p = samples[w.k];
+    // w.d stays full-precision: the client's `w > D` threshold must agree
+    // with beacon.ts exactly, and any rounding flips boundary cases (all
+    // sub-resolution splits vanish at D=0).
+    seq.push([
+      Math.round(p[0] * 1e6) / 1e6,
+      Math.round(p[1] * 1e6) / 1e6,
+      w.k,
+      w.d,
+    ]);
+    spans.splice(wi, 1, measure(w.i, w.k), measure(w.k, w.j));
+  }
+  return {
+    start: [samples[0][0], samples[0][1]],
+    end: [samples[last][0], samples[last][1]],
+    seq,
   };
 }
 
@@ -161,8 +223,8 @@ async function main() {
           russOffRouteMaxFt: Math.round(
             Math.max(...russPts.map((p) => distToPolylineFt(p, shortest))),
           ),
-          dp: place(shortest, russPts, false),
-          dpN: place(shortest, russPts, true),
+          dpSeq: dpSequence(shortest),
+          dpN: placeMatchN(shortest, russPts),
         },
         smoothest: smooth
           ? {
@@ -171,8 +233,8 @@ async function main() {
               russOffRouteMaxFt: Math.round(
                 Math.max(...russPts.map((p) => distToPolylineFt(p, smooth))),
               ),
-              dp: place(smooth, russPts, false),
-              dpN: place(smooth, russPts, true),
+              dpSeq: dpSequence(smooth),
+              dpN: placeMatchN(smooth, russPts),
             }
           : null,
       },
@@ -220,6 +282,11 @@ async function main() {
     <button data-v="matchN" aria-selected="false">Match Russ's N</button>
   </div>
 
+  <div id="driftRow">
+    <label for="drift">Maximum drift: <strong id="driftVal">${DRIFT_FT} ft</strong></label>
+    <input id="drift" type="range" min="0" max="25" step="1" value="${DRIFT_FT}" style="width:100%">
+  </div>
+
   <label><input type="checkbox" id="ckRuss" checked>
     <span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:#d33;vertical-align:-1px"></span>
     Russ's waypoints (numbered)</label>
@@ -260,10 +327,50 @@ function numIcon(n, color) {
 }
 function ft(v) { return v == null ? "—" : v.toLocaleString() + " ft"; }
 
+const DEG_TO_FT = Math.PI / 180 * ${EARTH_RADIUS_FT};
+function distFt(a, b) {
+  const lat0 = (a[1] + b[1]) / 2 * Math.PI / 180;
+  return Math.hypot((b[0] - a[0]) * DEG_TO_FT * Math.cos(lat0), (b[1] - a[1]) * DEG_TO_FT);
+}
+
+// Rebuild placeBeaconsDP(coords, {maxDriftFt: D}) from the precomputed split
+// sequence: DP always splits the current global worst, so the prefix up to
+// the first entry whose recorded worst deviation is <= D IS the placement.
+function placeAtDrift(dpSeq, D, russPts) {
+  const picked = [];
+  let residual = 0;
+  for (const e of dpSeq.seq) {
+    if (e[3] <= D) { residual = e[3]; break; }
+    picked.push(e);
+  }
+  picked.sort((a, b) => a[2] - b[2]);
+  const beacons = [dpSeq.start, ...picked.map(e => [e[0], e[1]]), dpSeq.end];
+  let nnSum = 0, nnMax = 0;
+  for (const p of russPts) {
+    let best = Infinity;
+    for (const b of beacons) best = Math.min(best, distFt(p, b));
+    nnSum += best; nnMax = Math.max(nnMax, best);
+  }
+  return {
+    beacons,
+    count: beacons.length,
+    driftFt: Math.round(residual * 10) / 10,
+    nnMeanFt: Math.round(nnSum / russPts.length),
+    nnMaxFt: Math.round(nnMax),
+    ordMeanFt: null,
+    ordMaxFt: null,
+  };
+}
+
 function show() {
   const d = DATA[Number(sel.value)];
   const r = d.routes[routePref] ?? d.routes.shortest;
-  const p = r[countMode === "matchN" ? "dpN" : "dp"];
+  const drift = Number(document.getElementById("drift").value);
+  document.getElementById("driftVal").textContent = drift + " ft";
+  document.getElementById("driftRow").style.opacity = countMode === "matchN" ? 0.4 : 1;
+  document.getElementById("drift").disabled = countMode === "matchN";
+  const russPts = d.russ.map(w => [w.lon, w.lat]);
+  const p = countMode === "matchN" ? r.dpN : placeAtDrift(r.dpSeq, drift, russPts);
   Object.values(layers).forEach(l => l && map.removeLayer(l));
   const latlngs = r.coords.map(c => [c[1], c[0]]);
   layers.route = L.polyline(latlngs, { color: COLORS.route, weight: 3, opacity: 0.85 }).addTo(map);
@@ -305,6 +412,7 @@ function wireTabs(id, set) {
 wireTabs("routeTabs", v => (routePref = v));
 wireTabs("countTabs", v => (countMode = v));
 document.getElementById("ckRuss").addEventListener("change", show);
+document.getElementById("drift").addEventListener("input", show);
 sel.addEventListener("change", show);
 show();
 <\/script>
