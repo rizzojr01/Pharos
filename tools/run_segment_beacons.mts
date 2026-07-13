@@ -66,6 +66,9 @@ interface Trip {
   start: LonLat;
   end: LonLat;
   route: RouteResult;
+  /** Turn-penalized "smoothest" variant of the same trip (pedestrian-smooth
+   *  profile), kept alongside for the comparison page. Null if unavailable. */
+  smoothRoute: RouteResult | null;
   routeLenFt: number;
   straightFt: number;
   tune: TuneResult & { beaconCount: number };
@@ -74,11 +77,15 @@ interface Trip {
 
 /** Re-attempt fetchRoute on transient public-server failures. Routing is
  *  deterministic, so retries return identical geometry. */
-async function routeWithRetry(r: Route, attempts = 3) {
+async function routeWithRetry(
+  r: Route,
+  profile: "pedestrian" | "pedestrian-smooth",
+  attempts = 3,
+) {
   let lastErr: unknown;
   for (let i = 0; i < attempts; i++) {
     try {
-      return await fetchRoute(r.start, r.end, "pedestrian");
+      return await fetchRoute(r.start, r.end, profile);
     } catch (err) {
       lastErr = err;
       if (i < attempts - 1) await sleep(1000 * 2 ** i);
@@ -107,6 +114,11 @@ function appOutput(t: Trip) {
     minSpacingFt: t.tune.minSpacingFt,
     beacons: t.tune.result.beacons.map((b) => [b[0], b[1]] as LonLat), // [lon, lat]
     routeCoords: t.route.coords.map((c) => [c[0], c[1]] as LonLat), // routed polyline [lon, lat]
+    smoothRouteCoords:
+      t.smoothRoute?.coords.map((c) => [c[0], c[1]] as LonLat) ?? null,
+    smoothRouteLenFt: t.smoothRoute
+      ? polylineLengthFt(t.smoothRoute.coords)
+      : null,
   };
 }
 
@@ -176,11 +188,16 @@ async function main() {
   const failed: Route[] = [];
   for (const r of routes) {
     try {
-      const route = await routeWithRetry(r);
+      const route = await routeWithRetry(r, "pedestrian");
+      // Best-effort: the smooth overlay is informative, not load-bearing.
+      const smoothRoute = await routeWithRetry(r, "pedestrian-smooth").catch(
+        () => null,
+      );
       const tune = autotune(route.coords, DRIFT_FT, { stepFt: STEP_FT });
       trips.push({
         ...r,
         route,
+        smoothRoute,
         routeLenFt: polylineLengthFt(route.coords),
         straightFt: haversineFt(r.start, r.end),
         tune,

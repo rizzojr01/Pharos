@@ -92,6 +92,11 @@ interface SegmentReport {
   park: string;
   routeLenFt: number;
   routeCoords: LonLat[];
+  /** Turn-penalized "smoothest" route for the same start/end (overlay only;
+   *  beacons are placed on the shortest route). Null if the smooth profile
+   *  wasn't available when run_segment_beacons.mts last ran. */
+  smoothRouteCoords: LonLat[] | null;
+  smoothRouteLenFt: number | null;
   russ: RussWaypoint[];
   /** Corner-first Douglas-Peucker, constrained to exactly Russ's count. */
   dp: { beacons: LonLat[]; driftFt: number; beaconCount: number };
@@ -360,6 +365,7 @@ function toHtml(reports: SegmentReport[]): string {
     name: t.name,
     park: t.park,
     routeCoords: t.routeCoords,
+    smoothRouteCoords: t.smoothRouteCoords,
     russ: t.russ,
     dp: t.dp.beacons,
     dpTurn: t.dpTurn.beacons,
@@ -374,6 +380,8 @@ function toHtml(reports: SegmentReport[]): string {
       dpDriftFt: t.dp.driftFt,
       dpTurnDriftFt: t.dpTurn.driftFt,
       oldCount: t.old.beaconCount,
+      smoothRouteLenFt:
+        t.smoothRouteLenFt == null ? null : Math.round(t.smoothRouteLenFt),
     },
   }));
   return `<!doctype html>
@@ -406,7 +414,8 @@ function toHtml(reports: SegmentReport[]): string {
     <label><input type="checkbox" id="ckDpT"> <span style="background:#8e34c9"></span>Pharos turn-weighted DP (gain ${TURN_GAIN}, numbered)</label>
     <label><input type="checkbox" id="ckNew"> <span style="background:#e08a00"></span>Pharos greedy constrained-to-N</label>
     <label><input type="checkbox" id="ckOld"> <span style="background:#36c"></span>Pharos old autotune (drift 5 ft)</label>
-    <label><input type="checkbox" id="ckRoute" checked> <span style="background:#888;border-radius:2px;height:4px"></span>OSRM route</label>
+    <label><input type="checkbox" id="ckRoute" checked> <span style="background:#888;border-radius:2px;height:4px"></span>OSRM route (shortest)</label>
+    <label><input type="checkbox" id="ckSmooth"> <span style="background:#12a5a5;border-radius:2px;height:4px"></span>OSRM route (smoothest, turn-penalized)</label>
   </div>
   <h3>Stats</h3>
   <table class="stats" id="stats"></table>
@@ -429,7 +438,7 @@ DATA.forEach((d, i) => {
   sel.appendChild(o);
 });
 
-let layers = { route: null, russ: null, dp: null, dpTurn: null, cons: null, old: null };
+let layers = { route: null, smooth: null, russ: null, dp: null, dpTurn: null, cons: null, old: null };
 function numIcon(n, color) {
   return L.divIcon({ className: "num-icon", iconSize: [18, 18],
     html: '<div style="background:' + color + '">' + n + "</div>" });
@@ -441,6 +450,10 @@ function show(i) {
   Object.values(layers).forEach(l => l && map.removeLayer(l));
   const latlngs = d.routeCoords.map(c => [c[1], c[0]]);
   layers.route = L.polyline(latlngs, { color: "#888", weight: 3, opacity: 0.8 });
+  layers.smooth = d.smoothRouteCoords
+    ? L.polyline(d.smoothRouteCoords.map(c => [c[1], c[0]]),
+        { color: "#12a5a5", weight: 3, opacity: 0.85, dashArray: "8 6" })
+    : null;
   layers.old = L.layerGroup(d.old.map(b =>
     L.circleMarker([b[1], b[0]], { radius: 3, color: "#36c", fillColor: "#36c", fillOpacity: 0.8, weight: 1 })));
   layers.cons = L.layerGroup(d.constrained.map((b, n) =>
@@ -460,8 +473,11 @@ function show(i) {
   map.fitBounds(L.latLngBounds(latlngs).pad(0.15));
 
   const s = d.stats;
+  const smoothDelta = s.smoothRouteLenFt == null ? "—"
+    : ft(s.smoothRouteLenFt) + " (+" + Math.round(1000 * (s.smoothRouteLenFt - s.routeLenFt) / s.routeLenFt) / 10 + "%)";
   document.getElementById("stats").innerHTML = [
-    ["Route length", ft(s.routeLenFt)],
+    ["Route length (shortest)", ft(s.routeLenFt)],
+    ["Route length (smoothest)", smoothDelta],
     ["Russ waypoints", s.targetCount],
     ["Corner-first (DP) beacons", d.dp.length],
     ["Greedy constrained beacons", d.constrained.length + (s.exactMatch ? "" : " (inexact)")],
@@ -482,6 +498,7 @@ function show(i) {
 function sync() {
   const want = {
     route: document.getElementById("ckRoute").checked,
+    smooth: document.getElementById("ckSmooth").checked,
     russ: document.getElementById("ckRuss").checked,
     dp: document.getElementById("ckDp").checked,
     dpTurn: document.getElementById("ckDpT").checked,
@@ -493,7 +510,7 @@ function sync() {
     if (want[k]) layers[k].addTo(map); else map.removeLayer(layers[k]);
   }
 }
-["ckRoute", "ckRuss", "ckDp", "ckDpT", "ckNew", "ckOld"].forEach(id =>
+["ckRoute", "ckSmooth", "ckRuss", "ckDp", "ckDpT", "ckNew", "ckOld"].forEach(id =>
   document.getElementById(id).addEventListener("change", sync));
 sel.addEventListener("change", () => show(Number(sel.value)));
 show(0);
@@ -553,6 +570,8 @@ async function main() {
       park: r.park,
       routeLenFt: polylineLengthFt(coords),
       routeCoords: coords,
+      smoothRouteCoords: old.smoothRouteCoords ?? null,
+      smoothRouteLenFt: old.smoothRouteLenFt ?? null,
       russ,
       dp: { beacons: dpPts, driftFt: dpDrift, beaconCount: dpPts.length },
       dpTurn: {
