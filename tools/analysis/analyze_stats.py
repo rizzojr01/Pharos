@@ -19,12 +19,113 @@ from __future__ import annotations
 import itertools
 from pathlib import Path
 
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from scipy import stats
 
 HERE = Path(__file__).parent
+FIGS = HERE / "figs"
 PATH_MATCH_FT = 150  # Russ off-route below this = same path walked
+
+# Dependent-variable families: {figure key: (title, y-label, {label: column})}
+FAMILIES: dict[str, tuple[str, str, dict[str, str]]] = {
+    "route_length": (
+        "Walking distance",
+        "route length (ft)",
+        {
+            "shortest": "len_shortest_ft",
+            "smoothest": "len_smoothest_ft",
+            "Russ's path": "len_russ_path_ft",
+        },
+    ),
+    "nn_mean": (
+        "Nearest distance, Russ waypoints → beacons (segment mean)",
+        "nearest distance (ft)",
+        {
+            "d5 × short": "nn_mean_drift5_shortest",
+            "d5 × smooth": "nn_mean_drift5_smoothest",
+            "N × short": "nn_mean_matchN_shortest",
+            "N × smooth": "nn_mean_matchN_smoothest",
+        },
+    ),
+    "nn_max": (
+        "Nearest distance, Russ waypoints → beacons (segment max)",
+        "nearest distance (ft)",
+        {
+            "d5 × short": "nn_max_drift5_shortest",
+            "d5 × smooth": "nn_max_drift5_smoothest",
+            "N × short": "nn_max_matchN_shortest",
+            "N × smooth": "nn_max_matchN_smoothest",
+        },
+    ),
+    "beacon_count": (
+        "Beacon counts",
+        "beacons per segment",
+        {
+            "Russ": "russ_n",
+            "d5 × short": "count_drift5_shortest",
+            "d5 × smooth": "count_drift5_smoothest",
+        },
+    ),
+}
+
+SUBSETS = [
+    ("All", None),
+    ("Central Park", "central_park"),
+    ("Prospect Park", "prospect_park"),
+]
+
+
+def subset(df: pd.DataFrame, park: str | None) -> pd.DataFrame:
+    return df if park is None else df[df["park"] == park]
+
+
+def bar_dot(ax, data: pd.DataFrame, cols: dict[str, str], ylab: str, title: str) -> None:
+    """Bar (mean) + SD error bar + jittered per-segment dots."""
+    rng = np.random.default_rng(42)  # fixed seed: reproducible jitter
+    labels = list(cols)
+    for i, c in enumerate(cols.values()):
+        v = data[c].to_numpy()
+        ax.bar(i, v.mean(), width=0.62, color="#a8c4f0", edgecolor="#2455c3",
+               zorder=1)
+        ax.errorbar(i, v.mean(), yerr=v.std(ddof=1), color="#16305e",
+                    capsize=5, lw=1.4, zorder=3)
+        ax.scatter(i + rng.uniform(-0.16, 0.16, v.size), v, s=14,
+                   color="#16305e", alpha=0.65, zorder=2)
+    ax.set_xticks(range(len(labels)), labels, rotation=20, ha="right", fontsize=8)
+    ax.set_title(title, fontsize=10)
+    ax.set_ylabel(ylab, fontsize=9)
+    ax.spines[["top", "right"]].set_visible(False)
+
+
+def make_figures(df: pd.DataFrame) -> None:
+    FIGS.mkdir(exist_ok=True)
+    for key, (title, ylab, cols) in FAMILIES.items():
+        fig, axes = plt.subplots(1, 3, figsize=(10.5, 3.4), sharey=True)
+        for ax, (name, park) in zip(axes, SUBSETS):
+            d = subset(df, park)
+            bar_dot(ax, d, cols, ylab if ax is axes[0] else "", f"{name} (n={len(d)})")
+        fig.suptitle(title, fontsize=12)
+        fig.tight_layout(rect=(0, 0, 1, 0.96))
+        fig.savefig(FIGS / f"{key}.png", dpi=150)
+        plt.close(fig)
+
+
+def descriptives(df: pd.DataFrame, cols: dict[str, str], out: list[str]) -> None:
+    out.append("")
+    out.append("| condition | subset | n | mean | SD | median | min | max |")
+    out.append("|---|---|---|---|---|---|---|---|")
+    for label, c in cols.items():
+        for name, park in SUBSETS:
+            v = subset(df, park)[c]
+            out.append(
+                f"| {label} | {name} | {len(v)} | {v.mean():.0f} | {v.std(ddof=1):.0f} "
+                f"| {v.median():.0f} | {v.min():.0f} | {v.max():.0f} |"
+            )
 
 
 def rm_anova(data: np.ndarray) -> tuple[float, float, tuple[int, int]]:
@@ -166,6 +267,20 @@ def main() -> None:
         out.append("")
         out.append(f"RM-ANOVA (matched only): F({dfree[0]}, {dfree[1]}) = {f:.2f}, p = {p:.2g}")
 
+    # ------------------------------------- descriptives + bar-dot plots
+    make_figures(df)
+    out.append("")
+    out.append("## Descriptive statistics and plots — all data and by park")
+    out.append("")
+    out.append("Bars = mean, whiskers = ±1 SD, dots = individual segments")
+    out.append("(15 Central Park, 15 Prospect Park).")
+    for key, (title, _ylab, cols) in FAMILIES.items():
+        out.append("")
+        out.append(f"### {title}")
+        out.append("")
+        out.append(f"![{title}](figs/{key}.png)")
+        descriptives(df, cols, out)
+
     md = "\n".join(out) + "\n"
     (HERE / "ANALYSIS.md").write_text(md)
     (HERE / "analysis.html").write_text(to_html(md))
@@ -212,7 +327,14 @@ def to_html(md: str) -> str:
                 body.append("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in r) + "</tr>")
             body.append("</table>")
             continue
-        if ln.startswith("#"):
+        img = re.match(r"^!\[(.*?)\]\((.*?)\)$", ln.strip())
+        if img:
+            flush()
+            body.append(
+                f'<img src="{img.group(2)}" alt="{html_mod.escape(img.group(1))}" '
+                'style="max-width:100%">'
+            )
+        elif ln.startswith("#"):
             flush()
             level = len(ln) - len(ln.lstrip("#"))
             body.append(f"<h{level}>{inline(ln.lstrip('# '))}</h{level}>")
