@@ -319,8 +319,10 @@ DATA.forEach((d, i) => {
   sel.appendChild(o);
 });
 
-let routePref = "shortest";
-let countMode = "drift";
+// Shareable state via URL params: ?seg=<name>&route=smoothest&count=matchN&drift=8
+const params = new URLSearchParams(location.search);
+let routePref = params.get("route") === "smoothest" ? "smoothest" : "shortest";
+let countMode = params.get("count") === "matchN" ? "matchN" : "drift";
 let layers = { route: null, beacons: null, russ: null };
 
 function numIcon(n, color) {
@@ -416,6 +418,17 @@ wireTabs("countTabs", v => (countMode = v));
 document.getElementById("ckRuss").addEventListener("change", show);
 document.getElementById("drift").addEventListener("input", show);
 sel.addEventListener("change", show);
+const segParam = params.get("seg");
+if (segParam) {
+  const i = DATA.findIndex(d => d.name === segParam);
+  if (i >= 0) sel.value = i;
+}
+const driftParam = Number(params.get("drift"));
+if (driftParam >= 0 && driftParam <= 25) document.getElementById("drift").value = driftParam;
+document.querySelectorAll("#routeTabs button").forEach(b =>
+  b.setAttribute("aria-selected", b.dataset.v === routePref));
+document.querySelectorAll("#countTabs button").forEach(b =>
+  b.setAttribute("aria-selected", b.dataset.v === countMode));
 show();
 <\/script>
 </body>
