@@ -164,8 +164,83 @@ def main() -> None:
         out.append("")
         out.append(f"RM-ANOVA (matched only): F({dfree[0]}, {dfree[1]}) = {f:.2f}, p = {p:.2g}")
 
-    (HERE / "ANALYSIS.md").write_text("\n".join(out) + "\n")
-    print("\n".join(out))
+    md = "\n".join(out) + "\n"
+    (HERE / "ANALYSIS.md").write_text(md)
+    (HERE / "analysis.html").write_text(to_html(md))
+    print(md)
+
+
+def to_html(md: str) -> str:
+    """Minimal renderer for the limited markdown this script emits
+    (headings, pipe tables, paragraphs, **bold**, `code`, escaped \\*)."""
+    import html as html_mod
+    import re
+
+    def inline(s: str) -> str:
+        s = html_mod.escape(s, quote=False)
+        s = s.replace("\\*", "*")
+        s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
+        s = re.sub(r"`(.+?)`", r"<code>\1</code>", s)
+        return s
+
+    body: list[str] = []
+    lines = md.split("\n")
+    i = 0
+    para: list[str] = []
+
+    def flush() -> None:
+        if para:
+            body.append(f"<p>{inline(' '.join(para))}</p>")
+            para.clear()
+
+    while i < len(lines):
+        ln = lines[i]
+        if ln.startswith("|"):
+            flush()
+            rows = []
+            while i < len(lines) and lines[i].startswith("|"):
+                cells = [c.strip() for c in lines[i].strip("|").split("|")]
+                rows.append(cells)
+                i += 1
+            body.append("<table>")
+            body.append(
+                "<tr>" + "".join(f"<th>{inline(c)}</th>" for c in rows[0]) + "</tr>"
+            )
+            for r in rows[2:]:  # skip separator row
+                body.append("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in r) + "</tr>")
+            body.append("</table>")
+            continue
+        if ln.startswith("#"):
+            flush()
+            level = len(ln) - len(ln.lstrip("#"))
+            body.append(f"<h{level}>{inline(ln.lstrip('# '))}</h{level}>")
+        elif not ln.strip():
+            flush()
+        else:
+            para.append(ln.strip())
+        i += 1
+    flush()
+
+    return f"""<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Beacons vs Russ — statistical analysis</title>
+<style>
+  body {{ font: 15px/1.55 -apple-system, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #222; }}
+  table {{ border-collapse: collapse; margin: 0.8em 0; }}
+  th, td {{ border: 1px solid #ccc; padding: 4px 10px; text-align: left; }}
+  th {{ background: #f2f2f2; }}
+  code {{ background: #f4f4f4; padding: 1px 4px; border-radius: 3px; }}
+  a {{ color: #2455c3; }}
+</style>
+</head>
+<body>
+<p><a href="compare_beacons.html">&larr; back to the map</a></p>
+{chr(10).join(body)}
+</body>
+</html>
+"""
 
 
 if __name__ == "__main__":

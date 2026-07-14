@@ -293,6 +293,8 @@ async function main() {
 
   <h3>Stats</h3>
   <table class="stats" id="stats"></table>
+  <p><a href="analysis.html" style="color:#2455c3">Aggregate statistics across all 30
+  segments (means ± SD, ANOVAs, t-tests) &rarr;</a></p>
   <p class="muted">Placement is corner-first, the app's only mode (drift
   ${DRIFT_FT} ft, step ${STEP_FT} ft defaults). "Match Russ's N" is the
   benchmark mode: placement constrained to exactly Russ's beacon count for a
