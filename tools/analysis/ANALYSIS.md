@@ -8,15 +8,24 @@ pairwise tests; \* = significant at α = .05 after correction.
 
 ## Walking distance (route length, ft)
 
-Both routes come from start/end only — Russ's waypoints are never used
-as routing input, only as the measurement target below.
+Pharos routes come from start/end only. `Russ's path` is his suggested
+route reconstructed through his waypoints — a **reference measurement of
+what he proposed**, not a Pharos routing mode (his waypoints are never
+input to our algorithm).
 
 | route | mean ± SD |
 |---|---|
-| shortest | 2301 ± 891 |
-| smoothest | 2350 ± 899 |
+| Pharos shortest | 2301 ± 891 |
+| Pharos smoothest | 2350 ± 899 |
+| Russ's path (reference) | 2688 ± 1037 |
 
-Paired t-test, smoothest − shortest: Δ = +49 ft (+2.1%), t(29) = 4.39, p = 0.00014, Cohen's dz = 0.80.
+RM-ANOVA: F(2, 58) = 24.68, p = 1.8e-08
+
+| comparison | mean Δ (ft) | t(29) | p | p (Holm) | Cohen's dz |
+|---|---|---|---|---|---|
+| Pharos shortest − Pharos smoothest | -49 | -4.39 | 0.00014 | 0.00016 **\*** | -0.80 |
+| Pharos shortest − Russ's path (reference) | -387 | -5.35 | 9.7e-06 | 2.9e-05 **\*** | -0.98 |
+| Pharos smoothest − Russ's path (reference) | -338 | -4.59 | 8e-05 | 0.00016 **\*** | -0.84 |
 
 ## Nearest distance, Russ waypoints → Pharos beacons (ft)
 

@@ -4,15 +4,17 @@
  *
  *   - nearest distance from each Russ waypoint to our beacons, per condition:
  *       {app drift-5, match-Russ-N} x {shortest, smoothest}   (mean + max)
- *   - walking distance: shortest route vs smoothest route
+ *   - walking distance: our shortest and smoothest routes, plus Russ's own
+ *       path length (reconstructed by routing through his waypoints). The
+ *       reconstruction DESCRIBES the path he suggested so we can measure it
+ *       -- it is a reference value, never an input to or variant of the
+ *       Pharos algorithm, which only ever sees start/end.
  *   - beacon counts: ours at drift 5 per route vs Russ's N
  *
- * The ONLY Russ data used is his waypoint positions as the measurement
- * target -- never as routing input (start/end-only is the methodology
- * contract, so no "route through Russ's waypoints" condition).
- *
  * Inputs: tools/segments/<segment>_app_output.json (both routes),
- *         tools/segments_constrained/russ_waypoints.json. No network.
+ *         tools/segments_constrained/russ_waypoints.json,
+ *         OSRM foot-distance server to reconstruct Russ's path
+ *         (OSRM_FOOT_URL, default http://localhost:5001/route/v1/foot).
  *
  * Output: tools/analysis/segment_stats.csv
  *
@@ -33,6 +35,8 @@ import {
 
 const DRIFT_FT = 5;
 const STEP_FT = 20;
+const OSRM_FOOT =
+  process.env.OSRM_FOOT_URL ?? "http://localhost:5001/route/v1/foot";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const toolsDir = join(here, "..");
@@ -96,6 +100,24 @@ function beaconsAtN(coords: LonLat[], n: number): LonLat[] {
   );
 }
 
+/** Length of Russ's suggested path, reconstructed by snapping the walk
+ *  through his waypoints to the footpath network. Reference measurement of
+ *  HIS route -- not a Pharos routing mode. */
+async function russPathLenFt(points: LonLat[]): Promise<number> {
+  const coordStr = points.map((p) => `${p[0]},${p[1]}`).join(";");
+  const url = `${OSRM_FOOT}/${coordStr}?overview=full&geometries=geojson&continue_straight=false`;
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`OSRM HTTP ${resp.status}`);
+  const data = await resp.json();
+  if (data.code !== "Ok" || !data.routes?.length) {
+    throw new Error(`OSRM error: ${data.message ?? data.code}`);
+  }
+  const coords = (data.routes[0].geometry.coordinates as number[][]).map(
+    (c) => [c[0], c[1]] as LonLat,
+  );
+  return polylineLengthFt(coords);
+}
+
 async function main() {
   const russAll: Array<{
     name: string;
@@ -115,6 +137,7 @@ async function main() {
       "russ_n",
       "len_shortest_ft",
       "len_smoothest_ft",
+      "len_russ_path_ft",
       "count_drift5_shortest",
       "count_drift5_smoothest",
       "nn_mean_drift5_shortest",
@@ -161,6 +184,7 @@ async function main() {
         n,
         polylineLengthFt(shortest).toFixed(1),
         polylineLengthFt(smooth).toFixed(1),
+        (await russPathLenFt(russPts)).toFixed(1),
         d5short.length,
         d5smooth.length,
         nn1.mean.toFixed(1),

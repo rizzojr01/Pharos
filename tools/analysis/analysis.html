@@ -17,13 +17,20 @@
 <h1>Beacons vs Russ — statistical analysis</h1>
 <p>30 segments (15 Central Park + 15 Prospect Park). All conditions are within-segment, so ANOVAs are one-way repeated-measures and t-tests are paired. Nearest = each Russ waypoint to its closest Pharos beacon, averaged within a segment first. Holm correction across each family of pairwise tests; * = significant at α = .05 after correction.</p>
 <h2>Walking distance (route length, ft)</h2>
-<p>Both routes come from start/end only — Russ's waypoints are never used as routing input, only as the measurement target below.</p>
+<p>Pharos routes come from start/end only. <code>Russ's path</code> is his suggested route reconstructed through his waypoints — a <strong>reference measurement of what he proposed</strong>, not a Pharos routing mode (his waypoints are never input to our algorithm).</p>
 <table>
 <tr><th>route</th><th>mean ± SD</th></tr>
-<tr><td>shortest</td><td>2301 ± 891</td></tr>
-<tr><td>smoothest</td><td>2350 ± 899</td></tr>
+<tr><td>Pharos shortest</td><td>2301 ± 891</td></tr>
+<tr><td>Pharos smoothest</td><td>2350 ± 899</td></tr>
+<tr><td>Russ's path (reference)</td><td>2688 ± 1037</td></tr>
 </table>
-<p>Paired t-test, smoothest − shortest: Δ = +49 ft (+2.1%), t(29) = 4.39, p = 0.00014, Cohen's dz = 0.80.</p>
+<p>RM-ANOVA: F(2, 58) = 24.68, p = 1.8e-08</p>
+<table>
+<tr><th>comparison</th><th>mean Δ (ft)</th><th>t(29)</th><th>p</th><th>p (Holm)</th><th>Cohen's dz</th></tr>
+<tr><td>Pharos shortest − Pharos smoothest</td><td>-49</td><td>-4.39</td><td>0.00014</td><td>0.00016 <strong>*</strong></td><td>-0.80</td></tr>
+<tr><td>Pharos shortest − Russ's path (reference)</td><td>-387</td><td>-5.35</td><td>9.7e-06</td><td>2.9e-05 <strong>*</strong></td><td>-0.98</td></tr>
+<tr><td>Pharos smoothest − Russ's path (reference)</td><td>-338</td><td>-4.59</td><td>8e-05</td><td>0.00016 <strong>*</strong></td><td>-0.84</td></tr>
+</table>
 <h2>Nearest distance, Russ waypoints → Pharos beacons (ft)</h2>
 <table>
 <tr><th>condition</th><th>per-segment mean ± SD</th><th>per-segment max ± SD</th></tr>
