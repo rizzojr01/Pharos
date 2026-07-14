@@ -8,22 +8,15 @@ pairwise tests; \* = significant at α = .05 after correction.
 
 ## Walking distance (route length, ft)
 
-`russ_via` = OSRM foot route forced through Russ's waypoints — the
-distance a user walks if his waypoints dictate the path.
+Both routes come from start/end only — Russ's waypoints are never used
+as routing input, only as the measurement target below.
 
 | route | mean ± SD |
 |---|---|
 | shortest | 2301 ± 891 |
 | smoothest | 2350 ± 899 |
-| russ_via | 2688 ± 1037 |
 
-RM-ANOVA: F(2, 58) = 24.68, p = 1.8e-08
-
-| comparison | mean Δ (ft) | t(29) | p | p (Holm) | Cohen's dz |
-|---|---|---|---|---|---|
-| shortest − smoothest | -49 | -4.39 | 0.00014 | 0.00016 **\*** | -0.80 |
-| shortest − russ_via | -387 | -5.35 | 9.7e-06 | 2.9e-05 **\*** | -0.98 |
-| smoothest − russ_via | -338 | -4.59 | 8e-05 | 0.00016 **\*** | -0.84 |
+Paired t-test, smoothest − shortest: Δ = +49 ft (+2.1%), t(29) = 4.39, p = 0.00014, Cohen's dz = 0.80.
 
 ## Nearest distance, Russ waypoints → Pharos beacons (ft)
 

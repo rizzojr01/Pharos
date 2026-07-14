@@ -4,15 +4,15 @@
  *
  *   - nearest distance from each Russ waypoint to our beacons, per condition:
  *       {app drift-5, match-Russ-N} x {shortest, smoothest}   (mean + max)
- *   - walking distance: shortest route, smoothest route, and "Russ via"
- *       (routed THROUGH his waypoints -- the distance a user walks if his
- *       waypoints dictate the path)
+ *   - walking distance: shortest route vs smoothest route
  *   - beacon counts: ours at drift 5 per route vs Russ's N
  *
+ * The ONLY Russ data used is his waypoint positions as the measurement
+ * target -- never as routing input (start/end-only is the methodology
+ * contract, so no "route through Russ's waypoints" condition).
+ *
  * Inputs: tools/segments/<segment>_app_output.json (both routes),
- *         tools/segments_constrained/russ_waypoints.json,
- *         OSRM foot-distance server for the via routes
- *         (OSRM_FOOT_URL, default http://localhost:5001/route/v1/foot).
+ *         tools/segments_constrained/russ_waypoints.json. No network.
  *
  * Output: tools/analysis/segment_stats.csv
  *
@@ -33,8 +33,6 @@ import {
 
 const DRIFT_FT = 5;
 const STEP_FT = 20;
-const OSRM_FOOT =
-  process.env.OSRM_FOOT_URL ?? "http://localhost:5001/route/v1/foot";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const toolsDir = join(here, "..");
@@ -98,21 +96,6 @@ function beaconsAtN(coords: LonLat[], n: number): LonLat[] {
   );
 }
 
-async function fetchViaRoute(points: LonLat[]): Promise<number> {
-  const coordStr = points.map((p) => `${p[0]},${p[1]}`).join(";");
-  const url = `${OSRM_FOOT}/${coordStr}?overview=full&geometries=geojson&continue_straight=false`;
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`OSRM HTTP ${resp.status}`);
-  const data = await resp.json();
-  if (data.code !== "Ok" || !data.routes?.length) {
-    throw new Error(`OSRM error: ${data.message ?? data.code}`);
-  }
-  const coords = (data.routes[0].geometry.coordinates as number[][]).map(
-    (c) => [c[0], c[1]] as LonLat,
-  );
-  return polylineLengthFt(coords);
-}
-
 async function main() {
   const russAll: Array<{
     name: string;
@@ -132,7 +115,6 @@ async function main() {
       "russ_n",
       "len_shortest_ft",
       "len_smoothest_ft",
-      "len_russ_via_ft",
       "count_drift5_shortest",
       "count_drift5_smoothest",
       "nn_mean_drift5_shortest",
@@ -172,8 +154,6 @@ async function main() {
     const nn3 = nn(russPts, nShort);
     const nn4 = nn(russPts, nSmooth);
 
-    const lenVia = await fetchViaRoute(russPts);
-
     rows.push(
       [
         seg.name,
@@ -181,7 +161,6 @@ async function main() {
         n,
         polylineLengthFt(shortest).toFixed(1),
         polylineLengthFt(smooth).toFixed(1),
-        lenVia.toFixed(1),
         d5short.length,
         d5smooth.length,
         nn1.mean.toFixed(1),

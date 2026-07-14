@@ -94,22 +94,26 @@ def main() -> None:
     out.append("")
     out.append("## Walking distance (route length, ft)")
     out.append("")
-    out.append("`russ_via` = OSRM foot route forced through Russ's waypoints — the")
-    out.append("distance a user walks if his waypoints dictate the path.")
+    out.append("Both routes come from start/end only — Russ's waypoints are never used")
+    out.append("as routing input, only as the measurement target below.")
     out.append("")
     out.append("| route | mean ± SD |")
     out.append("|---|---|")
     route_cols = {
         "shortest": "len_shortest_ft",
         "smoothest": "len_smoothest_ft",
-        "russ_via": "len_russ_via_ft",
     }
     for k, c in route_cols.items():
         out.append(f"| {k} | {msd(df[c])} |")
-    f, p, dfree = rm_anova(df[list(route_cols.values())].to_numpy())
+    d = df["len_smoothest_ft"] - df["len_shortest_ft"]
+    t, p = stats.ttest_rel(df["len_smoothest_ft"], df["len_shortest_ft"])
+    dz = d.mean() / d.std(ddof=1)
     out.append("")
-    out.append(f"RM-ANOVA: F({dfree[0]}, {dfree[1]}) = {f:.2f}, p = {p:.2g}")
-    pairwise(df, route_cols, out)
+    out.append(
+        f"Paired t-test, smoothest − shortest: Δ = +{d.mean():.0f} ft "
+        f"(+{100 * d.mean() / df['len_shortest_ft'].mean():.1f}%), "
+        f"t(29) = {t:.2f}, p = {p:.2g}, Cohen's dz = {dz:.2f}."
+    )
 
     # -------------------------------------------------------------- nn means
     out.append("")
