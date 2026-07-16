@@ -6,25 +6,26 @@
  *   Route preference   Shortest | Smoothest        (same routes the app gets
  *                                                   from pharos-osrm.fly.dev)
  *   Beacon count       Drift budget (app) | Match Russ's N (benchmark)
- *                      | Russ-like N (unconstrained)
  *                      (the N-mode constrains placement to exactly Russ's
- *                       beacon count for a 1:1 comparison; Russ-like runs
- *                       corner-first DP with NO count constraint at the
- *                       drift budget where counts land near Russ's on
- *                       average -- 95 ft, turnGain 2 so the sparse budget
- *                       goes to turn apexes over gentle arcs)
- *   Maximum drift      0-25 ft slider (app default 5 ft), live like the
- *                      app's Plan screen
+ *                       beacon count for a 1:1 comparison)
+ *   Maximum drift      0-150 ft slider (app default 5 ft), live like the
+ *                      app's Plan screen. ~90 ft lands near Russ's beacon
+ *                      count on average (sweep over the 30 segments: mean
+ *                      4.7 vs Russ's 5.1, exact match 12/30).
  *
- * Placement is always corner-first (placeBeaconsDP, step 20 ft -- the app's
- * only placement mode; it needs fewer beacons than the greedy walk at the
- * same drift budget).
+ * Placement is always corner-first (placeBeaconsDP, step 20 ft, turnGain
+ * TURN_GAIN -- the app's only placement mode; it needs fewer beacons than
+ * the greedy walk at the same drift budget, and the turn bias spends sparse
+ * high-budget placements on turn apexes instead of long gentle arcs).
  *
- * The slider works on a static page because DP is hierarchical: the split
- * order is independent of the drift budget, so we precompute the full
- * sequence (beacon + the global worst deviation at the moment it was added)
- * and the client takes the prefix until that worst deviation falls to the
- * slider value -- bit-identical to running placeBeaconsDP at that budget.
+ * With turnGain on, the split order depends on the budget (the raw-drift
+ * re-target in placeBeaconsDP), so the old precomputed-split-sequence slider
+ * trick no longer applies. Instead the page embeds a verbatim JS port of the
+ * DP pipeline (resample -> turn angles -> split loop) and runs it live on
+ * slider input. The generator self-tests the port against the app's real
+ * placeBeaconsDP over every segment x route x a spread of budgets and
+ * refuses to write the page on any mismatch, so the page stays bit-identical
+ * to the app.
  *
  * Russ's hand-placed waypoints stay as the reference layer, with
  * nearest-beacon stats for the selected combination (plus ordered i-th vs
@@ -51,22 +52,14 @@ import {
   chordDriftFt,
   placeBeaconsDP,
   polylineLengthFt,
-  resamplePolyline,
   EARTH_RADIUS_FT,
+  TURN_GAIN,
   type LonLat,
 } from "../app/src/lib/beacon.ts";
 
 const DRIFT_FT = 5; // Plan.svelte default ("Maximum drift")
+const DRIFT_MAX_FT = 150; // Plan.svelte slider max
 const STEP_FT = 20; // Plan.svelte default resample step
-
-// "Russ-like N" mode: unconstrained corner-first DP at the drift budget where
-// beacon counts land nearest Russ's across the 30 segments (sweep over
-// 40-140 ft: mean 4.7 vs Russ's 5.1, exact match 12/30, mean |count-N| ~1.1).
-// turnGain 2 spends the sparse budget on turn apexes instead of gentle arcs
-// (a right-angle corner outranks a straight-line bow of 3x its deviation);
-// the raw-drift guarantee is unchanged.
-const RUSSLIKE_DRIFT_FT = 95;
-const RUSSLIKE_TURN_GAIN = 2;
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -119,16 +112,17 @@ function nnStats(from: readonly LonLat[], to: readonly LonLat[]) {
   return { meanFt: sum / from.length, maxFt: max };
 }
 
-/** Fixed (non-slider) corner-first placement with nearest and ordered stats.
- *  Match-N benchmark: opts { maxCount: russPts.length }.
- *  Russ-like: opts { maxDriftFt: RUSSLIKE_DRIFT_FT, turnGain: RUSSLIKE_TURN_GAIN }. */
-function placeFixed(
-  coords: LonLat[] | null,
-  russPts: LonLat[],
-  opts: { maxCount?: number; maxDriftFt?: number; turnGain?: number },
-) {
+/** Match-N placement (the page's 1:1 benchmark): corner-first DP constrained
+ *  to exactly Russ's beacon count, with nearest and ordered stats. Uses the
+ *  app's TURN_GAIN so the constrained budget goes to turn apexes, same as
+ *  the app's unconstrained placement. */
+function placeMatchN(coords: LonLat[] | null, russPts: LonLat[]) {
   if (!coords) return null;
-  const r = placeBeaconsDP(coords, { ...opts, stepFt: STEP_FT });
+  const r = placeBeaconsDP(coords, {
+    maxCount: russPts.length,
+    stepFt: STEP_FT,
+    turnGain: TURN_GAIN,
+  });
   const beacons = r.beacons.map((b) => [b[0], b[1]] as LonLat);
   const driftFt = chordDriftFt(r.samples, r.indices);
   const nn = nnStats(russPts, beacons);
@@ -150,68 +144,156 @@ function placeFixed(
 }
 
 /**
- * Full corner-first split sequence for the drift slider. DP's split order
- * doesn't depend on the budget -- the budget only decides where the loop
- * stops -- so the client can reconstruct placeBeaconsDP(coords, {maxDriftFt:
- * D}) for ANY D by taking sequence entries while the recorded global-worst
- * deviation exceeds D. Mirrors the measure/split loop in beacon.ts
- * (turnGain 0 path) exactly.
- *
- * Entry format: [lon, lat, sampleIdx, worstDevFtBeforeThisSplit].
+ * Verbatim JS port of the app's DP placement pipeline
+ * (app/src/lib/beacon.ts: resamplePolyline, turnAnglesDeg, placeBeaconsDP
+ * with maxCount unbounded), embedded in the page so the drift slider runs
+ * the REAL algorithm live at any budget. Self-tested below against the app
+ * modules before the page is written -- keep the operations (and their
+ * order) identical to beacon.ts so the doubles stay bit-identical.
  */
-function dpSequence(coords: LonLat[]) {
+const CLIENT_ALGO = `
+const EARTH_RADIUS_FT = ${EARTH_RADIUS_FT};
+const DEG_TO_FT = Math.PI / 180 * EARTH_RADIUS_FT;
+const STEP_FT = ${STEP_FT};
+const TURN_GAIN = ${TURN_GAIN};
+
+function haversineFt(p, q) {
+  const lon1 = p[0] * Math.PI / 180;
+  const lat1 = p[1] * Math.PI / 180;
+  const lon2 = q[0] * Math.PI / 180;
+  const lat2 = q[1] * Math.PI / 180;
+  const dlat = lat2 - lat1;
+  const dlon = lon2 - lon1;
+  const a = Math.sin(dlat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dlon / 2) ** 2;
+  return 2 * EARTH_RADIUS_FT * Math.asin(Math.sqrt(a));
+}
+
+function resamplePolyline(coords, stepFt) {
+  if (coords.length < 2) return coords.map(c => [c[0], c[1]]);
+  const out = [[coords[0][0], coords[0][1]]];
+  let leftover = 0;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const a = coords[i];
+    const b = coords[i + 1];
+    const seg = haversineFt(a, b);
+    if (seg === 0) continue;
+    let d = stepFt - leftover;
+    while (d <= seg) {
+      const t = d / seg;
+      out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+      d += stepFt;
+    }
+    leftover = seg - (d - stepFt);
+  }
+  const last = coords[coords.length - 1];
+  const tail = out[out.length - 1];
+  if (tail[0] !== last[0] || tail[1] !== last[1]) out.push([last[0], last[1]]);
+  return out;
+}
+
+function turnAnglesDeg(samples, window) {
+  const n = samples.length;
+  const out = new Float64Array(n);
+  for (let m = 1; m < n - 1; m++) {
+    const a = samples[Math.max(0, m - window)];
+    const p = samples[m];
+    const b = samples[Math.min(n - 1, m + window)];
+    const lat0 = p[1] * Math.PI / 180;
+    const sx = DEG_TO_FT * Math.cos(lat0);
+    const sy = DEG_TO_FT;
+    const ux = (p[0] - a[0]) * sx;
+    const uy = (p[1] - a[1]) * sy;
+    const vx = (b[0] - p[0]) * sx;
+    const vy = (b[1] - p[1]) * sy;
+    const lu = Math.hypot(ux, uy);
+    const lv = Math.hypot(vx, vy);
+    if (lu === 0 || lv === 0) continue;
+    const cos = Math.min(1, Math.max(-1, (ux * vx + uy * vy) / (lu * lv)));
+    out[m] = Math.acos(cos) * 180 / Math.PI;
+  }
+  return out;
+}
+
+function placeDP(coords, maxDriftFt) {
   const samples = resamplePolyline(coords, STEP_FT);
-  const last = samples.length - 1;
-  const measure = (i: number, j: number) => {
+  if (samples.length < 2) {
+    return { samples, indices: samples.map((_, i) => i),
+             beacons: samples.map(s => [s[0], s[1]]), driftFt: 0 };
+  }
+  const angles = TURN_GAIN > 0 ? turnAnglesDeg(samples, 3) : null;
+  const factor = m => angles ? 1 + TURN_GAIN * angles[m] / 90 : 1;
+  const measure = (i, j) => {
     const a = samples[i];
     const b = samples[j];
-    const lat0 = (((a[1] + b[1]) / 2) * Math.PI) / 180;
+    const lat0 = ((a[1] + b[1]) / 2) * Math.PI / 180;
     const sx = DEG_TO_FT * Math.cos(lat0);
     const sy = DEG_TO_FT;
     const bx = (b[0] - a[0]) * sx;
     const by = (b[1] - a[1]) * sy;
     const L = Math.hypot(bx, by) || 1.0;
-    let k = -1;
-    let d = 0;
+    let k = -1, d = 0, dRaw = 0;
     for (let m = i + 1; m < j; m++) {
       const p = samples[m];
       const px = (p[0] - a[0]) * sx;
       const py = (p[1] - a[1]) * sy;
       const dev = Math.abs(px * by - py * bx) / L;
-      if (dev > d) {
-        d = dev;
-        k = m;
-      }
+      if (dev > dRaw) dRaw = dev;
+      const score = dev * factor(m);
+      if (score > d) { d = score; k = m; }
     }
-    return { i, j, k, d };
+    return { i, j, k, d, dRaw };
   };
-
-  const spans = [measure(0, last)];
-  const seq: [number, number, number, number][] = [];
+  const spans = [measure(0, samples.length - 1)];
   for (;;) {
     let wi = 0;
-    for (let s = 1; s < spans.length; s++) {
-      if (spans[s].d > spans[wi].d) wi = s;
+    for (let s = 1; s < spans.length; s++) if (spans[s].d > spans[wi].d) wi = s;
+    if (spans[wi].k >= 0 && spans[wi].dRaw <= maxDriftFt) {
+      for (let s = 0; s < spans.length; s++) if (spans[s].dRaw > spans[wi].dRaw) wi = s;
     }
     const w = spans[wi];
-    if (w.k < 0 || w.d <= 0) break;
-    const p = samples[w.k];
-    // w.d stays full-precision: the client's `w > D` threshold must agree
-    // with beacon.ts exactly, and any rounding flips boundary cases (all
-    // sub-resolution splits vanish at D=0).
-    seq.push([
-      Math.round(p[0] * 1e6) / 1e6,
-      Math.round(p[1] * 1e6) / 1e6,
-      w.k,
-      w.d,
-    ]);
+    if (w.k < 0 || w.dRaw <= maxDriftFt || w.d <= 0) break;
     spans.splice(wi, 1, measure(w.i, w.k), measure(w.k, w.j));
   }
-  return {
-    start: [samples[0][0], samples[0][1]],
-    end: [samples[last][0], samples[last][1]],
-    seq,
-  };
+  const indices = spans.map(s => s.i).concat(samples.length - 1).sort((a, b) => a - b);
+  let driftFt = 0;
+  for (const s of spans) if (s.dRaw > driftFt) driftFt = s.dRaw;
+  return { samples, indices, beacons: indices.map(i => [samples[i][0], samples[i][1]]), driftFt };
+}
+`;
+
+/** Refuse to publish a page whose embedded algorithm disagrees with the app. */
+function selfTestClientAlgo(
+  routes: { name: string; coords: LonLat[] }[],
+): void {
+  const ns: {
+    placeDP?: (coords: LonLat[], maxDriftFt: number) =>
+      { indices: number[]; driftFt: number };
+  } = {};
+  new Function("ns", `${CLIENT_ALGO}\nns.placeDP = placeDP;`)(ns);
+  const budgets = [0, 1, 3, 5, 10, 25, 50, 95, DRIFT_MAX_FT];
+  for (const { name, coords } of routes) {
+    for (const D of budgets) {
+      const ref = placeBeaconsDP(coords, {
+        stepFt: STEP_FT,
+        maxDriftFt: D,
+        turnGain: TURN_GAIN,
+      });
+      const refDrift = chordDriftFt(ref.samples, ref.indices);
+      const got = ns.placeDP!(coords, D);
+      const same =
+        got.indices.length === ref.indices.length &&
+        got.indices.every((v, i) => v === ref.indices[i]) &&
+        got.driftFt === refDrift;
+      if (!same) {
+        throw new Error(
+          `client placeDP diverges from placeBeaconsDP: ${name} at ${D} ft ` +
+            `(client ${got.indices.length} beacons / ${got.driftFt} ft, ` +
+            `app ${ref.indices.length} / ${refDrift} ft)`,
+        );
+      }
+    }
+  }
 }
 
 async function main() {
@@ -224,6 +306,7 @@ async function main() {
     );
 
   const data = [];
+  const allRoutes: { name: string; coords: LonLat[] }[] = [];
   for (const seg of russAll) {
     const out = JSON.parse(
       await readFile(join(here, "segments", `${seg.name}_app_output.json`), "utf8"),
@@ -231,6 +314,8 @@ async function main() {
     const shortest: LonLat[] = out.routeCoords;
     const smooth: LonLat[] | null = out.smoothRouteCoords ?? null;
     const russPts: LonLat[] = seg.waypoints.map((w) => [w.lon, w.lat] as LonLat);
+    allRoutes.push({ name: `${seg.name}/shortest`, coords: shortest });
+    if (smooth) allRoutes.push({ name: `${seg.name}/smoothest`, coords: smooth });
 
     data.push({
       name: seg.name,
@@ -242,12 +327,7 @@ async function main() {
           russOffRouteMaxFt: Math.round(
             Math.max(...russPts.map((p) => distToPolylineFt(p, shortest))),
           ),
-          dpSeq: dpSequence(shortest),
-          dpN: placeFixed(shortest, russPts, { maxCount: russPts.length }),
-          dpRussLike: placeFixed(shortest, russPts, {
-            maxDriftFt: RUSSLIKE_DRIFT_FT,
-            turnGain: RUSSLIKE_TURN_GAIN,
-          }),
+          dpN: placeMatchN(shortest, russPts),
         },
         smoothest: smooth
           ? {
@@ -256,18 +336,18 @@ async function main() {
               russOffRouteMaxFt: Math.round(
                 Math.max(...russPts.map((p) => distToPolylineFt(p, smooth))),
               ),
-              dpSeq: dpSequence(smooth),
-              dpN: placeFixed(smooth, russPts, { maxCount: russPts.length }),
-              dpRussLike: placeFixed(smooth, russPts, {
-                maxDriftFt: RUSSLIKE_DRIFT_FT,
-                turnGain: RUSSLIKE_TURN_GAIN,
-              }),
+              dpN: placeMatchN(smooth, russPts),
             }
           : null,
       },
     });
     process.stderr.write(`  ok ${seg.name}\n`);
   }
+
+  selfTestClientAlgo(allRoutes);
+  process.stderr.write(
+    `  self-test ok: embedded placeDP matches placeBeaconsDP on ${allRoutes.length} routes\n`,
+  );
 
   const html = `<!doctype html>
 <html>
@@ -307,12 +387,11 @@ async function main() {
   <div class="tabs" id="countTabs">
     <button data-v="drift" aria-selected="true">Drift budget (app)</button>
     <button data-v="matchN" aria-selected="false">Match Russ's N</button>
-    <button data-v="russLike" aria-selected="false">Russ-like N</button>
   </div>
 
   <div id="driftRow">
     <label for="drift">Maximum drift: <strong id="driftVal">${DRIFT_FT} ft</strong></label>
-    <input id="drift" type="range" min="0" max="25" step="1" value="${DRIFT_FT}" style="width:100%">
+    <input id="drift" type="range" min="0" max="${DRIFT_MAX_FT}" step="1" value="${DRIFT_FT}" style="width:100%">
   </div>
 
   <label><input type="checkbox" id="ckRuss" checked>
@@ -324,18 +403,18 @@ async function main() {
   <p><a href="analysis.html" style="color:#2455c3">Aggregate statistics across all 30
   segments (means ± SD, ANOVAs, t-tests) &rarr;</a></p>
   <p class="muted">Placement is corner-first, the app's only mode (drift
-  ${DRIFT_FT} ft, step ${STEP_FT} ft defaults). "Match Russ's N" is the
-  benchmark mode: placement constrained to exactly Russ's beacon count for a
-  1:1 comparison. "Russ-like N" places with NO count constraint at a
-  ${RUSSLIKE_DRIFT_FT} ft drift budget (the budget where counts land near
-  Russ's on average) with turn-weighting, so the sparse budget goes to sharp
-  corners over gentle arcs. Nearest = each Russ waypoint to its closest
-  Pharos beacon; Ordered = i-th beacon vs i-th Russ waypoint (equal counts
-  only). "Russ off-route" = how far his waypoints stray from the selected
-  route (large = he walked a different path).</p>
+  ${DRIFT_FT} ft, step ${STEP_FT} ft defaults), turn-weighted so sparse
+  high-drift budgets favor sharp corners over gentle arcs. The slider runs
+  the app's real algorithm live; ~90 ft lands near Russ's beacon count on
+  average. "Match Russ's N" is the benchmark mode: placement constrained to
+  exactly Russ's beacon count for a 1:1 comparison. Nearest = each Russ
+  waypoint to its closest Pharos beacon; Ordered = i-th beacon vs i-th Russ
+  waypoint (match-N only). "Russ off-route" = how far his waypoints stray
+  from the selected route (large = he walked a different path).</p>
 </div>
 <div id="map"></div>
 <script>
+${CLIENT_ALGO}
 const DATA = ${JSON.stringify(data)};
 const COLORS = { route: "#555", beacons: "#2455c3" };
 const map = L.map("map");
@@ -350,10 +429,10 @@ DATA.forEach((d, i) => {
   sel.appendChild(o);
 });
 
-// Shareable state via URL params: ?seg=<name>&route=smoothest&count=matchN&drift=8
+// Shareable state via URL params: ?seg=<name>&route=smoothest&count=matchN&drift=95
 const params = new URLSearchParams(location.search);
 let routePref = params.get("route") === "smoothest" ? "smoothest" : "shortest";
-let countMode = ["matchN", "russLike"].includes(params.get("count")) ? params.get("count") : "drift";
+let countMode = params.get("count") === "matchN" ? "matchN" : "drift";
 let layers = { route: null, beacons: null, russ: null };
 
 function numIcon(n, color) {
@@ -362,34 +441,25 @@ function numIcon(n, color) {
 }
 function ft(v) { return v == null ? "—" : v.toLocaleString() + " ft"; }
 
-const DEG_TO_FT = Math.PI / 180 * ${EARTH_RADIUS_FT};
 function distFt(a, b) {
   const lat0 = (a[1] + b[1]) / 2 * Math.PI / 180;
   return Math.hypot((b[0] - a[0]) * DEG_TO_FT * Math.cos(lat0), (b[1] - a[1]) * DEG_TO_FT);
 }
 
-// Rebuild placeBeaconsDP(coords, {maxDriftFt: D}) from the precomputed split
-// sequence: DP always splits the current global worst, so the prefix up to
-// the first entry whose recorded worst deviation is <= D IS the placement.
-function placeAtDrift(dpSeq, D, russPts) {
-  const picked = [];
-  let residual = 0;
-  for (const e of dpSeq.seq) {
-    if (e[3] <= D) { residual = e[3]; break; }
-    picked.push(e);
-  }
-  picked.sort((a, b) => a[2] - b[2]);
-  const beacons = [dpSeq.start, ...picked.map(e => [e[0], e[1]]), dpSeq.end];
+// Live run of the app's placement (placeDP above is a self-tested port of
+// placeBeaconsDP) at the slider's drift budget, plus nearest-to-Russ stats.
+function placeAtDrift(coords, D, russPts) {
+  const r = placeDP(coords, D);
   let nnSum = 0, nnMax = 0;
   for (const p of russPts) {
     let best = Infinity;
-    for (const b of beacons) best = Math.min(best, distFt(p, b));
+    for (const b of r.beacons) best = Math.min(best, distFt(p, b));
     nnSum += best; nnMax = Math.max(nnMax, best);
   }
   return {
-    beacons,
-    count: beacons.length,
-    driftFt: Math.round(residual * 10) / 10,
+    beacons: r.beacons,
+    count: r.beacons.length,
+    driftFt: Math.round(r.driftFt * 10) / 10,
     nnMeanFt: Math.round(nnSum / russPts.length),
     nnMaxFt: Math.round(nnMax),
     ordMeanFt: null,
@@ -402,16 +472,14 @@ function show() {
   const r = d.routes[routePref] ?? d.routes.shortest;
   const drift = Number(document.getElementById("drift").value);
   document.getElementById("driftVal").textContent = drift + " ft";
-  document.getElementById("driftRow").style.opacity = countMode === "drift" ? 1 : 0.4;
-  document.getElementById("drift").disabled = countMode !== "drift";
+  document.getElementById("driftRow").style.opacity = countMode === "matchN" ? 0.4 : 1;
+  document.getElementById("drift").disabled = countMode === "matchN";
   const russPts = d.russ.map(w => [w.lon, w.lat]);
-  const p = countMode === "matchN" ? r.dpN
-    : countMode === "russLike" ? r.dpRussLike
-    : placeAtDrift(r.dpSeq, drift, russPts);
+  const p = countMode === "matchN" ? r.dpN : placeAtDrift(r.coords, drift, russPts);
   Object.values(layers).forEach(l => l && map.removeLayer(l));
   const latlngs = r.coords.map(c => [c[1], c[0]]);
   layers.route = L.polyline(latlngs, { color: COLORS.route, weight: 3, opacity: 0.85 }).addTo(map);
-  // few beacons (match-N): numbered like Russ's; many (drift mode): dots
+  // few beacons (match-N / high drift): numbered like Russ's; many: dots
   layers.beacons = L.layerGroup(p.beacons.map((b, n) =>
     p.count <= 12
       ? L.marker([b[1], b[0]], { icon: numIcon(n + 1, COLORS.beacons), zIndexOffset: 500 })
@@ -457,7 +525,7 @@ if (segParam) {
   if (i >= 0) sel.value = i;
 }
 const driftParam = Number(params.get("drift"));
-if (driftParam >= 0 && driftParam <= 25) document.getElementById("drift").value = driftParam;
+if (driftParam >= 0 && driftParam <= ${DRIFT_MAX_FT}) document.getElementById("drift").value = driftParam;
 document.querySelectorAll("#routeTabs button").forEach(b =>
   b.setAttribute("aria-selected", b.dataset.v === routePref));
 document.querySelectorAll("#countTabs button").forEach(b =>

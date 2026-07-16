@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Geolocation } from "@capacitor/geolocation";
 
-  import { polylineLengthFt, tuneDP, type LonLat } from "./lib/beacon";
+  import { polylineLengthFt, tuneDP, TURN_GAIN, type LonLat } from "./lib/beacon";
   import { fetchRoute, geocode, type GeocodeResult } from "./lib/routing";
   import { fetchCrossings } from "./lib/crossings";
   import { fetchSurfaces, summarizeSurface } from "./lib/surface";
@@ -173,9 +173,13 @@
       // crossing and surface fetches are best-effort and never block routing.
       // Corner-first (DP) placement: anchors beacons at the sharpest turns
       // first and needs fewer beacons than the greedy walk at the same drift
-      // budget, so it's the only placement mode.
+      // budget, so it's the only placement mode. TURN_GAIN biases the split
+      // order toward turn apexes over gentle arcs; the drift guarantee is
+      // still on raw deviation.
       const [tune, crossings, surface] = await Promise.all([
-        Promise.resolve(tuneDP(route.coords, driftFt, { stepFt })),
+        Promise.resolve(
+          tuneDP(route.coords, driftFt, { stepFt, turnGain: TURN_GAIN }),
+        ),
         fetchCrossings(route.coords).catch(() => []),
         fetchSurfaces(route.coords).catch(() => []),
       ]);
@@ -326,13 +330,15 @@
     <label for="drift-slider">
       Maximum drift: <strong>{driftFt} ft</strong>
     </label>
-    <input id="drift-slider" type="range" min="1" max="25" step="1"
+    <input id="drift-slider" type="range" min="1" max="150" step="1"
            bind:value={driftFt}
-           aria-valuemin="1" aria-valuemax="25" aria-valuenow={driftFt}
+           aria-valuemin="1" aria-valuemax="150" aria-valuenow={driftFt}
            aria-valuetext="{driftFt} feet" />
     <p class="muted small">
       Lower drift = more beacons placed closer together. 5 ft is a good
-      default; 1 ft hugs the path tightly but adds ~2x the beacons.
+      default; 1 ft hugs the path tightly but adds ~2x the beacons. High
+      values keep only a handful of beacons at the sharpest corners
+      (~90 ft approaches an expert's count).
     </p>
 
     <span id="route-pref-label" class="label">Route preference</span>

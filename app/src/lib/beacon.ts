@@ -300,6 +300,13 @@ export function autotune(
 // corners get beacons first.
 // --------------------------------------------------------------------------- //
 
+/** Default corner bias for DP placement (see DpOptions.turnGain). At 2, a
+ *  right-angle corner outranks a straight-line sample of 3x its deviation,
+ *  so high drift budgets spend their sparse beacons on turn apexes instead
+ *  of long gentle arcs. Shared by Plan.svelte and the compare-page
+ *  generator so the public page matches the app exactly. */
+export const TURN_GAIN = 2.0;
+
 export interface DpOptions {
   stepFt?: number;
   /** Stop once every chord's worst drift is <= this (ft). Default 0: keep
