@@ -6,8 +6,13 @@
  *   Route preference   Shortest | Smoothest        (same routes the app gets
  *                                                   from pharos-osrm.fly.dev)
  *   Beacon count       Drift budget (app) | Match Russ's N (benchmark)
+ *                      | Russ-like N (unconstrained)
  *                      (the N-mode constrains placement to exactly Russ's
- *                       beacon count for a 1:1 comparison)
+ *                       beacon count for a 1:1 comparison; Russ-like runs
+ *                       corner-first DP with NO count constraint at the
+ *                       drift budget where counts land near Russ's on
+ *                       average -- 95 ft, turnGain 2 so the sparse budget
+ *                       goes to turn apexes over gentle arcs)
  *   Maximum drift      0-25 ft slider (app default 5 ft), live like the
  *                      app's Plan screen
  *
@@ -53,6 +58,15 @@ import {
 
 const DRIFT_FT = 5; // Plan.svelte default ("Maximum drift")
 const STEP_FT = 20; // Plan.svelte default resample step
+
+// "Russ-like N" mode: unconstrained corner-first DP at the drift budget where
+// beacon counts land nearest Russ's across the 30 segments (sweep over
+// 40-140 ft: mean 4.7 vs Russ's 5.1, exact match 12/30, mean |count-N| ~1.1).
+// turnGain 2 spends the sparse budget on turn apexes instead of gentle arcs
+// (a right-angle corner outranks a straight-line bow of 3x its deviation);
+// the raw-drift guarantee is unchanged.
+const RUSSLIKE_DRIFT_FT = 95;
+const RUSSLIKE_TURN_GAIN = 2;
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -105,11 +119,16 @@ function nnStats(from: readonly LonLat[], to: readonly LonLat[]) {
   return { meanFt: sum / from.length, maxFt: max };
 }
 
-/** Match-N placement (the page's 1:1 benchmark): corner-first DP constrained
- *  to exactly Russ's beacon count, with nearest and ordered stats. */
-function placeMatchN(coords: LonLat[] | null, russPts: LonLat[]) {
+/** Fixed (non-slider) corner-first placement with nearest and ordered stats.
+ *  Match-N benchmark: opts { maxCount: russPts.length }.
+ *  Russ-like: opts { maxDriftFt: RUSSLIKE_DRIFT_FT, turnGain: RUSSLIKE_TURN_GAIN }. */
+function placeFixed(
+  coords: LonLat[] | null,
+  russPts: LonLat[],
+  opts: { maxCount?: number; maxDriftFt?: number; turnGain?: number },
+) {
   if (!coords) return null;
-  const r = placeBeaconsDP(coords, { maxCount: russPts.length, stepFt: STEP_FT });
+  const r = placeBeaconsDP(coords, { ...opts, stepFt: STEP_FT });
   const beacons = r.beacons.map((b) => [b[0], b[1]] as LonLat);
   const driftFt = chordDriftFt(r.samples, r.indices);
   const nn = nnStats(russPts, beacons);
@@ -224,7 +243,11 @@ async function main() {
             Math.max(...russPts.map((p) => distToPolylineFt(p, shortest))),
           ),
           dpSeq: dpSequence(shortest),
-          dpN: placeMatchN(shortest, russPts),
+          dpN: placeFixed(shortest, russPts, { maxCount: russPts.length }),
+          dpRussLike: placeFixed(shortest, russPts, {
+            maxDriftFt: RUSSLIKE_DRIFT_FT,
+            turnGain: RUSSLIKE_TURN_GAIN,
+          }),
         },
         smoothest: smooth
           ? {
@@ -234,7 +257,11 @@ async function main() {
                 Math.max(...russPts.map((p) => distToPolylineFt(p, smooth))),
               ),
               dpSeq: dpSequence(smooth),
-              dpN: placeMatchN(smooth, russPts),
+              dpN: placeFixed(smooth, russPts, { maxCount: russPts.length }),
+              dpRussLike: placeFixed(smooth, russPts, {
+                maxDriftFt: RUSSLIKE_DRIFT_FT,
+                turnGain: RUSSLIKE_TURN_GAIN,
+              }),
             }
           : null,
       },
@@ -280,6 +307,7 @@ async function main() {
   <div class="tabs" id="countTabs">
     <button data-v="drift" aria-selected="true">Drift budget (app)</button>
     <button data-v="matchN" aria-selected="false">Match Russ's N</button>
+    <button data-v="russLike" aria-selected="false">Russ-like N</button>
   </div>
 
   <div id="driftRow">
@@ -298,10 +326,13 @@ async function main() {
   <p class="muted">Placement is corner-first, the app's only mode (drift
   ${DRIFT_FT} ft, step ${STEP_FT} ft defaults). "Match Russ's N" is the
   benchmark mode: placement constrained to exactly Russ's beacon count for a
-  1:1 comparison. Nearest = each Russ waypoint to its closest Pharos beacon;
-  Ordered = i-th beacon vs i-th Russ waypoint (match-N only). "Russ
-  off-route" = how far his waypoints stray from the selected route (large =
-  he walked a different path).</p>
+  1:1 comparison. "Russ-like N" places with NO count constraint at a
+  ${RUSSLIKE_DRIFT_FT} ft drift budget (the budget where counts land near
+  Russ's on average) with turn-weighting, so the sparse budget goes to sharp
+  corners over gentle arcs. Nearest = each Russ waypoint to its closest
+  Pharos beacon; Ordered = i-th beacon vs i-th Russ waypoint (equal counts
+  only). "Russ off-route" = how far his waypoints stray from the selected
+  route (large = he walked a different path).</p>
 </div>
 <div id="map"></div>
 <script>
@@ -322,7 +353,7 @@ DATA.forEach((d, i) => {
 // Shareable state via URL params: ?seg=<name>&route=smoothest&count=matchN&drift=8
 const params = new URLSearchParams(location.search);
 let routePref = params.get("route") === "smoothest" ? "smoothest" : "shortest";
-let countMode = params.get("count") === "matchN" ? "matchN" : "drift";
+let countMode = ["matchN", "russLike"].includes(params.get("count")) ? params.get("count") : "drift";
 let layers = { route: null, beacons: null, russ: null };
 
 function numIcon(n, color) {
@@ -371,10 +402,12 @@ function show() {
   const r = d.routes[routePref] ?? d.routes.shortest;
   const drift = Number(document.getElementById("drift").value);
   document.getElementById("driftVal").textContent = drift + " ft";
-  document.getElementById("driftRow").style.opacity = countMode === "matchN" ? 0.4 : 1;
-  document.getElementById("drift").disabled = countMode === "matchN";
+  document.getElementById("driftRow").style.opacity = countMode === "drift" ? 1 : 0.4;
+  document.getElementById("drift").disabled = countMode !== "drift";
   const russPts = d.russ.map(w => [w.lon, w.lat]);
-  const p = countMode === "matchN" ? r.dpN : placeAtDrift(r.dpSeq, drift, russPts);
+  const p = countMode === "matchN" ? r.dpN
+    : countMode === "russLike" ? r.dpRussLike
+    : placeAtDrift(r.dpSeq, drift, russPts);
   Object.values(layers).forEach(l => l && map.removeLayer(l));
   const latlngs = r.coords.map(c => [c[1], c[0]]);
   layers.route = L.polyline(latlngs, { color: COLORS.route, weight: 3, opacity: 0.85 }).addTo(map);
