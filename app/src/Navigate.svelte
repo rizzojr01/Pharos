@@ -122,6 +122,18 @@
   // prevents transient overlap from triggering a stale snap-back.
   const BACKTRACK_FIXES = 3;
 
+  // Missed-beacon self-heal. Proximity to a future beacon never advances
+  // the target (arrival is only checked against the current one), so a
+  // beacon genuinely bypassed OUTSIDE its radius -- a corner cut 50-75 ft
+  // off the polyline, or a fix gap that jumped the radius -- would leave
+  // the audio pointing backwards forever. If the user's on-route projection
+  // sits more than one arrival radius PAST the current target for this many
+  // consecutive GPS fixes, fast-forward to the first beacon still ahead
+  // (same landing rule as the arrival advance). No arrival chime: the
+  // radius was never entered, and "chime = reached" stays honest. The
+  // final beacon is exempt -- destination arrival must be real.
+  const MISSED_BEACON_FIXES = 3;
+
   let beaconIdx = $state(0);
   // One-shot guard: on the first GPS fix of a trip we align beaconIdx to
   // wherever the user physically is along the route (see syncStartBeacon),
@@ -210,6 +222,9 @@
   let offRouteCount = 0;
   let lastOffRouteAnnounceAt = 0;
   let backtrackCandidate: { idx: number; count: number } | null = null;
+  // Consecutive on-route fixes spent more than one arrival radius past the
+  // current target (see MISSED_BEACON_FIXES).
+  let missedBeaconCount = 0;
   // Furthest along-route distance reached this trip (forward-only). Backtrack
   // snap-back is gated on regressing well behind this, so lateral GPS jitter
   // between dense beacons never reverts the target during a transition.
@@ -271,6 +286,7 @@
     offRouteCount = 0;
     lastOffRouteAnnounceAt = 0;
     backtrackCandidate = null;
+    missedBeaconCount = 0;
     userMapPos = null;
     beaconIdx = 0;
     startSynced = false;
@@ -493,6 +509,7 @@
     checkBacktrack(proj);
 
     if (d <= arrivalRadiusFt) {
+      missedBeaconCount = 0;
       const isFinal = beaconIdx === totalBeacons - 1;
       if (isFinal) {
         arrived = true;
@@ -537,7 +554,60 @@
           announce(`Beacon ${beaconIdx} of ${totalBeacons - 1}.`, { dedupeMs: 4000 });
         }
       }
+    } else {
+      checkMissedBeacon(proj);
     }
+  }
+
+  // Missed-beacon self-heal (see MISSED_BEACON_FIXES). Only runs when the
+  // current fix did NOT arrive: if we're near the route but our projection
+  // is more than one arrival radius past the target for several consecutive
+  // fixes, the target was bypassed outside its radius. Fast-forward to the
+  // first beacon still ahead so the audio leads forward again instead of
+  // pointing at a beacon behind the user.
+  function checkMissedBeacon(
+    proj: { distanceAlongRouteFt: number; offRouteFt: number } | null,
+  ): void {
+    if (!proj || !beaconAlongFts.length) {
+      missedBeaconCount = 0;
+      return;
+    }
+    // Final beacon never self-heals, and a projection this far off the
+    // polyline is unreliable (could land on a doubled-back stretch).
+    if (beaconIdx >= totalBeacons - 1 || proj.offRouteFt > SNAP_MAX_OFFROUTE_FT) {
+      missedBeaconCount = 0;
+      return;
+    }
+    const userAlongFt = proj.distanceAlongRouteFt;
+    if (userAlongFt - beaconAlongFts[beaconIdx] <= arrivalRadiusFt) {
+      missedBeaconCount = 0;
+      return;
+    }
+    missedBeaconCount += 1;
+    if (missedBeaconCount < MISSED_BEACON_FIXES) return;
+    missedBeaconCount = 0;
+
+    const missed = beaconIdx;
+    // Same landing rule as the arrival fast-forward: first beacon genuinely
+    // ahead of the user, never past the final beacon.
+    let landed = beaconIdx + 1;
+    while (
+      landed < totalBeacons - 1 &&
+      beaconAlongFts[landed] <= userAlongFt + arrivalRadiusFt
+    ) {
+      landed++;
+    }
+    beaconIdx = landed;
+    // Forward progress resumes from here; a stale backtrack candidate
+    // against the missed beacon must not immediately rewind us.
+    backtrackCandidate = null;
+    // Beacon 0 is the start point and is never named in speech (counts run
+    // 1..N-1), so skip the "passed" clause when the start itself was missed.
+    announce(
+      (missed >= 1 ? `Passed beacon ${missed} of ${totalBeacons - 1}. ` : "") +
+        `Continuing to beacon ${landed} of ${totalBeacons - 1}.`,
+      { interrupt: true, dedupeMs: 5000 },
+    );
   }
 
   function checkCrossings(
