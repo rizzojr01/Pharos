@@ -5,12 +5,15 @@
  * ordered fallback chain so that one dead public server doesn't block the
  * whole pipeline.
  *
- * Pedestrian routing goes to our self-hosted OSRM first (stock foot profile
- * with `weight_name = 'distance'` — see osrm/README.md). The public FOSSGIS
- * profile penalizes unpaved surfaces, which steered routes off paths like
- * Central Park's reservoir running track even when they were shorter AND
- * faster; ours returns the shortest mapped footpath. FOSSGIS + Valhalla
- * remain as fallbacks so a dead Fly machine doesn't break the app.
+ * Pedestrian routing goes EXCLUSIVELY to our self-hosted OSRM (stock foot
+ * profile with `weight_name = 'distance'` — see osrm/README.md). The
+ * public FOSSGIS profile penalizes unpaved surfaces, which steered routes
+ * off paths like Central Park's reservoir running track even when they
+ * were shorter AND faster; ours returns the shortest mapped footpath.
+ * There is deliberately NO public-server fallback for walking routes: a
+ * fallback would silently swap the cost function that planned the route.
+ * Outside the NYC extract, or with the Fly machine down, planning fails
+ * with a clear error instead.
  *
  * All endpoints return `Access-Control-Allow-Origin: *`, so we can call
  * them directly from the (WKWebView) browser context.
@@ -61,24 +64,23 @@ const OSRM_FOOT_PHAROS =
 const OSRM_FOOT_SMOOTH =
   (typeof process !== "undefined" && process.env?.OSRM_FOOT_SMOOTH_URL) ||
   "https://pharos-osrm.fly.dev/smooth/route/v1/foot";
-const OSRM_FOOT = "https://routing.openstreetmap.de/routed-foot/route/v1/foot";
 const OSRM_BIKE = "https://routing.openstreetmap.de/routed-bike/route/v1/bike";
 const OSRM_CAR = "https://router.project-osrm.org/route/v1/driving";
 const VALHALLA = "https://valhalla1.openstreetmap.de/route";
 
 const PROFILES: Record<Profile, Endpoint[]> = {
   auto: [{ kind: "osrm", url: OSRM_CAR }],
-  pedestrian: [
-    { kind: "osrm", url: OSRM_FOOT_PHAROS },
-    { kind: "osrm", url: OSRM_FOOT },
-    { kind: "valhalla", url: VALHALLA, costing: "pedestrian" },
-  ],
+  // Pedestrian routing is DELIBERATELY pharos-osrm only. The public
+  // FOSSGIS profile has different routing semantics (it penalizes
+  // unpaved surfaces, steering routes off park paths) — the entire
+  // reason the self-hosted server exists. A silent fallback would
+  // quietly change which cost function planned the route, which is
+  // worse than a clean "outside coverage / server unreachable" error.
+  pedestrian: [{ kind: "osrm", url: OSRM_FOOT_PHAROS }],
   "pedestrian-smooth": [
     { kind: "osrm", url: OSRM_FOOT_SMOOTH, pickSmoothest: true },
-    // graceful degradation: an ordinary walking route beats no route
+    // graceful degradation: same server, our distance-true profile
     { kind: "osrm", url: OSRM_FOOT_PHAROS },
-    { kind: "osrm", url: OSRM_FOOT },
-    { kind: "valhalla", url: VALHALLA, costing: "pedestrian" },
   ],
   bicycle: [
     { kind: "osrm", url: OSRM_BIKE },
@@ -97,10 +99,18 @@ export interface RouteResult {
 
 class RoutingError extends Error {
   public readonly underlying?: unknown;
-  constructor(message: string, underlying?: unknown) {
+  /** True when the request was answerable but lies outside the routing
+   *  graph's coverage (vs. a server/network failure). */
+  public readonly outsideCoverage: boolean;
+  constructor(
+    message: string,
+    underlying?: unknown,
+    outsideCoverage = false,
+  ) {
     super(message);
     this.name = "RoutingError";
     this.underlying = underlying;
+    this.outsideCoverage = outsideCoverage;
   }
 }
 
@@ -213,16 +223,18 @@ async function fetchOsrm(
   }
   // Coverage guard: a regional OSRM (our NYC-extract server) happily
   // snaps out-of-coverage waypoints to the nearest edge of its graph --
-  // miles away -- and "succeeds" with a garbage route, which would stop
-  // the fallback chain from reaching the worldwide public server.
-  // waypoints[].distance is meters from the input point to its snap.
+  // miles away -- and "succeeds" with a garbage route (a 0-beacon trip
+  // pointing at the graph boundary). waypoints[].distance is meters
+  // from each input point to its snap.
   const MAX_SNAP_M = 500;
   const badSnap = (data.waypoints as Array<{ distance?: number }> | undefined)?.find(
     (w) => typeof w.distance === "number" && w.distance > MAX_SNAP_M,
   );
   if (badSnap) {
     throw new RoutingError(
-      `OSRM snapped ${Math.round(badSnap.distance!)} m from a waypoint (outside coverage)`,
+      "This area is outside Pharos's map coverage (New York City).",
+      undefined,
+      true,
     );
   }
   const all: LonLat[][] = data.routes.map((r: any) =>
@@ -334,6 +346,9 @@ export async function fetchRoute(
       }
       return await fetchValhalla(endpoint, start, end, vias);
     } catch (err) {
+      // Outside-coverage is a property of the request, not the endpoint;
+      // surface it directly instead of masking it as a backend failure.
+      if (err instanceof RoutingError && err.outsideCoverage) throw err;
       lastErr = err;
     }
   }
