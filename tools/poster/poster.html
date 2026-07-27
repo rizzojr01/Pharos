@@ -82,6 +82,13 @@
   .refs { font-size: 15.5pt; line-height: 1.28; }
   .refs p { margin: 0.04in 0; }
   .refs b { font-weight: 800; }
+  .features { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.22in; }
+  .tile img {
+    width: 100%; height: 2.45in; object-fit: cover; object-position: 50% 26%;
+    border: 0.022in solid #0d1117; display: block;
+  }
+  .tile .tcap { font-size: 15pt; line-height: 1.24; margin-top: 0.06in; }
+  .tile .tcap b { font-weight: 800; }
   .demo { display: flex; align-items: center; gap: 0.18in; margin-top: 0.07in; }
   .demo img { width: 1.1in; height: 1.1in; }
   .demo div { font-size: 16.5pt; font-weight: 700; line-height: 1.32; }
@@ -125,6 +132,9 @@
         <li><b>Gap:</b> Beacon placement is expert manual work: too few beacons
         and travelers drift off the path at bends; too many and the soundscape
         becomes noise. No validated automated placement method exists.</li>
+        <li><b>Why placement matters:</b> Urban GPS and compass error
+        routinely exceed a park path's width; exactly-marked corners are what
+        keep a traveler on the walkable surface between fixes.</li>
         <li><b>Objective:</b> Test whether a deterministic algorithm given
         <b>only a start and an end point</b> reproduces the routes and beacon
         placements of an experienced Soundscape-community expert.</li>
@@ -134,28 +144,52 @@
     <div class="bar">Methods</div>
     <div class="box grow">
       <ul>
-        <li><b>Routing:</b> Self-hosted OSRM<sup class="ref">[4]</sup> with a
-        distance-true foot profile (public profiles penalize unpaved surfaces,
-        steering routes off shorter park footpaths). A second, turn-penalized
-        profile prices each junction turn at 100&thinsp;m &times;
-        (angle/180&deg;)&sup2;; the app then picks among returned alternatives
-        by <b>measured bend severity</b> of the actual geometry.</li>
+        <li><b>Routing:</b> Self-hosted OSRM<sup class="ref">[4]</sup>,
+        distance-true foot profile (public profiles penalize unpaved paths).
+        A turn-penalized profile prices each junction turn at 100&thinsp;m
+        &times; (angle/180&deg;)&sup2;; the app picks among alternatives by
+        <b>measured bend severity</b> of the returned geometry.</li>
         <li><b>Beacon placement:</b> Corner-first Douglas-Peucker-style
-        splitting<sup class="ref">[5]</sup> — repeatedly add a beacon at the
-        point deviating most from the current chords until worst-case drift
-        &le; 5&thinsp;ft — so the sharpest corners receive beacons first.
-        Deterministic; no training data, GPS traces, or expert input.</li>
+        splitting<sup class="ref">[5]</sup>: repeatedly beacon the point
+        deviating most from the current chords until worst drift &le;
+        5&thinsp;ft — sharpest corners first. Deterministic; no training
+        data, GPS traces, or expert input.</li>
         <li><b>Expert reference:</b> 30 park route segments (15 Central Park,
         15 Prospect Park) with hand-placed waypoints from an experienced
         Soundscape-community beacon placer. Expert waypoints are the
         <b>measurement target only</b> — never algorithm input.</li>
-        <li><b>Design:</b> 2 &times; 2 within-segment — route (shortest |
-        smoothest) &times; beacon count (drift-5 | match-expert-N).</li>
-        <li><b>Outcomes &amp; statistics:</b> Nearest distance from each expert
-        waypoint to its closest Pharos beacon (per-segment mean and max); route
-        lengths; beacon counts. Repeated-measures ANOVAs with Holm-corrected
-        paired t-tests and Cohen's d<sub>z</sub>; segment as unit of analysis.</li>
+        <li><b>Design &amp; statistics:</b> 2 &times; 2 within-segment —
+        route (shortest | smoothest) &times; count (drift-5 | match-expert-N).
+        Outcomes: nearest expert-waypoint-to-beacon distance (segment mean,
+        max), route lengths, counts. RM-ANOVAs, Holm-corrected paired
+        t-tests, Cohen's d<sub>z</sub>; segment as unit.</li>
       </ul>
+    </div>
+
+    <div class="bar fig">Additional Pharos features (iOS app)</div>
+    <div class="box grow">
+      <div class="features">
+        <div class="tile">
+          <img src="feature_nl.png" style="object-position: 50% 34%"
+               alt="Natural-language trip planning UI">
+          <p class="tcap"><b>Speak your route:</b> an LLM turns "zoo, past
+          Wollman Rink, to the Pond" into geocoded waypoints, read back
+          before planning.</p>
+        </div>
+        <div class="tile">
+          <img src="feature_trip.png" style="object-position: 50% 24%"
+               alt="Planned trip with automatically placed beacons">
+          <p class="tcap"><b>The parsed trip, planned:</b> 24 corner-first
+          beacons, Zoo &rarr; Pond via Wollman Rink.</p>
+        </div>
+        <div class="tile">
+          <img src="feature_openpath.png" style="object-position: 50% 60%"
+               alt="OpenPath on-device segmentation preview">
+          <p class="tcap"><b>OpenPath:</b> 17 ms on-device sidewalk/curb
+          segmentation; on-device VLM scene descriptions; ARCore VPS
+          precise fixes.</p>
+        </div>
+      </div>
     </div>
   </div>
 
