@@ -16,7 +16,10 @@
  */
 
 import { haversineFt, type LonLat } from "./beacon.ts";
-import { cumulativePolylineLengthsFt } from "./crossings.ts";
+import {
+  cumulativePolylineLengthsFt,
+  projectPointOntoPolylineFt,
+} from "./crossings.ts";
 import { geocode, type GeocodeResult } from "./routing.ts";
 
 /** Overridable for the offline tools / tests (same pattern as
@@ -39,10 +42,24 @@ export interface NlIntent {
   start_query: string | null;
   end_query: string | null;
   via_queries: string[];
+  /** OSM amenity values ("toilets", "drinking_water", ...) to find
+   *  geometrically near the route — unnamed facilities, not geocodable. */
+  amenity_stops: string[];
   roundtrip: boolean;
   profile_hint: "shortest" | "smoothest" | "none";
   spoken_gloss: string;
 }
+
+/** Amenity values we know how to search for, with speakable names. A
+ *  small allowlist keeps the Overpass query injection-proof. */
+export const AMENITY_LABELS: Record<string, string> = {
+  toilets: "a bathroom",
+  drinking_water: "a water fountain",
+  bench: "a bench",
+  cafe: "a cafe",
+  shelter: "a shelter",
+};
+const MAX_AMENITY_STOPS = 2;
 
 export type NlStage = "network" | "parse" | "start" | "end" | "via";
 
@@ -92,15 +109,57 @@ export function validateIntent(raw: unknown): NlIntent {
   if (typeof o.roundtrip !== "boolean") throw bad();
   if (typeof o.spoken_gloss !== "string" || !o.spoken_gloss.trim()) throw bad();
   const end_query = o.end_query === undefined ? null : optStr(o.end_query);
+  // Tolerate a missing array (older proxy deployments); unknown amenity
+  // kinds are dropped here so the Overpass query only ever sees the
+  // allowlist.
+  const amenities = (Array.isArray(o.amenity_stops) ? o.amenity_stops : [])
+    .filter((v): v is string => typeof v === "string" && v in AMENITY_LABELS)
+    .slice(0, MAX_AMENITY_STOPS);
   return {
     start_query: o.start_query === undefined ? null : optStr(o.start_query),
     end_query,
     via_queries: vias,
+    amenity_stops: amenities,
     // A null destination can only mean "back where you started".
     roundtrip: o.roundtrip || end_query === null,
     profile_hint: hint,
     spoken_gloss: o.spoken_gloss.trim(),
   };
+}
+
+/**
+ * Progressively simpler variants of a place query. Nominatim matches
+ * literally, so an over-qualified query ("Engineers' Gate, 90th Street
+ * entrance, Central Park, Manhattan, New York") returns nothing even
+ * when the place is mapped — the ladder retries with the name plus one
+ * locality, then the bare name (which leans on the viewbox bias).
+ */
+export function queryLadder(query: string): string[] {
+  const parts = query.split(",").map((p) => p.trim()).filter(Boolean);
+  const ladder = [query.trim()];
+  if (parts.length > 2) ladder.push(`${parts[0]}, ${parts[parts.length - 1]}`);
+  if (parts.length > 1) ladder.push(parts[0]);
+  return [...new Set(ladder)];
+}
+
+/** Nearest usable candidate to `near`, or null. Replaces "take hits[0]
+ *  and fail if it's far": the right result is often not the first. */
+export function pickNearest(
+  candidates: readonly GeocodeResult[],
+  near: LonLat | null,
+  maxDistanceFt: number,
+): GeocodeResult | null {
+  let best: GeocodeResult | null = null;
+  let bestD = Infinity;
+  for (const c of candidates) {
+    const d = near ? haversineFt(near, c.position) : 0;
+    if (d > maxDistanceFt) continue;
+    if (d < bestD) {
+      bestD = d;
+      best = c;
+    }
+  }
+  return best;
 }
 
 // --------------------------------------------------------------------------- //
@@ -230,17 +289,17 @@ export function deriveLoopVias(start: LonLat, ring: readonly LonLat[]): LonLat[]
 
 interface OverpassGeomElement {
   type: string;
+  lat?: number;
+  lon?: number;
+  center?: { lat: number; lon: number };
   geometry?: Array<{ lat: number; lon: number }>;
   members?: Array<{ type: string; geometry?: Array<{ lat: number; lon: number }> }>;
 }
 
-/** Fetch a way/relation's geometry from Overpass. Swallow-errors-return-null
- *  (matches the crossings.ts contract — this is a best-effort enhancement). */
-export async function fetchFeatureGeometry(
-  osmType: "way" | "relation",
-  osmId: number,
-): Promise<LonLat[] | null> {
-  const query = `[out:json][timeout:25];\n${osmType}(${osmId});\nout geom;`;
+/** Best-effort Overpass POST; null on any failure (crossings.ts contract). */
+async function overpassJson(
+  query: string,
+): Promise<{ elements?: OverpassGeomElement[] } | null> {
   try {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), OVERPASS_TIMEOUT_MS);
@@ -256,25 +315,97 @@ export async function fetchFeatureGeometry(
       clearTimeout(timer);
     }
     if (!resp.ok) return null;
-    const data = (await resp.json()) as { elements?: OverpassGeomElement[] };
-    const el = data.elements?.[0];
-    if (!el) return null;
-    const pts: LonLat[] = [];
-    if (el.geometry) {
-      for (const g of el.geometry) pts.push([g.lon, g.lat]);
-    } else if (el.members) {
-      // Relation: concatenate member-way geometries in given order. Rough,
-      // but via derivation only needs approximate perimeter positions.
-      for (const m of el.members) {
-        if (m.type === "way" && m.geometry) {
-          for (const g of m.geometry) pts.push([g.lon, g.lat]);
-        }
-      }
-    }
-    return pts.length >= 4 ? pts : null;
+    return (await resp.json()) as { elements?: OverpassGeomElement[] };
   } catch {
     return null;
   }
+}
+
+/**
+ * Find the requested amenity (allowlisted OSM value — injection-safe)
+ * nearest to the planned chain of waypoints. Returns null when none is
+ * mapped nearby; the caller degrades honestly rather than failing.
+ */
+export async function findAmenity(
+  kind: string,
+  chain: readonly LonLat[],
+): Promise<LonLat | null> {
+  if (!(kind in AMENITY_LABELS) || chain.length < 2) return null;
+  const pad = 0.004; // ~450 m
+  const lats = chain.map((p) => p[1]);
+  const lons = chain.map((p) => p[0]);
+  const b =
+    `(${Math.min(...lats) - pad},${Math.min(...lons) - pad},` +
+    `${Math.max(...lats) + pad},${Math.max(...lons) + pad})`;
+  const data = await overpassJson(
+    `[out:json][timeout:25];\n(\n  node["amenity"="${kind}"]${b};\n  way["amenity"="${kind}"]${b};\n);\nout center;`,
+  );
+  if (!data?.elements?.length) return null;
+  const cum = cumulativePolylineLengthsFt(chain);
+  let best: LonLat | null = null;
+  let bestOff = Infinity;
+  for (const el of data.elements) {
+    const lat = el.lat ?? el.center?.lat;
+    const lon = el.lon ?? el.center?.lon;
+    if (lat == null || lon == null) continue;
+    const p: LonLat = [lon, lat];
+    const off = projectPointOntoPolylineFt(p, chain, cum).offRouteFt;
+    if (off < bestOff) {
+      bestOff = off;
+      best = p;
+    }
+  }
+  return best;
+}
+
+/**
+ * Merge extra stops into the interior via list, ordered by position
+ * along the chain [start, ...vias, end] so the route visits them in
+ * walking order instead of doubling back.
+ */
+export function insertAlongChain(
+  chain: readonly LonLat[],
+  extras: readonly LonLat[],
+): LonLat[] {
+  const cum = cumulativePolylineLengthsFt(chain);
+  const entries: Array<{ alongFt: number; pos: LonLat }> = [];
+  for (let i = 1; i < chain.length - 1; i++) {
+    entries.push({ alongFt: cum[i], pos: chain[i] });
+  }
+  for (const p of extras) {
+    entries.push({
+      alongFt: projectPointOntoPolylineFt(p, chain, cum).distanceAlongRouteFt,
+      pos: p,
+    });
+  }
+  entries.sort((a, b) => a.alongFt - b.alongFt);
+  return entries.map((e) => e.pos);
+}
+
+/** Fetch a way/relation's geometry from Overpass. Swallow-errors-return-null
+ *  (matches the crossings.ts contract — this is a best-effort enhancement). */
+export async function fetchFeatureGeometry(
+  osmType: "way" | "relation",
+  osmId: number,
+): Promise<LonLat[] | null> {
+  const data = await overpassJson(
+    `[out:json][timeout:25];\n${osmType}(${osmId});\nout geom;`,
+  );
+  const el = data?.elements?.[0];
+  if (!el) return null;
+  const pts: LonLat[] = [];
+  if (el.geometry) {
+    for (const g of el.geometry) pts.push([g.lon, g.lat]);
+  } else if (el.members) {
+    // Relation: concatenate member-way geometries in given order. Rough,
+    // but via derivation only needs approximate perimeter positions.
+    for (const m of el.members) {
+      if (m.type === "way" && m.geometry) {
+        for (const g of m.geometry) pts.push([g.lon, g.lat]);
+      }
+    }
+  }
+  return pts.length >= 4 ? pts : null;
 }
 
 // --------------------------------------------------------------------------- //
@@ -303,6 +434,39 @@ function shortLabel(display: string): string {
   return display.split(",")[0].trim() || display;
 }
 
+/** Resolve a place query: walk the ladder of progressively simpler
+ *  variants, request several candidates, and pick the nearest usable one
+ *  to `near` (within walking distance when a reference point exists). */
+async function resolvePlace(
+  query: string,
+  near: LonLat | null,
+  opts: { polygon?: boolean } = {},
+): Promise<GeocodeResult | null> {
+  for (const q of queryLadder(query)) {
+    const hits = await geocodeSpaced(q, {
+      near: near ?? undefined,
+      polygon: opts.polygon,
+      limit: 5,
+    });
+    const best = pickNearest(hits, near, near ? MAX_PLACE_DISTANCE_FT : Infinity);
+    if (best) return best;
+  }
+  // Last rung: hard-bounded search of the bare name. A locally-mapped
+  // name can be buried under same-named places elsewhere in the world
+  // (soft bias only *prefers* the viewbox); bounded=1 restricts to it.
+  if (near) {
+    const bare = queryLadder(query).at(-1)!;
+    const hits = await geocodeSpaced(bare, {
+      near,
+      bounded: true,
+      polygon: opts.polygon,
+      limit: 5,
+    });
+    return pickNearest(hits, near, MAX_PLACE_DISTANCE_FT);
+  }
+  return null;
+}
+
 export async function resolveNlPlan(
   utterance: string,
   currentLoc: LonLat | null,
@@ -315,17 +479,14 @@ export async function resolveNlPlan(
   // Start.
   let start: { pos: LonLat; label: string };
   if (intent.start_query) {
-    const hits = await geocodeSpaced(intent.start_query, {
-      near: currentLoc ?? undefined,
-      limit: 1,
-    });
-    if (!hits.length) {
+    const hit = await resolvePlace(intent.start_query, currentLoc);
+    if (!hit) {
       throw new NlRouteError(
         "start",
-        `I couldn't find ${shortLabel(intent.start_query)}. Try the search boxes instead.`,
+        `I couldn't find ${shortLabel(intent.start_query)} nearby. Try the search boxes instead.`,
       );
     }
-    start = { pos: hits[0].position, label: shortLabel(hits[0].display) };
+    start = { pos: hit.position, label: shortLabel(hit.display) };
   } else {
     if (!currentLoc) {
       throw new NlRouteError(
@@ -336,33 +497,19 @@ export async function resolveNlPlan(
     start = { pos: currentLoc, label: "Current location" };
   }
 
-  const farCheck = (pos: LonLat, name: string) => {
-    if (haversineFt(start.pos, pos) > MAX_PLACE_DISTANCE_FT) {
-      throw new NlRouteError(
-        "via",
-        `${name} resolved too far away to walk. Try being more specific.`,
-      );
-    }
-  };
-
   // Vias.
   let vias: LonLat[] = [];
   let degraded = false;
   const viaResults: GeocodeResult[] = [];
   for (const q of intent.via_queries) {
-    const hits = await geocodeSpaced(q, {
-      near: start.pos,
-      polygon: true,
-      limit: 1,
-    });
-    if (!hits.length) {
+    const hit = await resolvePlace(q, start.pos, { polygon: true });
+    if (!hit) {
       throw new NlRouteError(
         "via",
-        `I couldn't find ${shortLabel(q)}. Try the search boxes instead.`,
+        `I couldn't find ${shortLabel(q)} nearby. Try the search boxes instead.`,
       );
     }
-    farCheck(hits[0].position, shortLabel(hits[0].display));
-    viaResults.push(hits[0]);
+    viaResults.push(hit);
   }
 
   if (intent.roundtrip && viaResults.length > 0) {
@@ -390,23 +537,39 @@ export async function resolveNlPlan(
   if (intent.roundtrip || !intent.end_query) {
     end = { pos: start.pos, label: start.label };
   } else {
-    const hits = await geocodeSpaced(intent.end_query, {
-      near: start.pos,
-      limit: 1,
-    });
-    if (!hits.length) {
+    const hit = await resolvePlace(intent.end_query, start.pos);
+    if (!hit) {
       throw new NlRouteError(
         "end",
-        `I couldn't find ${shortLabel(intent.end_query)}. Try the search boxes instead.`,
+        `I couldn't find ${shortLabel(intent.end_query)} nearby. Try the search boxes instead.`,
       );
     }
-    farCheck(hits[0].position, shortLabel(hits[0].display));
-    end = { pos: hits[0].position, label: shortLabel(hits[0].display) };
+    end = { pos: hit.position, label: shortLabel(hit.display) };
   }
 
-  const spokenSummary = degraded
-    ? `${intent.spoken_gloss} — I couldn't map the full loop, so this is out and back`
-    : intent.spoken_gloss;
+  // Amenity stops ("a bathroom along the way"): found geometrically near
+  // the planned chain, inserted in walking order. Not finding one softens
+  // the announcement instead of failing the plan.
+  const missingStops: string[] = [];
+  if (intent.amenity_stops.length) {
+    onProgress?.("Finding stops along the way.");
+    const chain: LonLat[] = [start.pos, ...vias, end.pos];
+    const extras: LonLat[] = [];
+    for (const kind of intent.amenity_stops) {
+      const p = await findAmenity(kind, chain);
+      if (p) extras.push(p);
+      else missingStops.push(AMENITY_LABELS[kind] ?? kind);
+    }
+    if (extras.length) vias = insertAlongChain(chain, extras);
+  }
+
+  let spokenSummary = intent.spoken_gloss;
+  if (degraded) {
+    spokenSummary += " — I couldn't map the full loop, so this is out and back";
+  }
+  for (const m of missingStops) {
+    spokenSummary += ` — I couldn't find ${m} along the way`;
+  }
 
   return {
     start,

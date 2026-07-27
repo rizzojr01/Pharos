@@ -5,12 +5,10 @@ import { handleNlRoute } from "../server.mjs";
 import { INTENT_SCHEMA } from "../prompt.mjs";
 
 const RESERVOIR_INTENT = {
-  start_query:
-    "Engineers' Gate, 90th Street entrance, Central Park, Manhattan, New York",
+  start_query: "Engineers' Gate, New York",
   end_query: null,
-  via_queries: [
-    "Jacqueline Kennedy Onassis Reservoir, Central Park, Manhattan, New York",
-  ],
+  via_queries: ["Jacqueline Kennedy Onassis Reservoir, New York"],
+  amenity_stops: [],
   roundtrip: true,
   profile_hint: "none",
   spoken_gloss: "from the 90th Street entrance, around the reservoir, and back",

@@ -349,6 +349,10 @@ export interface GeocodeOptions {
   near?: LonLat;
   /** Half-size of the bias box, default 5 km. */
   radiusKm?: number;
+  /** Restrict results to the viewbox instead of merely preferring it
+   *  (bounded=1). Rescues locally-mapped names that global ranking
+   *  buries under same-named places elsewhere. */
+  bounded?: boolean;
   /** Request the feature's GeoJSON geometry (polygon_geojson=1). */
   polygon?: boolean;
   limit?: number;
@@ -364,10 +368,11 @@ export async function geocode(
   if (opts.near) {
     const dDeg = (opts.radiusKm ?? 5) / 111; // ~111 km per degree
     const [lon, lat] = opts.near;
-    // viewbox = x1,y1,x2,y2 (lon,lat corners); bounded=0 keeps it a soft bias.
+    // viewbox = x1,y1,x2,y2 (lon,lat corners); bounded=0 is a soft bias,
+    // bounded=1 a hard restriction.
     url +=
       `&viewbox=${lon - dDeg},${lat + dDeg},${lon + dDeg},${lat - dDeg}` +
-      `&bounded=0`;
+      `&bounded=${opts.bounded ? 1 : 0}`;
   }
   if (opts.polygon) url += `&polygon_geojson=1`;
   const resp = await fetchWithTimeout(url, {
