@@ -4,217 +4,265 @@
 <meta charset="utf-8">
 <title>Pharos research poster (40x30 in)</title>
 <style>
-  /* 40 x 30 in landscape research poster. Render with headless Chrome:
-     see render_poster.sh. Body text ~26pt, readable from ~5 ft. */
+  /* 40 x 30 in landscape research poster, RizzoLabs / NYU Langone template:
+     white canvas, black-framed content area, black section bars with white
+     all-caps titles, thin-outlined content boxes, black-header tables.
+     Render with headless Chrome: see render_poster.sh. */
   @page { size: 40in 30in; margin: 0; }
   * { box-sizing: border-box; margin: 0; }
   html, body { width: 40in; height: 30in; }
   body {
-    font: 26pt/1.32 "Avenir Next", "Helvetica Neue", -apple-system, sans-serif;
-    color: #1c2333; background: #eef1f7; display: flex; flex-direction: column;
+    font: 24.5pt/1.3 "Helvetica Neue", Arial, -apple-system, sans-serif;
+    color: #000; background: #fff; display: flex; flex-direction: column;
+    padding: 0.35in 0.5in 0.45in;
   }
+
+  /* ---------- header (outside the frame, on white) ---------- */
   header {
-    background: linear-gradient(120deg, #16305e 0%, #2455c3 78%, #3a6fd8 100%);
-    color: #fff; padding: 0.55in 0.8in 0.5in; display: flex; align-items: center; gap: 0.7in;
+    display: flex; align-items: center; gap: 0.5in;
+    padding: 0 0.1in 0.2in;
   }
-  .mark { font-size: 130pt; line-height: 1; }
-  h1 { font-size: 72pt; line-height: 1.06; font-weight: 700; letter-spacing: -0.5pt; }
-  .subtitle { font-size: 34pt; margin-top: 0.14in; font-weight: 500; opacity: 0.94; }
-  .authors { font-size: 27pt; margin-top: 0.16in; opacity: 0.9; }
-  .qr { margin-left: auto; text-align: center; font-size: 18pt; color: #fff; }
-  .qr img { width: 2.1in; height: 2.1in; border-radius: 0.08in; background: #fff; padding: 0.07in; }
+  .logo { flex: 0 0 auto; }
+  .logo img { display: block; }
+  .logo.left img  { height: 2.5in; }
+  .logo.right img { height: 2.3in; }
+  .titleblock { flex: 1; text-align: center; }
+  h1 {
+    font-size: 60pt; line-height: 1.08; font-weight: 800;
+    letter-spacing: -0.5pt;
+  }
+  .authors { font-size: 30pt; font-weight: 700; margin-top: 0.14in; }
+  .authors sup { font-size: 18pt; font-weight: 700; }
+  .affil { font-size: 19pt; margin-top: 0.06in; line-height: 1.3; }
+
+  /* ---------- framed content area ---------- */
   main {
-    flex: 1; display: grid; grid-template-columns: repeat(4, 1fr);
-    gap: 0.42in; padding: 0.45in 0.55in 0.5in;
+    flex: 1; border: 0.1in solid #0d1117; padding: 0.36in;
+    overflow: hidden; min-height: 0;
+    display: grid; grid-template-columns: 1fr 1.04fr 1fr; gap: 0.45in;
   }
-  .col { display: flex; flex-direction: column; gap: 0.42in; }
-  section {
-    background: #fff; border-radius: 0.16in; padding: 0.38in 0.42in;
-    box-shadow: 0 0.03in 0.12in rgba(22, 48, 94, 0.10);
+  .col { display: flex; flex-direction: column; gap: 0.34in; }
+
+  .bar {
+    background: #0d1117; color: #fff; font-weight: 800;
+    text-transform: uppercase; font-size: 42pt; letter-spacing: 0.5pt;
+    padding: 0.13in 0.28in; border-radius: 0.05in;
   }
-  h2 {
-    font-size: 40pt; color: #2455c3; margin-bottom: 0.18in; line-height: 1.1;
-    border-bottom: 0.045in solid #2455c3; padding-bottom: 0.1in;
+  .bar.fig { font-size: 30.5pt; line-height: 1.22; padding: 0.15in 0.26in; }
+  .box {
+    border: 0.028in solid #0d1117; padding: 0.26in 0.3in; background: #fff;
   }
-  p, li { font-size: 26pt; }
-  p + p { margin-top: 0.14in; }
-  ul { padding-left: 0.42in; margin: 0.08in 0; }
-  li { margin: 0.075in 0; }
-  strong { color: #16305e; }
-  .stat { color: #2455c3; font-weight: 700; }
-  img.fig { width: 100%; border-radius: 0.08in; margin: 0.12in 0 0.04in; }
-  .caption { font-size: 20pt; color: #5a6377; line-height: 1.28; }
-  table { border-collapse: collapse; width: 100%; margin: 0.14in 0 0.06in; font-size: 22.5pt; }
-  th, td { border: 0.017in solid #c7cfdd; padding: 0.055in 0.1in; text-align: left; }
-  th { background: #e6ecf8; color: #16305e; }
-  td b { color: #2455c3; }
-  .pipe {
-    display: flex; flex-direction: column; gap: 0.1in; margin: 0.14in 0 0.06in;
+  .box.grow { flex: 1; }
+
+  ul { padding-left: 0.42in; }
+  li { margin: 0.11in 0; }
+  li b, p b { font-weight: 800; }
+  sup.ref { font-size: 15pt; font-weight: 700; }
+  .stat { font-weight: 800; }
+
+  img.fig { width: 100%; display: block; }
+  img.fig.sm { width: 91%; margin: 0 auto; }
+  img.fig.map { max-height: 9.6in; object-fit: cover; object-position: center bottom; }
+  .figcap { font-size: 19.5pt; line-height: 1.3; color: #111; margin-top: 0.1in; }
+  .keyline {
+    font-size: 26pt; font-weight: 800; margin-top: 0.14in; line-height: 1.3;
+    border-left: 0.11in solid #0d1117; padding-left: 0.2in;
   }
-  .pipe .step {
-    background: #e6ecf8; border-left: 0.09in solid #2455c3; border-radius: 0.06in;
-    padding: 0.11in 0.18in; font-size: 23.5pt;
+
+  table {
+    border-collapse: collapse; width: 100%; margin: 0.1in 0 0.08in;
+    font-size: 23pt;
   }
-  .pipe .step b { color: #16305e; }
-  .highlight {
-    background: #16305e; color: #fff; border-radius: 0.12in; padding: 0.24in 0.3in;
-    font-size: 29pt; line-height: 1.3; margin-top: 0.16in;
-  }
-  .highlight .stat { color: #9cc0ff; }
-  footer {
-    background: #16305e; color: #cfd9ee; font-size: 19pt; padding: 0.18in 0.8in;
-    display: flex; gap: 1in; align-items: center;
-  }
+  th, td { padding: 0.075in 0.14in; text-align: left; }
+  th { background: #0d1117; color: #fff; font-weight: 800; }
+  td.rowhead { background: #0d1117; color: #fff; font-weight: 800; }
+  tr:nth-child(odd) td:not(.rowhead) { background: #ececec; }
+  td b { font-weight: 800; }
+
+  .refs { font-size: 15.5pt; line-height: 1.28; }
+  .refs p { margin: 0.04in 0; }
+  .refs b { font-weight: 800; }
+  .demo { display: flex; align-items: center; gap: 0.18in; margin-top: 0.07in; }
+  .demo img { width: 1.1in; height: 1.1in; }
+  .demo div { font-size: 16.5pt; font-weight: 700; line-height: 1.32; }
 </style>
 </head>
 <body>
 
 <header>
-  <div class="mark">&#128161;</div>
-  <div>
-    <h1>Pharos: Automated Audio-Beacon Placement for Non-Visual Pedestrian Navigation</h1>
-    <div class="subtitle">Can an algorithm that sees only start and end reproduce expert beacon placement from the Microsoft Soundscape community?</div>
-    <div class="authors">Ariel Kanevsky &nbsp;&middot;&nbsp; expert reference placements by Russ (Microsoft Soundscape community)</div>
+  <div class="logo left"><img src="logo_rizzolabs.png" alt="RizzoLabs"></div>
+  <div class="titleblock">
+    <h1>Pharos: Automated Audio-Beacon Placement Reproduces Expert
+    Waypoints for Non-Visual Pedestrian Navigation</h1>
+    <div class="authors">Ariel Kanevsky<sup>1</sup></div>
+    <div class="affil"><sup>1</sup>Independent researcher &nbsp;&middot;&nbsp;
+    Expert reference beacon placements contributed by Russ (Microsoft Soundscape
+    community) &nbsp;&middot;&nbsp; Statistical-analysis design: Giles
+    Hamilton-Fletcher (NYU Rehabilitation Medicine)</div>
   </div>
-  <div class="qr">
-    <img src="qr_demo.png" alt="QR code to live demo"><br>
-    live demo:<br>arikanev.github.io/Pharos
-  </div>
+  <div class="logo right"><img src="logo_nyu.png" alt="NYU Langone Health"></div>
 </header>
 
 <main>
   <!-- ============================== column 1 -->
   <div class="col">
-    <section>
-      <h2>Motivation</h2>
-      <p><strong>Audio beacons</strong> — spatialized sound sources a blind or low-vision
-      pedestrian walks toward — are the core guidance primitive popularized by
-      <strong>Microsoft Soundscape</strong>. Placing them well is expert work: too few
-      and users drift off the path at bends; too many and the soundscape turns to noise.</p>
-      <p><strong>Russ</strong>, an expert from the Soundscape community, hand-placed beacon
-      waypoints along park routes in NYC. We ask: given <strong>only a start and an end
-      point</strong>, can Pharos route and place beacons the way the expert did?</p>
-    </section>
-    <section>
-      <h2>The Pharos Pipeline</h2>
-      <div class="pipe">
-        <div class="step"><b>1 · Route (self-hosted OSRM).</b> Public foot profiles penalize
-        unpaved surfaces ~20%/m, steering routes off shorter, faster footpaths (e.g. Central
-        Park's reservoir running track). Our <b>distance-true profile</b> returns the shortest
-        mapped footpath.</div>
-        <div class="step"><b>2 · Smoothest option.</b> A turn-penalized profile prices each
-        junction turn in meters-equivalent (100 m &times; (angle/180)&sup2;), then the app picks among
-        OSRM alternatives by <b>measured bend severity</b> — curvature inside a way is invisible
-        to any routing cost model, so we score the returned geometry directly.</div>
-        <div class="step"><b>3 · Place beacons (corner-first).</b> Douglas-Peucker-style splitting:
-        repeatedly add a beacon at the sample deviating most from the current chords, until worst
-        drift &le; budget (default 5 ft). Sharp corners get beacons first.</div>
-      </div>
-      <p class="caption">The full pipeline is deterministic and needs no training data,
-      no GPS traces, and no expert input — only the OpenStreetMap footpath network.</p>
-    </section>
+    <div class="bar">Introduction</div>
+    <div class="box">
+      <ul>
+        <li><b>Clinical area:</b> People with blindness or low vision face
+        substantial challenges wayfinding through open outdoor spaces such as
+        parks, where tactile and traffic cues are sparse.<sup class="ref">[1]</sup></li>
+        <li><b>Technical area:</b> Spatialized <b>audio beacons</b> — virtual
+        sound sources a traveler walks toward — are an established non-visual
+        guidance primitive,<sup class="ref">[2]</sup> popularized by Microsoft
+        Soundscape and continued by its open-source community after the app's
+        2023 retirement.<sup class="ref">[3]</sup></li>
+        <li><b>Gap:</b> Beacon placement is expert manual work: too few beacons
+        and travelers drift off the path at bends; too many and the soundscape
+        becomes noise. No validated automated placement method exists.</li>
+        <li><b>Objective:</b> Test whether a deterministic algorithm given
+        <b>only a start and an end point</b> reproduces the routes and beacon
+        placements of an experienced Soundscape-community expert.</li>
+      </ul>
+    </div>
+
+    <div class="bar">Methods</div>
+    <div class="box grow">
+      <ul>
+        <li><b>Routing:</b> Self-hosted OSRM<sup class="ref">[4]</sup> with a
+        distance-true foot profile (public profiles penalize unpaved surfaces,
+        steering routes off shorter park footpaths). A second, turn-penalized
+        profile prices each junction turn at 100&thinsp;m &times;
+        (angle/180&deg;)&sup2;; the app then picks among returned alternatives
+        by <b>measured bend severity</b> of the actual geometry.</li>
+        <li><b>Beacon placement:</b> Corner-first Douglas-Peucker-style
+        splitting<sup class="ref">[5]</sup> — repeatedly add a beacon at the
+        point deviating most from the current chords until worst-case drift
+        &le; 5&thinsp;ft — so the sharpest corners receive beacons first.
+        Deterministic; no training data, GPS traces, or expert input.</li>
+        <li><b>Expert reference:</b> 30 park route segments (15 Central Park,
+        15 Prospect Park) with hand-placed waypoints from an experienced
+        Soundscape-community beacon placer. Expert waypoints are the
+        <b>measurement target only</b> — never algorithm input.</li>
+        <li><b>Design:</b> 2 &times; 2 within-segment — route (shortest |
+        smoothest) &times; beacon count (drift-5 | match-expert-N).</li>
+        <li><b>Outcomes &amp; statistics:</b> Nearest distance from each expert
+        waypoint to its closest Pharos beacon (per-segment mean and max); route
+        lengths; beacon counts. Repeated-measures ANOVAs with Holm-corrected
+        paired t-tests and Cohen's d<sub>z</sub>; segment as unit of analysis.</li>
+      </ul>
+    </div>
   </div>
 
   <!-- ============================== column 2 -->
   <div class="col">
-    <section>
-      <h2>Methodology</h2>
-      <ul>
-        <li><strong>30 route segments</strong>: 15 Central Park + 15 Prospect Park, from the
-        expert's GPX packages.</li>
-        <li>Pharos sees <strong>start/end only</strong>. Russ's waypoints are the measurement
-        target — never routing input. His own path length is reconstructed once, purely as a
-        <em>reference</em>.</li>
-        <li><strong>2 &times; 2 within-segment design</strong>: route (shortest | smoothest) &times;
-        beacon count (drift-5 | match-Russ's-N).</li>
-        <li><strong>Metrics</strong>: nearest distance from each expert waypoint to its closest
-        Pharos beacon (segment mean &amp; max); ordered i-th vs i-th (match-N); route lengths;
-        beacon counts.</li>
-        <li><strong>Stats</strong>: repeated-measures ANOVAs; Holm-corrected paired t-tests;
-        Cohen's d<sub>z</sub>. Segments are the unit of analysis.</li>
-      </ul>
-    </section>
-    <section>
-      <h2>Walking Distance</h2>
-      <img class="fig" src="../analysis/figs/route_length.png" alt="Route length bar-dot plot">
-      <table>
-        <tr><th>route</th><th>mean &plusmn; SD (ft)</th></tr>
-        <tr><td>Pharos shortest</td><td><b>2301 &plusmn; 891</b></td></tr>
-        <tr><td>Pharos smoothest</td><td><b>2350 &plusmn; 899</b></td></tr>
-        <tr><td>Russ's path (reference)</td><td>2688 &plusmn; 1037</td></tr>
-      </table>
-      <p class="caption">RM-ANOVA F(2,58) = 24.7, p &lt; 10<sup>-7</sup>. The expert's suggested
-      path runs <span class="stat">+387 ft (~17%)</span> longer than Pharos shortest
-      (d<sub>z</sub> = 0.98); smoothest costs only <span class="stat">+2.1%</span> over shortest
-      while cutting sharp junction turns by <span class="stat">25%</span>.</p>
-    </section>
+    <div class="bar fig">Figure 1. Start + end only reproduces the expert's
+    beacons (81st St &rarr; Reservoir)</div>
+    <div>
+      <img class="fig map" src="map_81st_matchN.png"
+           alt="Smoothest route with match-N beacons overlapping expert waypoints">
+      <p class="figcap">Smoothest route, match-N placement (blue) vs the
+      expert's five waypoints (red). The bend-severity picker selects the
+      <b>bridle path the expert actually walked</b> (+3% distance, one fewer
+      hard corner).</p>
+      <p class="keyline">Beacon-for-beacon: 9&thinsp;ft mean / 18&thinsp;ft
+      max — in order, at the expert's exact count.</p>
+    </div>
+
+    <div class="bar fig">Figure 2. Placement agreement &amp; beacon counts
+    (30 segments)</div>
+    <div>
+      <img class="fig sm" src="../analysis/figs/nn_mean.png"
+           alt="Nearest-distance bar-dot plot by condition">
+      <img class="fig sm" src="../analysis/figs/beacon_count.png"
+           alt="Beacon count bar-dot plot" style="margin-top:0.08in">
+      <p class="figcap">Top: per-segment mean nearest distance (expert waypoint
+      &rarr; closest beacon), dots = segments. Bottom: counts — drift-5 places
+      <b>24 &plusmn; 10</b> beacons vs the expert's <b>5 &plusmn; 1</b> by
+      design (continuous guidance vs decision points); match-N equalizes for
+      the 1:1 benchmark.</p>
+    </div>
   </div>
 
   <!-- ============================== column 3 -->
   <div class="col">
-    <section>
-      <h2>Placement Agreement</h2>
-      <img class="fig" src="../analysis/figs/nn_mean.png" alt="Nearest distance bar-dot plot">
+    <div class="bar">Results</div>
+    <div class="box">
       <table>
-        <tr><th>condition</th><th>nearest, mean &plusmn; SD (ft)</th></tr>
-        <tr><td>drift-5 &times; shortest</td><td><b>165 &plusmn; 175</b></td></tr>
-        <tr><td>drift-5 &times; smoothest</td><td><b>163 &plusmn; 185</b></td></tr>
-        <tr><td>match-N &times; shortest</td><td>215 &plusmn; 167</td></tr>
-        <tr><td>match-N &times; smoothest</td><td>210 &plusmn; 176</td></tr>
+        <tr><th>Condition</th><th>Nearest, mean (ft)</th><th>Nearest, max (ft)</th></tr>
+        <tr><td class="rowhead">drift-5 &times; shortest</td>
+            <td><b>165</b> (&plusmn;175)</td><td>432 (&plusmn;343)</td></tr>
+        <tr><td class="rowhead">drift-5 &times; smoothest</td>
+            <td><b>163</b> (&plusmn;185)</td><td>391 (&plusmn;366)</td></tr>
+        <tr><td class="rowhead">match-N &times; shortest</td>
+            <td>215 (&plusmn;167)</td><td>553 (&plusmn;323)</td></tr>
+        <tr><td class="rowhead">match-N &times; smoothest</td>
+            <td>210 (&plusmn;176)</td><td>509 (&plusmn;335)</td></tr>
       </table>
-      <p class="caption">RM-ANOVA F(3,87) = 7.7, p = .00013. Count mode matters (drift-5 beats
-      match-N by ~50 ft, all d<sub>z</sub> 0.5&ndash;1.05); <strong>route choice does not</strong>
-      (p &ge; .75). Outlier segments (dots &gt; 600 ft) are all Central Park routes where the
-      expert walked a different path than any router chose.</p>
-      <img class="fig" src="../analysis/figs/beacon_count.png" alt="Beacon count bar-dot plot">
-      <p class="caption">Pharos places 24 &plusmn; 10 beacons vs the expert's 5 &plusmn; 1 —
-      by design: continuous audio guidance vs decision-point marking. Match-N equalizes counts
-      for the 1:1 benchmark.</p>
-    </section>
-    <section>
-      <h2>Route Choice Bounds Everything</h2>
-      <p>On the <strong>10/30 segments</strong> where the router's path matches the expert's
-      (off-route &le; 150 ft), drift-5 nearest distance falls to
-      <span class="stat">63&ndash;67 ft</span> — about &frac23; of the pooled error is
-      <em>which path</em>, not <em>where beacons go on it</em>.</p>
-    </section>
-  </div>
-
-  <!-- ============================== column 4 -->
-  <div class="col">
-    <section>
-      <h2>Case Study: 81st St &rarr; Reservoir</h2>
-      <img class="fig" src="map_81st_matchN.png" alt="Smoothest route with match-N beacons overlapping Russ's waypoints">
-      <p class="caption">Smoothest route + match-N placement (blue) over the expert's five
-      waypoints (red). The alternatives picker selects the <strong>bridle path Russ actually
-      walked</strong> (+3% distance, one fewer hard corner than the shortest route).</p>
-      <div class="highlight">Given only start &amp; end, Pharos reproduces the expert's beacons to
-      <span class="stat">9 ft mean / 18 ft max</span> — in order, at his exact count.</div>
-    </section>
-    <section>
-      <h2>Takeaways &amp; Future Work</h2>
       <ul>
-        <li><strong>Placement is near-expert when the path matches.</strong> The remaining gap is
-        route preference — a cost-model problem, not a placement problem.</li>
-        <li><strong>Geometry beats tags.</strong> Scoring returned route geometry client-side
-        (bend severity) recovers expert-preferred paths no OSRM profile can express.</li>
-        <li><strong>Next</strong>: pedestrian-preference cost models learned from more experts;
-        on-device Path Scout (camera sidewalk/curb detection); user studies with blind walkers.</li>
+        <li>Count mode matters: drift-5 beats match-N by ~<span class="stat">50 ft</span>
+        (RM-ANOVA F(3,87) = 7.69, <b>p = .00013</b>; Holm-corrected pairwise
+        d<sub>z</sub> = 0.49&ndash;1.05). <b>Route choice does not</b>
+        (p &ge; .75).</li>
+        <li>Walking distance: Pharos shortest <span class="stat">2301 &plusmn; 891 ft</span>
+        vs the expert's own path 2688 &plusmn; 1037 ft — <b>+387 ft (~17%)
+        longer</b> (t(29) = 5.35, p &lt; .001, d<sub>z</sub> = 0.98);
+        smoothest costs only <b>+2.1%</b> over shortest.</li>
+        <li>On the <b>10/30 segments</b> where the router's path matches the
+        expert's (off-route &le; 150 ft), nearest distance falls to
+        <span class="stat">63&ndash;67 ft</span> — about &frac23; of pooled
+        error is <i>which path</i>, not <i>where beacons go on it</i>.</li>
       </ul>
-      <p class="caption" style="margin-top:0.14in">
-      <strong>Acknowledgments</strong>: Russ (Microsoft Soundscape community) for expert waypoint
-      placements; Giles for the statistical-analysis design; OpenStreetMap contributors; FOSSGIS
-      e.V. public routing infrastructure. Pharos app: routing via self-hosted OSRM (Fly.io),
-      Capacitor iOS client on TestFlight.</p>
-    </section>
+    </div>
+
+    <div class="bar">Discussion</div>
+    <div class="box">
+      <ul>
+        <li><b>Main finding:</b> With start and end alone, automated placement
+        approaches expert placement; agreement is near-exact (9 ft mean) when
+        the route itself matches.</li>
+        <li><b>Route preference bounds everything:</b> The remaining gap is a
+        routing cost-model problem, not a placement problem.</li>
+        <li><b>Geometry beats tags:</b> Scoring returned route geometry
+        client-side (bend severity) recovers expert-preferred paths that no
+        OSRM cost profile can express.</li>
+        <li><b>Limitations:</b> Single expert; two parks in one city;
+        geometric agreement is a proxy — not yet a user outcome.</li>
+        <li><b>Next steps:</b> Pedestrian-preference cost models from more
+        experts; navigation studies with blind travelers; on-device
+        sidewalk/curb detection and visual-positioning localization now
+        shipping in the Pharos iOS app.</li>
+      </ul>
+    </div>
+
+    <div class="bar">References &amp; Acknowledgements</div>
+    <div class="box grow refs">
+      <p>[1] Wiener WR, Welsh RL, Blasch BB, eds. <i>Foundations of Orientation
+      and Mobility.</i> 3rd ed. American Foundation for the Blind Press; 2010.</p>
+      <p>[2] Loomis JM, Golledge RG, Klatzky RL. Navigation system for the
+      blind: Auditory display modes and guidance. <i>Presence.</i>
+      1998;7(2):193&ndash;203.</p>
+      <p>[3] Microsoft Research. Microsoft Soundscape &mdash; new horizons with
+      a community-driven approach. 2022; open-source release Jan 2023.
+      github.com/microsoft/soundscape</p>
+      <p>[4] Luxen D, Vetter C. Real-time routing with OpenStreetMap data.
+      <i>Proc 19th ACM SIGSPATIAL GIS.</i> 2011:513&ndash;516.</p>
+      <p>[5] Douglas DH, Peucker TK. Algorithms for the reduction of the number
+      of points required to represent a digitized line or its caricature.
+      <i>Cartographica.</i> 1973;10(2):112&ndash;122.</p>
+      <p style="margin-top:0.1in"><b>Acknowledgements:</b> Russ (Microsoft
+      Soundscape community) for expert waypoint placements; Giles
+      Hamilton-Fletcher for the statistical-analysis design; OpenStreetMap
+      contributors. <b>Funding:</b> none declared.
+      <b>Conflicts:</b> none declared.</p>
+      <div class="demo">
+        <img src="qr_demo.png" alt="QR code to interactive demo">
+        <div>Interactive comparison, full statistics &amp; open pipeline:<br>
+        arikanev.github.io/Pharos &middot; github.com/arikanev/Pharos</div>
+      </div>
+    </div>
   </div>
 </main>
-
-<footer>
-  <span>Pharos &middot; open pipeline: github.com/arikanev/Pharos</span>
-  <span>Interactive comparison &amp; full statistics: arikanev.github.io/Pharos</span>
-  <span>All analyses reproducible: tools/analysis/ (RM-ANOVAs, Holm-corrected paired t-tests)</span>
-</footer>
 
 </body>
 </html>
