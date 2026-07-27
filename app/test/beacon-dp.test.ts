@@ -84,6 +84,50 @@ describe("placeBeaconsDP", () => {
   });
 });
 
+describe("placeBeaconsDP on loops (start == end)", () => {
+  /** Closed rectangle: ~1,100 ft east, ~1,450 ft north, back west, back
+   *  south to the exact start point. The start-end chord is zero-length —
+   *  the regression case where DP measured every deviation as 0 and placed
+   *  a single beacon for the whole loop. */
+  const LOOP: LonLat[] = [
+    A,
+    [-73.966, 40.77],
+    [-73.966, 40.774],
+    [-73.97, 40.774],
+    A,
+  ];
+
+  it("places beacons around the loop instead of collapsing to the endpoints", () => {
+    const r = placeBeaconsDP(LOOP, { maxDriftFt: 30, turnGain: 2 });
+    // 3 corners + both (coincident) endpoints at minimum.
+    expect(r.beacons.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it("marks every corner of the loop", () => {
+    const r = placeBeaconsDP(LOOP, { maxDriftFt: 30, turnGain: 2 });
+    for (const corner of LOOP.slice(1, 4)) {
+      const nearest = Math.min(...r.beacons.map((b) => haversineFt(b, corner)));
+      expect(nearest).toBeLessThan(45);
+    }
+  });
+
+  it("meets the drift budget on the loop", () => {
+    const r = placeBeaconsDP(LOOP, { maxDriftFt: 30, turnGain: 2 });
+    expect(chordDriftFt(r.samples, r.indices)).toBeLessThanOrEqual(30);
+  });
+
+  it("handles an out-and-back (fold) route without degenerating", () => {
+    // Out 1,100 ft east and straight back: farthest point is the turnaround.
+    const FOLD: LonLat[] = [A, [-73.966, 40.77], A];
+    const r = placeBeaconsDP(FOLD, { maxDriftFt: 30 });
+    expect(r.beacons.length).toBeGreaterThanOrEqual(3);
+    const nearest = Math.min(
+      ...r.beacons.map((b) => haversineFt(b, [-73.966, 40.77])),
+    );
+    expect(nearest).toBeLessThan(45);
+  });
+});
+
 describe("placeBeaconsDP turnGain", () => {
   /** Path built in local feet then projected to lon/lat: an eastward line
    *  with (a) a long smooth arc bowing 150 ft south (big deviation, ~8-degree

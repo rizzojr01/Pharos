@@ -523,7 +523,11 @@ export async function resolveNlPlan(
     viaResults.push(hit);
   }
 
-  if (intent.roundtrip && viaResults.length > 0) {
+  if (intent.roundtrip && viaResults.length === 1) {
+    // "Around X and back": walk the feature's perimeter. Only when X is the
+    // sole via — with several named stops ("to A, B, and C, then back") the
+    // stops themselves define the loop and circling the first one would be
+    // wrong.
     const feature = viaResults[0];
     let ring = ringFromGeometry(feature.geometry);
     if (!ring && (feature.osmType === "way" || feature.osmType === "relation") && feature.osmId) {
@@ -537,8 +541,6 @@ export async function resolveNlPlan(
       vias = [feature.position];
       degraded = true;
     }
-    // Any additional named vias keep their plain positions after the loop set.
-    for (const r of viaResults.slice(1)) vias.push(r.position);
   } else {
     vias = viaResults.map((r) => r.position);
   }
