@@ -435,20 +435,27 @@ function shortLabel(display: string): string {
 }
 
 /** Resolve a place query: walk the ladder of progressively simpler
- *  variants, request several candidates, and pick the nearest usable one
- *  to `near` (within walking distance when a reference point exists). */
+ *  variants, request several candidates, and pick the nearest usable
+ *  one to `near`.
+ *
+ *  `maxDistanceFt` is the rejection radius. For the START of a plan it
+ *  must be Infinity — `near` (the user's location) is only a tiebreak
+ *  bias, because planning a Central Park walk from a house upstate is
+ *  legitimate. Vias and the destination keep the walkable-from-start
+ *  cap, which is what catches wrong-city geocodes. */
 async function resolvePlace(
   query: string,
   near: LonLat | null,
-  opts: { polygon?: boolean } = {},
+  opts: { polygon?: boolean; maxDistanceFt?: number } = {},
 ): Promise<GeocodeResult | null> {
+  const cap = opts.maxDistanceFt ?? MAX_PLACE_DISTANCE_FT;
   for (const q of queryLadder(query)) {
     const hits = await geocodeSpaced(q, {
       near: near ?? undefined,
       polygon: opts.polygon,
       limit: 5,
     });
-    const best = pickNearest(hits, near, near ? MAX_PLACE_DISTANCE_FT : Infinity);
+    const best = pickNearest(hits, near, near ? cap : Infinity);
     if (best) return best;
   }
   // Last rung: hard-bounded search of the bare name. A locally-mapped
@@ -462,7 +469,7 @@ async function resolvePlace(
       polygon: opts.polygon,
       limit: 5,
     });
-    return pickNearest(hits, near, MAX_PLACE_DISTANCE_FT);
+    return pickNearest(hits, near, cap);
   }
   return null;
 }
@@ -479,11 +486,15 @@ export async function resolveNlPlan(
   // Start.
   let start: { pos: LonLat; label: string };
   if (intent.start_query) {
-    const hit = await resolvePlace(intent.start_query, currentLoc);
+    // No distance cap on the start: the user's location only biases the
+    // ranking. Remote planning ("the zoo" said from upstate) is valid.
+    const hit = await resolvePlace(intent.start_query, currentLoc, {
+      maxDistanceFt: Infinity,
+    });
     if (!hit) {
       throw new NlRouteError(
         "start",
-        `I couldn't find ${shortLabel(intent.start_query)} nearby. Try the search boxes instead.`,
+        `I couldn't find ${shortLabel(intent.start_query)}. Try the search boxes instead.`,
       );
     }
     start = { pos: hit.position, label: shortLabel(hit.display) };

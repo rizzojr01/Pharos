@@ -211,6 +211,20 @@ async function fetchOsrm(
   if (data.code !== "Ok" || !data.routes?.length) {
     throw new RoutingError(`OSRM error: ${data.message ?? data.code}`);
   }
+  // Coverage guard: a regional OSRM (our NYC-extract server) happily
+  // snaps out-of-coverage waypoints to the nearest edge of its graph --
+  // miles away -- and "succeeds" with a garbage route, which would stop
+  // the fallback chain from reaching the worldwide public server.
+  // waypoints[].distance is meters from the input point to its snap.
+  const MAX_SNAP_M = 500;
+  const badSnap = (data.waypoints as Array<{ distance?: number }> | undefined)?.find(
+    (w) => typeof w.distance === "number" && w.distance > MAX_SNAP_M,
+  );
+  if (badSnap) {
+    throw new RoutingError(
+      `OSRM snapped ${Math.round(badSnap.distance!)} m from a waypoint (outside coverage)`,
+    );
+  }
   const all: LonLat[][] = data.routes.map((r: any) =>
     (r.geometry.coordinates as number[][]).map((c) => [c[0], c[1]] as LonLat),
   );
