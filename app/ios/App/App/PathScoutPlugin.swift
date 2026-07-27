@@ -100,7 +100,21 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         ])
     }
 
+    /// True when the GeoFix ARSession owns the camera and serves frames
+    /// (unified session, VPS toggle on). Decided at start() time so a
+    /// mid-scan VPS toggle can't strand the scan without a frame source.
+    private var usingSharedFrames = false
+
     @objc func start(_ call: CAPPluginCall) {
+        if GeoFixTracker.shared.isProvidingFrames {
+            // Unified session: the AR camera is already running and
+            // serving frames — starting AVCapture would steal it and
+            // break VPS localization mid-lift.
+            usingSharedFrames = true
+            call.resolve()
+            return
+        }
+        usingSharedFrames = false
         scanner.start { err in
             if let err = err { call.reject(err.localizedDescription) }
             else { call.resolve() }
@@ -108,12 +122,21 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
+        usingSharedFrames = false
         scanner.stop()
-        // Camera lowered: free the ~1 GB of VLM weights unless a describe
-        // comes back within the grace period (handled JS-side by simply
-        // calling describeScene again, which reloads from disk).
+        // Camera lowered: free the VLM weights unless a describe comes
+        // back soon (JS just calls describeScene again, which reloads
+        // from disk).
         Task { await describer.unload() }
         call.resolve()
+    }
+
+    /// Frame for the current scan/describe: the shared AR frame when the
+    /// unified session owns the camera, else PathScout's own capture.
+    private func currentFrame() -> CVPixelBuffer? {
+        usingSharedFrames
+            ? GeoFixTracker.shared.latestPortraitBGRAFrame()
+            : scanner.latestFrame()
     }
 
     // MARK: - Scene description (SmolVLM2 via MLX; see SceneDescriber.swift)
@@ -142,7 +165,7 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func describeScene(_ call: CAPPluginCall) {
-        guard let frame = scanner.latestFrame() else {
+        guard let frame = currentFrame() else {
             call.reject(PathScoutError.noFrameAvailable.localizedDescription)
             return
         }
@@ -164,7 +187,15 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         // runs the identical model through native ONNX Runtime. Both feed the
         // exact same post-processing, so only inference + the latency differ.
         let engine = PathScoutEngine(rawValue: call.getString("engine") ?? "coreml") ?? .coreml
-        scanner.scanOnce(engine: engine) { result in
+        var external: CVPixelBuffer? = nil
+        if usingSharedFrames {
+            guard let frame = currentFrame() else {
+                call.reject(PathScoutError.noFrameAvailable.localizedDescription)
+                return
+            }
+            external = frame
+        }
+        scanner.scanOnce(engine: engine, externalFrame: external) { result in
             switch result {
             case .success(let dict): call.resolve(dict)
             case .failure(let err):  call.reject(err.localizedDescription)
@@ -425,7 +456,10 @@ final class PathScoutScanner: NSObject {
     /// Grab the latest frame and run it through the requested engine. If the
     /// requested engine isn't bundled we fall back to whichever one is, so a
     /// device that only shipped one model still works.
+    /// `externalFrame` (unified session): a portrait-BGRA frame supplied
+    /// by the GeoFix ARSession instead of this scanner's own capture.
     func scanOnce(engine: PathScoutEngine,
+                  externalFrame: CVPixelBuffer? = nil,
                   completion: @escaping (Result<[String: Any], Error>) -> Void) {
         // Empty guidance is silently ignored by the JS loop, so a scan that
         // lands mid-description degrades to a no-op instead of competing
@@ -446,9 +480,12 @@ final class PathScoutScanner: NSObject {
             completion(.failure(PathScoutError.engineUnavailable("onnx"))); return
         }
 
-        frameLock.lock()
-        let buf = latestPixelBuffer
-        frameLock.unlock()
+        var buf = externalFrame
+        if buf == nil {
+            frameLock.lock()
+            buf = latestPixelBuffer
+            frameLock.unlock()
+        }
         guard let pixelBuffer = buf else {
             completion(.failure(PathScoutError.noFrameAvailable)); return
         }

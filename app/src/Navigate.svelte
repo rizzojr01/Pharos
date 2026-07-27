@@ -55,8 +55,6 @@
   import {
     choosePosition,
     chooseHeading,
-    pauseGeoFix,
-    resumeGeoFix,
     safeGeoFixAvailable,
     startGeoFix,
     stopGeoFix,
@@ -301,8 +299,9 @@
   // Precise fix (VPS): optional ARCore Geospatial position/heading source.
   // Off by default; when on, fresh sub-10 m fixes replace raw GPS and
   // fresh sub-15 deg headings replace the compass (lib/geoFix.ts policy).
-  // The AR session time-shares the camera with PathScout: paused on lift,
-  // resumed on lower.
+  // Unified camera session: while enabled, the AR session is the sole
+  // camera owner and natively serves PathScout/describer frames too, so
+  // lifting the phone improves localization rather than pausing it.
   let geoFixAvailable = $state(false);
   let preciseFixEnabled = $state(false);
   let usingVpsPosition = $state(false);
@@ -408,8 +407,10 @@
   async function onPathScoutLift(): Promise<void> {
     if (pathScoutActive) return;
     pathScoutActive = true;
-    // The AR session and the scan camera can't share the hardware.
-    if (preciseFixEnabled) await pauseGeoFix();
+    // Unified camera session: when VPS is on, the native side keeps the
+    // AR session as the sole camera owner and serves PathScout frames
+    // from it — lifting the phone IMPROVES localization (best view of
+    // the scene) instead of pausing it. No hand-off needed here.
     // Immediate feedback the instant the lift is detected, before the
     // camera/model spin up -- confirms posture detection independently of
     // whether the scan ultimately produces guidance.
@@ -436,7 +437,6 @@
       pathScoutLoopHandle = null;
     }
     await pathScoutStopCamera();
-    if (preciseFixEnabled && running) await resumeGeoFix();
   }
 
   async function runPathScoutLoop(): Promise<void> {

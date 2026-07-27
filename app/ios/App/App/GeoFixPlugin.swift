@@ -14,10 +14,15 @@
 //  app/src/lib/geoFix.ts so it is unit-testable. Navigation never depends
 //  on VPS: no fixes simply means GPS + snap-to-route behavior continues.
 //
-//  Camera ownership: ARKit and PathScout's AVCaptureSession cannot share
-//  the camera, so JS pauses this session while the PathScout camera is up
-//  (lift-to-scan) and resumes it on lower — VPS and segmentation
-//  time-share the camera rather than fighting over it.
+//  Camera ownership — UNIFIED SESSION: while this tracker runs, its
+//  ARSession is the app's ONLY camera owner. PathScout segmentation and
+//  the scene describer pull their frames from here (converted to the
+//  portrait BGRA layout their pipelines expect) instead of opening their
+//  own AVCaptureSession. That means lifting the phone — the moment the
+//  camera sees the most localizable scenery — IMPROVES VPS localization
+//  instead of pausing it, and there are no pause/relocalize gaps. With
+//  the toggle off, PathScout's own capture session behaves exactly as it
+//  always did.
 //
 //  Requires an API key in Info.plist under "ARCoreAPIKey" (Google Cloud
 //  project with the ARCore API enabled, key restricted to this bundle
@@ -44,7 +49,7 @@ public class GeoFixPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "checkVpsAvailability", returnType: CAPPluginReturnPromise),
     ]
 
-    private let tracker = GeoFixTracker()
+    private let tracker = GeoFixTracker.shared
 
     override public func load() {
         tracker.onFix = { [weak self] fix in
@@ -115,6 +120,11 @@ public class GeoFixPlugin: CAPPlugin, CAPBridgedPlugin {
 
 final class GeoFixTracker: NSObject, ARSessionDelegate {
 
+    /// Single shared instance: the tracker doubles as the app-wide camera
+    /// frame source while running (see the unified-session note above),
+    /// so PathScoutPlugin needs to reach the same object.
+    static let shared = GeoFixTracker()
+
     /// Emitted at most once per `minFixIntervalS` while Earth tracking.
     var onFix: (([String: Any]) -> Void)?
 
@@ -124,6 +134,37 @@ final class GeoFixTracker: NSObject, ARSessionDelegate {
     private var pausedForCamera = false
     private var lastFixAt: CFAbsoluteTime = 0
     private let minFixIntervalS: CFAbsoluteTime = 1.0
+
+    // Latest camera frame for the segmentation/description consumers.
+    // Retaining exactly one buffer (replaced every frame) is safe with
+    // ARKit's pool; retaining more would starve it.
+    private let frameLock = NSLock()
+    private var latestPixelBuffer: CVPixelBuffer?
+    private static let ciContext = CIContext(options: [.cacheIntermediates: false])
+
+    /// True while this tracker owns the camera and can serve frames.
+    var isProvidingFrames: Bool { running && !pausedForCamera }
+
+    /// Latest ARKit frame converted to the portrait 32BGRA layout the
+    /// PathScout pipelines expect (ARKit captures landscape YCbCr).
+    /// One CoreImage render per call — scans run every ~3 s, negligible.
+    func latestPortraitBGRAFrame() -> CVPixelBuffer? {
+        frameLock.lock()
+        let raw = latestPixelBuffer
+        frameLock.unlock()
+        guard let raw else { return nil }
+        let image = CIImage(cvPixelBuffer: raw).oriented(.right)
+        let w = Int(image.extent.width)
+        let h = Int(image.extent.height)
+        var out: CVPixelBuffer?
+        let attrs = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary]
+            as CFDictionary
+        CVPixelBufferCreate(kCFAllocatorDefault, w, h, kCVPixelFormatType_32BGRA,
+                            attrs, &out)
+        guard let out else { return nil }
+        Self.ciContext.render(image, to: out)
+        return out
+    }
 
     func start(apiKey: String) throws {
         guard !running else { return }
@@ -148,12 +189,18 @@ final class GeoFixTracker: NSObject, ARSessionDelegate {
         arSession?.pause()
         arSession = nil
         garSession = nil
+        frameLock.lock()
+        latestPixelBuffer = nil
+        frameLock.unlock()
     }
 
     func pause() {
         guard running, !pausedForCamera else { return }
         pausedForCamera = true
         arSession?.pause()
+        frameLock.lock()
+        latestPixelBuffer = nil
+        frameLock.unlock()
     }
 
     func resume() {
@@ -193,7 +240,11 @@ final class GeoFixTracker: NSObject, ARSessionDelegate {
     // MARK: ARSessionDelegate
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
-        guard running, !pausedForCamera, let garSession else { return }
+        guard running, !pausedForCamera else { return }
+        frameLock.lock()
+        latestPixelBuffer = frame.capturedImage
+        frameLock.unlock()
+        guard let garSession else { return }
         guard let garFrame = try? garSession.update(frame) else { return }
         guard let earth = garFrame.earth,
               earth.earthState == .enabled,
