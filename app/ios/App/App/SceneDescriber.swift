@@ -87,17 +87,20 @@ actor SceneDescriber {
     static let modelID = "mlx-community/SmolVLM2-500M-Video-Instruct-mlx-8bit-skip-vision"
 
     /// Model-coupled prompt: left-to-right ordering is the product
-    /// contract, pedestrian-safety salience keeps it useful, and the
-    /// "do not guess" clause suppresses hallucinated confidence.
+    /// contract; the explicit bans (mood, color, scenery, guessing) fight
+    /// the small model's tendency to add decorative "flair" that wastes a
+    /// blind listener's time.
     static let prompt = """
-        You are assisting a blind pedestrian. Describe the scene in front of \
-        them in two or three short sentences, ordered strictly left to right: \
-        first what is to their left, then what is directly ahead, then what is \
-        to their right. Mention only things that are clearly visible and \
-        matter to walking: people, vehicles, obstacles, curbs, steps, poles, \
-        the path surface, and where the walkable path leads. Be concrete and \
-        brief. Do not guess, do not describe the photo itself, and do not give \
-        advice.
+        You are the eyes of a blind pedestrian. Report what is physically in \
+        front of them in exactly three short parts, strictly ordered left to \
+        right: left, then ahead, then right. Name only concrete things that \
+        affect walking: people, vehicles, obstacles, curbs, steps, poles, \
+        walls, doors, furniture, the ground surface, and where the clear path \
+        leads. One plain sentence per part. Use an adjective only if it \
+        changes how to walk (wet, broken, steep, blocked). Never comment on \
+        mood, atmosphere, lighting, colors, or scenery. If something is \
+        unclear, omit it rather than guess. No advice, no warnings, no \
+        mention of the photo, the camera, or yourself.
         """
 
     private static let minFreeMemoryBytes: UInt64 = 1_200 * 1024 * 1024
@@ -303,7 +306,7 @@ actor SceneDescriber {
             let prepared = try await context.processor.prepare(input: input)
             let stream = try MLXLMCommon.generate(
                 input: prepared,
-                parameters: GenerateParameters(maxTokens: 120, temperature: 0.0),
+                parameters: GenerateParameters(maxTokens: 90, temperature: 0.0),
                 context: context
             )
             var out = ""
