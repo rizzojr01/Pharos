@@ -51,6 +51,17 @@
     safeDescribeAvailability,
     type DescribeAvailability,
   } from "./lib/sceneDescribe";
+  import {
+    choosePosition,
+    chooseHeading,
+    pauseGeoFix,
+    resumeGeoFix,
+    safeGeoFixAvailable,
+    startGeoFix,
+    stopGeoFix,
+    type VpsFix,
+  } from "./lib/geoFix";
+  import type { PluginListenerHandle } from "@capacitor/core";
   import type { Trip } from "./lib/storage";
   import RouteMap from "./RouteMap.svelte";
 
@@ -286,6 +297,51 @@
   let describeLatencyMs = $state<number | null>(null);
   let describeTicker: ReturnType<typeof setInterval> | null = null;
 
+  // Precise fix (VPS): optional ARCore Geospatial position/heading source.
+  // Off by default; when on, fresh sub-10 m fixes replace raw GPS and
+  // fresh sub-15 deg headings replace the compass (lib/geoFix.ts policy).
+  // The AR session time-shares the camera with PathScout: paused on lift,
+  // resumed on lower.
+  let geoFixAvailable = $state(false);
+  let preciseFixEnabled = $state(false);
+  let usingVpsPosition = $state(false);
+  let vpsFix: VpsFix | null = null;
+  let geoFixHandle: PluginListenerHandle | null = null;
+
+  function effectiveHeadingDeg(h: HeadingFix): number {
+    return chooseHeading(h, vpsFix, Date.now()).fix.headingDeg;
+  }
+
+  async function startPreciseFix(): Promise<void> {
+    if (geoFixHandle) return;
+    geoFixHandle = await startGeoFix((fix) => {
+      vpsFix = fix;
+    });
+  }
+
+  async function stopPreciseFix(): Promise<void> {
+    const h = geoFixHandle;
+    geoFixHandle = null;
+    vpsFix = null;
+    usingVpsPosition = false;
+    await stopGeoFix(h);
+  }
+
+  async function changePreciseFix(on: boolean): Promise<void> {
+    if (preciseFixEnabled === on) return;
+    preciseFixEnabled = on;
+    if (on) {
+      if (running) await startPreciseFix();
+      announce(
+        "Precise fix on. Position improves where street imagery coverage exists.",
+        { dedupeMs: 1000 },
+      );
+    } else {
+      await stopPreciseFix();
+      announce("Precise fix off.", { dedupeMs: 1000 });
+    }
+  }
+
   // Auto-start navigation as soon as a trip is available. The plan() flow
   // in Plan.svelte ran inside a user gesture, and Navigate mounts inside
   // that same call stack, so iOS WKWebView typically still has user
@@ -328,6 +384,9 @@
     void safeDescribeAvailability().then((a) => {
       describeAvail = a;
     });
+    void safeGeoFixAvailable().then((ok) => {
+      geoFixAvailable = ok;
+    });
   });
 
   // Install / tear down the posture watcher when the user toggles
@@ -348,6 +407,8 @@
   async function onPathScoutLift(): Promise<void> {
     if (pathScoutActive) return;
     pathScoutActive = true;
+    // The AR session and the scan camera can't share the hardware.
+    if (preciseFixEnabled) await pauseGeoFix();
     // Immediate feedback the instant the lift is detected, before the
     // camera/model spin up -- confirms posture detection independently of
     // whether the scan ultimately produces guidance.
@@ -374,6 +435,7 @@
       pathScoutLoopHandle = null;
     }
     await pathScoutStopCamera();
+    if (preciseFixEnabled && running) await resumeGeoFix();
   }
 
   async function runPathScoutLoop(): Promise<void> {
@@ -935,18 +997,26 @@
       const handle = await startSensors();
       stopSensors = handle.stop;
 
-      unsubPos = handle.position.subscribe((p) => {
-        if (!p) return;
+      unsubPos = handle.position.subscribe((raw) => {
+        if (!raw) return;
+        // Precise fix: a fresh, accurate VPS position replaces raw GPS
+        // (policy in lib/geoFix.ts); otherwise identical to before.
+        const chosen = choosePosition(raw, vpsFix, Date.now());
+        usingVpsPosition = chosen.vps;
+        const p = chosen.fix;
         position = p;
-        if (heading) update(p.position, heading.headingDeg, true);
+        if (heading) update(p.position, effectiveHeadingDeg(heading), true);
       });
       unsubHeading = handle.heading.subscribe((h) => {
         if (!h) return;
         heading = h;
-        if (position) update(position.position, h.headingDeg, false);
+        if (position) update(position.position, effectiveHeadingDeg(h), false);
       });
 
-      // 4. Audio loop.
+      // 4. Optional VPS session (time-shares the camera with PathScout).
+      if (preciseFixEnabled) await startPreciseFix();
+
+      // 5. Audio loop.
       engine.start();
 
       // 5. Wake lock.
@@ -989,6 +1059,7 @@
     if (unsubHeading) { unsubHeading(); unsubHeading = null; }
     if (stopSensors) { await stopSensors(); stopSensors = null; }
     teardownPathScout();
+    await stopPreciseFix();
     await releaseWakeLock();
   }
 
@@ -1144,7 +1215,7 @@
           <span class="value">
             {position == null
               ? "..."
-              : `±${Math.round(position.accuracyM)} m`}
+              : `±${usingVpsPosition && position.accuracyM < 1 ? position.accuracyM.toFixed(1) : Math.round(position.accuracyM)} m${usingVpsPosition ? " VPS" : ""}`}
           </span>
         </div>
         <div class="cell">
@@ -1224,6 +1295,27 @@
                 aria-pressed={snapToRoute}
                 onclick={() => changeSnap(true)}>Snap to route</button>
       </fieldset>
+
+      {#if geoFixAvailable}
+        <fieldset class="mode-switch">
+          <legend>
+            Precise fix (VPS){#if usingVpsPosition} (active){/if}
+          </legend>
+          <button type="button" class:selected={!preciseFixEnabled}
+                  aria-pressed={!preciseFixEnabled}
+                  onclick={() => void changePreciseFix(false)}>Off</button>
+          <button type="button" class:selected={preciseFixEnabled}
+                  aria-pressed={preciseFixEnabled}
+                  onclick={() => void changePreciseFix(true)}>On</button>
+        </fieldset>
+        {#if preciseFixEnabled}
+          <p class="muted scout-note">
+            Uses the camera and Google's Street View features to refine
+            position and heading where coverage exists. Camera frames are
+            processed by Google's ARCore service.
+          </p>
+        {/if}
+      {/if}
 
       <fieldset class="mode-switch">
         <legend>Voice announcements</legend>

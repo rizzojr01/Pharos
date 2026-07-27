@@ -55,6 +55,7 @@ class MainViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         NSLog("[PathScout] registering plugin instance")
         bridge?.registerPluginInstance(PathScoutPlugin())
+        bridge?.registerPluginInstance(GeoFixPlugin())
     }
 }
 

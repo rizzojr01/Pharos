@@ -20,6 +20,8 @@ target 'App' do
   capacitor_pods
   # Native ONNX Runtime engine for Path Scout (CoreML/ONNX A/B comparison).
   pod 'onnxruntime-objc'
+  # Google ARCore Geospatial (VPS) for the optional "Precise fix" toggle.
+  pod 'ARCore/Geospatial'
 end
 
 post_install do |installer|

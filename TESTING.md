@@ -129,6 +129,26 @@ Prereq: iPhone with 6 GB+ RAM recommended; model downloaded in-app
 **Pass:** description is useful and honest; a missed left-to-right ordering occasionally is
 tolerable, invented obstacles are not.
 
+### 12. Precise fix (VPS) — ARCore Geospatial
+Prereq: a Google Cloud project with the **ARCore API** enabled, an iOS-restricted API key
+pasted into `app/ios/App/App/Info.plist` under `ARCoreAPIKey`, and the app rebuilt. Without
+the key the toggle stays hidden (by design).
+1. Navigate → GPS section → **Precise fix (VPS)** → On. Walk a street with buildings in
+   camera view (hold the phone upright briefly) → the GPS cell should flip to e.g.
+   "±0.8 m VPS" and the legend show "(active)". Compare the map dot against your true
+   position at a known landmark.
+2. Heading check: stand still, rotate in place — with VPS active the beacon audio pan
+   should track rotation noticeably better than compass-only (compass is often 30°+ off
+   near steel structures).
+3. Camera time-share: lift the phone (OpenPath scanning starts) → VPS pauses (cell falls
+   back to plain GPS accuracy within ~4 s); lower it → VPS resumes.
+4. Coverage reality: repeat on the reservoir track and an interior park path — note where
+   VPS never activates (no Street View features). The app must behave exactly like
+   GPS+snap there.
+5. Toggle Off mid-walk → behavior identical to before the feature existed.
+**Pass:** VPS activates on covered streets with sub-10 m (typically sub-1 m) accuracy;
+navigation is bit-identical to legacy behavior wherever VPS is off, stale, or uncovered.
+
 ---
 
 ## Reporting
