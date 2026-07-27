@@ -22,15 +22,60 @@ import Tokenizers
 
 enum SceneDescribeError: LocalizedError {
     case notDownloaded
+    case downloadStalled
     case lowMemory
     case tooHot
 
     var errorDescription: String? {
         switch self {
         case .notDownloaded: return "Scene describer model is not downloaded yet."
+        case .downloadStalled:
+            return "The download stalled. Check your connection and try again — it resumes where it left off."
         case .lowMemory: return "Not enough free memory to describe right now."
         case .tooHot: return "The phone is too warm. Try again in a minute."
         }
+    }
+}
+
+/// Thread-safe download progress bookkeeping: throttles JS events to
+/// meaningful deltas (the raw handler fires per network chunk), logs a
+/// diagnostic line every few seconds, and tracks the last time the
+/// fraction actually advanced so a stall can be detected and cancelled
+/// instead of hanging the UI forever.
+private final class DownloadWatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastFraction: Double = -1
+    private var lastChangeAt = CFAbsoluteTimeGetCurrent()
+    private var lastForwarded: Double = -1
+    private var lastLogAt: CFAbsoluteTime = 0
+
+    /// Record a callback; returns true when the value is worth forwarding.
+    func tick(_ f: Double) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = CFAbsoluteTimeGetCurrent()
+        if f > lastFraction {
+            lastFraction = f
+            lastChangeAt = now
+        }
+        if now - lastLogAt > 5 {
+            lastLogAt = now
+            NSLog("[SceneDescriber] download %.2f%%", f * 100)
+        }
+        if f >= 1 || f - lastForwarded >= 0.005 {
+            lastForwarded = f
+            return true
+        }
+        return false
+    }
+
+    var stalledSeconds: Double {
+        lock.lock()
+        defer { lock.unlock() }
+        // Once the bytes are in, weight loading legitimately reports no
+        // progress — never treat that phase as a stall.
+        if lastFraction >= 0.999 { return 0 }
+        return CFAbsoluteTimeGetCurrent() - lastChangeAt
     }
 }
 
@@ -100,12 +145,38 @@ actor SceneDescriber {
     func download(progress: @Sendable @escaping (Double) -> Void) async throws {
         if container != nil { return }
         let hub = HubClient(cache: HubCache(cacheDirectory: try Self.downloadBase()))
-        container = try await VLMModelFactory.shared.loadContainer(
-            from: #hubDownloader(hub),
-            using: #huggingFaceTokenizerLoader(),
-            configuration: ModelConfiguration(id: Self.modelID),
-            progressHandler: { p in progress(p.fractionCompleted) }
-        )
+        let watch = DownloadWatch()
+        let load = Task {
+            try await VLMModelFactory.shared.loadContainer(
+                from: #hubDownloader(hub),
+                using: #huggingFaceTokenizerLoader(),
+                configuration: ModelConfiguration(id: Self.modelID),
+                progressHandler: { p in
+                    if watch.tick(p.fractionCompleted) { progress(p.fractionCompleted) }
+                }
+            )
+        }
+        // Stall watchdog: dead CDN connections and silent rate limiting can
+        // freeze the transfer without erroring; 90 s with zero byte progress
+        // cancels the task so the UI can speak a retry message instead of
+        // hanging. HubClient resumes partial downloads on the next attempt.
+        let watchdog = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                if watch.stalledSeconds > 90 {
+                    NSLog("[SceneDescriber] download stalled; cancelling")
+                    load.cancel()
+                    break
+                }
+            }
+        }
+        defer { watchdog.cancel() }
+        do {
+            container = try await load.value
+        } catch {
+            if load.isCancelled { throw SceneDescribeError.downloadStalled }
+            throw error
+        }
         // Keep the Metal cache small; activations dominate anyway.
         MLX.GPU.set(cacheLimit: 20 * 1024 * 1024)
     }
