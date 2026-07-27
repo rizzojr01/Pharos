@@ -28,6 +28,7 @@
     releaseWakeLock,
     setSpeechEnabled,
     tickHaptic,
+    waitForSpeechEnd,
   } from "./lib/a11y";
   import {
     cumulativePolylineLengthsFt,
@@ -496,6 +497,10 @@
       } else {
         announce(res.spokenError, { interrupt: true });
       }
+      // Let the description finish speaking before OpenPath guidance
+      // (which announces with interrupt) is allowed to resume — a
+      // paragraph takes 10-20 s to speak and must not be cut off.
+      await waitForSpeechEnd();
     }
     describeBusy = false;
     if (pathScoutActive && !pathScoutLoopHandle) {

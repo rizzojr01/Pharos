@@ -90,6 +90,29 @@ export function announce(message: string, opts: SpeakOptions = {}): void {
   }
 }
 
+/**
+ * Resolve once the current utterance has finished speaking (or right
+ * away when speech is off / unavailable). Lets long announcements — the
+ * scene description is a full paragraph — finish before another system
+ * (OpenPath guidance speaks with `interrupt: true`) is allowed to talk
+ * over them. Poll-based: utterance `end` events are unreliable across
+ * WebKit versions. `maxMs` bounds a stuck `speaking` flag.
+ */
+export function waitForSpeechEnd(maxMs = 30_000): Promise<void> {
+  if (!speechEnabled || typeof speechSynthesis === "undefined") {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const poll = () => {
+      if (!speechSynthesis.speaking || Date.now() - t0 > maxMs) resolve();
+      else setTimeout(poll, 200);
+    };
+    // Give the utterance a beat to actually start before first check.
+    setTimeout(poll, 300);
+  });
+}
+
 export async function tickHaptic(): Promise<void> {
   try { await Haptics.impact({ style: ImpactStyle.Light }); } catch { /* web fallback below */ }
   fallbackVibrate(40);
