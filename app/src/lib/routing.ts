@@ -181,15 +181,28 @@ export function pickSmoothestRoute(
   return best < 0 ? 0 : best;
 }
 
+/** OSRM route URL for an ordered coordinate list (start, ...vias, end).
+ *  OSRM rejects `alternatives` with more than 2 waypoints, so the
+ *  smoothest-candidate request is only made on plain start->end routes;
+ *  via routes still run on the turn-penalized graph, they just take its
+ *  single best route. Exported for tests. */
+export function buildOsrmUrl(
+  endpoint: OsrmEndpoint,
+  coords: readonly LonLat[],
+): string {
+  const locs = coords.map(([lon, lat]) => `${lon},${lat}`).join(";");
+  const alt =
+    endpoint.pickSmoothest && coords.length === 2 ? `&alternatives=3` : "";
+  return `${endpoint.url}/${locs}?overview=full&geometries=geojson${alt}`;
+}
+
 async function fetchOsrm(
   endpoint: OsrmEndpoint,
   start: LonLat,
   end: LonLat,
+  vias: readonly LonLat[] = [],
 ): Promise<RouteResult> {
-  const url =
-    `${endpoint.url}/${start[0]},${start[1]};${end[0]},${end[1]}` +
-    `?overview=full&geometries=geojson` +
-    (endpoint.pickSmoothest ? `&alternatives=3` : "");
+  const url = buildOsrmUrl(endpoint, [start, ...vias, end]);
   const resp = await fetchWithTimeout(url);
   if (!resp.ok) {
     throw new RoutingError(`OSRM HTTP ${resp.status}`);
@@ -248,12 +261,10 @@ async function fetchValhalla(
   endpoint: ValhallaEndpoint,
   start: LonLat,
   end: LonLat,
+  vias: readonly LonLat[] = [],
 ): Promise<RouteResult> {
   const body = JSON.stringify({
-    locations: [
-      { lon: start[0], lat: start[1] },
-      { lon: end[0], lat: end[1] },
-    ],
+    locations: [start, ...vias, end].map(([lon, lat]) => ({ lon, lat })),
     costing: endpoint.costing,
   });
   const resp = await fetchWithTimeout(endpoint.url, {
@@ -295,15 +306,19 @@ export async function fetchRoute(
   start: LonLat,
   end: LonLat,
   profile: Profile = "pedestrian",
+  /** Ordered intermediate waypoints. Required for loop routes (OSRM
+   *  collapses start == end to a zero-length route without at least one
+   *  via forcing it away from the trivial answer). */
+  vias: readonly LonLat[] = [],
 ): Promise<RouteResult> {
   const chain = PROFILES[profile];
   let lastErr: unknown;
   for (const endpoint of chain) {
     try {
       if (endpoint.kind === "osrm") {
-        return await fetchOsrm(endpoint, start, end);
+        return await fetchOsrm(endpoint, start, end, vias);
       }
-      return await fetchValhalla(endpoint, start, end);
+      return await fetchValhalla(endpoint, start, end, vias);
     } catch (err) {
       lastErr = err;
     }
@@ -321,10 +336,40 @@ export async function fetchRoute(
 export interface GeocodeResult {
   display: string;
   position: LonLat;
+  /** OSM object kind, when Nominatim reported it. */
+  osmType?: "node" | "way" | "relation";
+  osmId?: number;
+  /** Full feature geometry (GeoJSON), present when `polygon` was requested
+   *  and Nominatim had one. Used to derive loop via-waypoints. */
+  geometry?: { type: string; coordinates: unknown };
 }
 
-export async function geocode(query: string): Promise<GeocodeResult[]> {
-  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(query)}`;
+export interface GeocodeOptions {
+  /** Soft-bias results toward this location (Nominatim viewbox, unbounded). */
+  near?: LonLat;
+  /** Half-size of the bias box, default 5 km. */
+  radiusKm?: number;
+  /** Request the feature's GeoJSON geometry (polygon_geojson=1). */
+  polygon?: boolean;
+  limit?: number;
+}
+
+export async function geocode(
+  query: string,
+  opts: GeocodeOptions = {},
+): Promise<GeocodeResult[]> {
+  let url =
+    `https://nominatim.openstreetmap.org/search?format=json` +
+    `&limit=${opts.limit ?? 5}&q=${encodeURIComponent(query)}`;
+  if (opts.near) {
+    const dDeg = (opts.radiusKm ?? 5) / 111; // ~111 km per degree
+    const [lon, lat] = opts.near;
+    // viewbox = x1,y1,x2,y2 (lon,lat corners); bounded=0 keeps it a soft bias.
+    url +=
+      `&viewbox=${lon - dDeg},${lat + dDeg},${lon + dDeg},${lat - dDeg}` +
+      `&bounded=0`;
+  }
+  if (opts.polygon) url += `&polygon_geojson=1`;
   const resp = await fetchWithTimeout(url, {
     headers: { Accept: "application/json" },
   });
@@ -335,9 +380,17 @@ export async function geocode(query: string): Promise<GeocodeResult[]> {
     display_name: string;
     lon: string;
     lat: string;
+    osm_type?: string;
+    osm_id?: number;
+    geojson?: { type: string; coordinates: unknown };
   }>;
   return arr.map((r) => ({
     display: r.display_name,
     position: [parseFloat(r.lon), parseFloat(r.lat)] as LonLat,
+    ...(r.osm_type === "node" || r.osm_type === "way" || r.osm_type === "relation"
+      ? { osmType: r.osm_type }
+      : {}),
+    ...(typeof r.osm_id === "number" ? { osmId: r.osm_id } : {}),
+    ...(r.geojson ? { geometry: r.geojson } : {}),
   }));
 }

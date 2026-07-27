@@ -1,0 +1,20 @@
+# fly.toml for pharos-nl — Claude proxy for natural-language route parsing.
+# Secret: fly secrets set ANTHROPIC_API_KEY=sk-... -a pharos-nl
+
+app = 'pharos-nl'
+primary_region = 'ewr'
+
+[build]
+  dockerfile = 'Dockerfile'
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = 'suspend'
+  auto_start_machines = true
+  min_machines_running = 0
+
+[[vm]]
+  memory = '256mb'
+  cpu_kind = 'shared'
+  cpus = 1
