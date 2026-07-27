@@ -69,9 +69,24 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "start",       returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stop",        returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scan",        returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "describeAvailability",   returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "downloadDescriberModel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "describeScene",          returnType: CAPPluginReturnPromise),
     ]
 
     private let scanner = PathScoutScanner()
+    private let describer = SceneDescriber()
+    private var memoryWarningObserver: NSObjectProtocol?
+
+    override public func load() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            Task { await self.describer.unload() }
+        }
+    }
 
     @objc func isAvailable(_ call: CAPPluginCall) {
         call.resolve([
@@ -93,7 +108,53 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func stop(_ call: CAPPluginCall) {
         scanner.stop()
+        // Camera lowered: free the ~1 GB of VLM weights unless a describe
+        // comes back within the grace period (handled JS-side by simply
+        // calling describeScene again, which reloads from disk).
+        Task { await describer.unload() }
         call.resolve()
+    }
+
+    // MARK: - Scene description (SmolVLM2 via MLX; see SceneDescriber.swift)
+
+    @objc func describeAvailability(_ call: CAPPluginCall) {
+        call.resolve([
+            "available": true,  // iOS 16+ guaranteed by the deployment target
+            "downloaded": SceneDescriber.isDownloaded,
+            "memoryOK": SceneDescriber.memoryOK(),
+        ])
+    }
+
+    @objc func downloadDescriberModel(_ call: CAPPluginCall) {
+        call.keepAlive = true
+        Task {
+            do {
+                try await describer.download { [weak self] frac in
+                    self?.notifyListeners(
+                        "describerDownloadProgress", data: ["progress": frac])
+                }
+                call.resolve(["downloaded": true])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    @objc func describeScene(_ call: CAPPluginCall) {
+        guard let frame = scanner.latestFrame() else {
+            call.reject(PathScoutError.noFrameAvailable.localizedDescription)
+            return
+        }
+        scanner.describeInFlight = true
+        Task {
+            defer { scanner.describeInFlight = false }
+            do {
+                let (text, ms) = try await describer.describe(frame)
+                call.resolve(["description": text, "latencyMs": ms])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
     }
 
     @objc func scan(_ call: CAPPluginCall) {
@@ -300,6 +361,20 @@ final class PathScoutScanner: NSObject {
         }
     }
 
+    /// Latest portrait-corrected camera frame, for consumers other than the
+    /// segmentation scan (the scene describer reuses this session rather
+    /// than opening a second AVCaptureSession).
+    func latestFrame() -> CVPixelBuffer? {
+        frameLock.lock()
+        defer { frameLock.unlock() }
+        return latestPixelBuffer
+    }
+
+    /// While a scene description runs, segmentation scans are skipped:
+    /// VLM + YOLO concurrently is the memory/thermal worst case, and the
+    /// spoken description must not be talked over by guidance.
+    var describeInFlight = false
+
     private func setupSession(completion: @escaping (Error?) -> Void) {
         if session != nil { completion(nil); return }   // already running
         let session = AVCaptureSession()
@@ -351,6 +426,13 @@ final class PathScoutScanner: NSObject {
     /// device that only shipped one model still works.
     func scanOnce(engine: PathScoutEngine,
                   completion: @escaping (Result<[String: Any], Error>) -> Void) {
+        // Empty guidance is silently ignored by the JS loop, so a scan that
+        // lands mid-description degrades to a no-op instead of competing
+        // with the VLM for memory and speech.
+        if describeInFlight {
+            completion(.success(["guidance": "", "skipped": true]))
+            return
+        }
         let resolved: PathScoutEngine
         switch engine {
         case .coreml: resolved = coremlAvailable ? .coreml : .onnx

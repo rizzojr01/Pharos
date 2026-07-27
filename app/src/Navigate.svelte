@@ -44,6 +44,13 @@
     type PostureWatcher,
     type PathScoutEngine,
   } from "./lib/pathScout";
+  import {
+    describeScene,
+    downloadModel,
+    progressStep,
+    safeDescribeAvailability,
+    type DescribeAvailability,
+  } from "./lib/sceneDescribe";
   import type { Trip } from "./lib/storage";
   import RouteMap from "./RouteMap.svelte";
 
@@ -265,6 +272,20 @@
   });
   let pathScoutLatencyMs = $state<number | null>(null);
 
+  // Scene description (SmolVLM2 via MLX, on demand). The Describe button
+  // pauses the segmentation loop while the VLM runs (memory + speech
+  // contention), then resumes it; reassurance haptics tick during the
+  // ~5-7 s of inference so the user knows the app is alive.
+  let describeAvail = $state<DescribeAvailability>({
+    available: false,
+    downloaded: false,
+    memoryOK: false,
+  });
+  let describeDownloading = $state(false);
+  let describeBusy = $state(false);
+  let describeLatencyMs = $state<number | null>(null);
+  let describeTicker: ReturnType<typeof setInterval> | null = null;
+
   // Auto-start navigation as soon as a trip is available. The plan() flow
   // in Plan.svelte ran inside a user gesture, and Navigate mounts inside
   // that same call stack, so iOS WKWebView typically still has user
@@ -303,6 +324,9 @@
       engineAvail = e;
       // Prefer CoreML when present; otherwise fall back to whatever shipped.
       if (!e.coreml && e.onnx) pathScoutEngine = "onnx";
+    });
+    void safeDescribeAvailability().then((a) => {
+      describeAvail = a;
     });
   });
 
@@ -384,7 +408,72 @@
     }
   }
 
+  async function onDescribeScene(): Promise<void> {
+    if (describeBusy || !pathScoutActive) return;
+    describeBusy = true;
+    void tickHaptic();
+    announce("Describing the scene. About five seconds.", { interrupt: true });
+    // Pause segmentation so the VLM doesn't compete for memory and the
+    // description isn't talked over. Beacon audio is non-speech; it stays.
+    if (pathScoutLoopHandle) {
+      clearTimeout(pathScoutLoopHandle);
+      pathScoutLoopHandle = null;
+    }
+    describeTicker = setInterval(() => void tickHaptic(), 1500);
+    const res = await describeScene();
+    if (describeTicker) {
+      clearInterval(describeTicker);
+      describeTicker = null;
+    }
+    // Stale guard: if the phone was lowered mid-describe, swallow the
+    // late paragraph — the user has moved on.
+    if (pathScoutActive) {
+      if (res.ok) {
+        describeLatencyMs = res.result.latencyMs;
+        announce(res.result.description, { interrupt: true, dedupeMs: 0 });
+      } else {
+        announce(res.spokenError, { interrupt: true });
+      }
+    }
+    describeBusy = false;
+    if (pathScoutActive && !pathScoutLoopHandle) {
+      pathScoutLoopHandle = setTimeout(() => void runPathScoutLoop(), 1000);
+    }
+  }
+
+  async function downloadDescriber(): Promise<void> {
+    if (describeDownloading) return;
+    describeDownloading = true;
+    announce(
+      "Downloading the scene describer. It is six hundred megabytes; Wi-Fi is recommended. I will announce progress.",
+      { interrupt: true },
+    );
+    let lastPct = 0;
+    const ok = await downloadModel((frac) => {
+      const step = progressStep(frac, lastPct);
+      if (step != null) {
+        lastPct = step;
+        announce(`Download ${step} percent.`, { dedupeMs: 4000 });
+      }
+    });
+    describeDownloading = false;
+    if (ok) {
+      describeAvail = await safeDescribeAvailability();
+      announce("Scene describer ready. Lift the phone and press Describe scene.", {
+        interrupt: true,
+      });
+    } else {
+      announce("Download failed. Check your connection and try again.", {
+        interrupt: true,
+      });
+    }
+  }
+
   function teardownPathScout(): void {
+    if (describeTicker) {
+      clearInterval(describeTicker);
+      describeTicker = null;
+    }
     if (postureWatcher) {
       postureWatcher.stop();
       postureWatcher = null;
@@ -1185,6 +1274,14 @@
                   aria-pressed={pathScoutPreview}
                   onclick={() => changePathScoutPreview(true)}>On</button>
         </fieldset>
+        {#if describeAvail.available && !describeAvail.downloaded}
+          <button type="button" onclick={() => void downloadDescriber()}
+                  disabled={describeDownloading}>
+            {describeDownloading
+              ? "Downloading scene describer..."
+              : "Download scene describer (600 MB, Wi-Fi recommended)"}
+          </button>
+        {/if}
       {/if}
 
       {#if pathScoutPreview && pathScoutPreviewSrc}
@@ -1202,6 +1299,21 @@
           <button type="button" class="scout-close"
                   onclick={() => changePathScoutPreview(false)}>Close preview</button>
         </div>
+      {/if}
+
+      {#if pathScoutAvailable && describeAvail.downloaded}
+        <button type="button" class="big"
+                onclick={() => void onDescribeScene()}
+                disabled={describeBusy || !pathScoutActive}>
+          {describeBusy
+            ? "Describing..."
+            : pathScoutActive
+              ? "Describe scene"
+              : "Describe scene (lift the phone first)"}
+          {#if describeLatencyMs != null && !describeBusy}
+            <span class="muted"> · {(describeLatencyMs / 1000).toFixed(1)} s</span>
+          {/if}
+        </button>
       {/if}
 
       <button type="button" class="danger big" onclick={stop}>Stop</button>

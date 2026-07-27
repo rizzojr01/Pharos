@@ -99,6 +99,36 @@ Full **VoiceOver** pass of Plan + Navigate; keyboard navigation; haptic patterns
 **Pass:** every control is labeled and reachable; all spoken announcements also appear in the
 aria-live region; arrival vs crossing haptics feel distinct.
 
+### 10. Natural-language route planning ("Describe your walk")
+Prereq: the pharos-nl proxy has its key (`fly secrets set ANTHROPIC_API_KEY=... -a pharos-nl`).
+1. Proxy sanity: `curl -X POST https://pharos-nl.fly.dev/nl-route -H 'Content-Type: application/json' -d '{"utterance":"walk me from the 90th Street entrance around the reservoir loop and back","near":[-73.955,40.785]}'` → intent JSON with `roundtrip: true` and the reservoir in `via_queries`.
+2. In the app (or vite dev): type the same utterance → spoken confirmation names the entrance
+   and the reservoir → Confirm → the map shows a **closed loop around** the reservoir, not an
+   out-and-back on one side; beacon/crossing summary sane.
+3. Voice paths: keyboard-dictation mic key on the input; then the Speak button
+   (first run prompts for microphone + speech recognition; the app's own voice must
+   not end up in the transcript).
+4. Failure drills: nonsense place ("walk me around the flurble") → spoken fallback to the
+   search boxes; airplane mode mid-flow → spoken network error, manual planning untouched.
+**Pass:** confirmation is spoken before planning; a mis-geocoded place is catchable by ear;
+loops are true loops.
+
+### 11. Scene description (Describe scene)
+Prereq: iPhone with 6 GB+ RAM recommended; model downloaded in-app
+(Navigate → OpenPath section → "Download scene describer", 600 MB).
+1. Download flow: start on Wi-Fi, kill the app at ~50%, relaunch, download again →
+   resumes rather than restarting; spoken progress every 10%.
+2. Lift the phone (OpenPath scanning) → **Describe scene** → reassurance ticks while
+   thinking → one spoken description, ordered left to right, in < 10 s; segmentation
+   guidance resumes ~1 s later.
+3. Lower the phone mid-describe → the late description is NOT spoken.
+4. Repeat 10 describes back-to-back outdoors → no crash (memory), latency may degrade
+   when hot but the "phone is too warm" message must appear rather than a hang.
+5. Quality spot-check: 5-10 varied scenes — descriptions must be left-to-right ordered,
+   concrete, and free of invented objects.
+**Pass:** description is useful and honest; a missed left-to-right ordering occasionally is
+tolerable, invented obstacles are not.
+
 ---
 
 ## Reporting
