@@ -5,7 +5,18 @@
   import { fetchRoute, geocode, type GeocodeResult } from "./lib/routing";
   import { fetchCrossings } from "./lib/crossings";
   import { fetchSurfaces, summarizeSurface } from "./lib/surface";
+  import {
+    NlRouteError,
+    prewarmNlProxy,
+    resolveNlPlan,
+    type NlPlan,
+  } from "./lib/nlRoute";
   import { saveCurrentTrip, type Trip } from "./lib/storage";
+  import {
+    safeSpeechAvailable,
+    startListening,
+    type ListenHandle,
+  } from "./lib/speech";
   import { announce } from "./lib/a11y";
   import PickPointMap from "./PickPointMap.svelte";
 
@@ -47,6 +58,19 @@
   let locBusy = $state(false);
   let error = $state<string | null>(null);
   let summary = $state<string | null>(null);
+
+  // Natural-language mode: utterance -> LLM intent (via the pharos-nl
+  // proxy) -> geocoded plan awaiting spoken confirmation.
+  let nlText = $state("");
+  let nlBusy = $state(false);
+  let nlPlan = $state<NlPlan | null>(null);
+  let micAvailable = $state(false);
+  let listening = $state(false);
+  let listenHandle: ListenHandle | null = null;
+
+  $effect(() => {
+    void safeSpeechAvailable().then((ok) => (micAvailable = ok));
+  });
 
   function parseCoords(s: string): LonLat | null {
     const m = s.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
@@ -159,16 +183,29 @@
       error = "Pick a start and an end first.";
       return;
     }
+    await planWith(s, e, {
+      profile: routePref === "smoothest" ? "pedestrian-smooth" : "pedestrian",
+    });
+  }
+
+  interface PlanExtras {
+    profile: "pedestrian" | "pedestrian-smooth";
+    vias?: LonLat[];
+    roundtrip?: boolean;
+  }
+
+  async function planWith(
+    s: { pos: LonLat; label?: string },
+    e: { pos: LonLat; label?: string },
+    extras: PlanExtras,
+  ) {
     busy = true;
     error = null;
     summary = null;
     announce("Planning route.", { interrupt: true });
+    const vias = extras.vias ?? [];
     try {
-      const route = await fetchRoute(
-        s.pos,
-        e.pos,
-        routePref === "smoothest" ? "pedestrian-smooth" : "pedestrian",
-      );
+      const route = await fetchRoute(s.pos, e.pos, extras.profile, vias);
       // Run beacon placement and the OSM Overpass queries in parallel; the
       // crossing and surface fetches are best-effort and never block routing.
       // Corner-first (DP) placement: anchors beacons at the sharpest turns
@@ -190,6 +227,8 @@
         end: e.pos,
         startLabel: s.label,
         endLabel: e.label,
+        ...(vias.length ? { waypoints: vias } : {}),
+        ...(extras.roundtrip ? { roundtrip: true } : {}),
         driftBudgetFt: driftFt,
         route,
         tune,
@@ -220,11 +259,144 @@
       busy = false;
     }
   }
+
+  /** Best-effort location for "from here" utterances: reuse a fix we
+   *  already have, else try a quiet one-shot grab. Never blocks the NL
+   *  flow — resolveNlPlan speaks a clear error if it truly needs one. */
+  async function bestEffortLocation(): Promise<LonLat | null> {
+    if (currentLoc) return currentLoc.pos;
+    try {
+      const pos = await Geolocation.getCurrentPosition({
+        enableHighAccuracy: true,
+        timeout: 6_000,
+        maximumAge: 60_000,
+      });
+      currentLoc = {
+        pos: [pos.coords.longitude, pos.coords.latitude],
+        accuracyM: pos.coords.accuracy ?? Number.NaN,
+      };
+      return currentLoc.pos;
+    } catch {
+      return null;
+    }
+  }
+
+  async function understand() {
+    if (!nlText.trim() || nlBusy) return;
+    nlBusy = true;
+    nlPlan = null;
+    error = null;
+    try {
+      const loc = await bestEffortLocation();
+      const plan = await resolveNlPlan(nlText, loc, (msg) =>
+        announce(msg, { interrupt: true }),
+      );
+      nlPlan = plan;
+      announce(`Planning: ${plan.spokenSummary}. Press Confirm to plan.`, {
+        interrupt: true,
+      });
+    } catch (e) {
+      const spoken =
+        e instanceof NlRouteError
+          ? e.spoken
+          : "Something went wrong understanding that. Try the search boxes instead.";
+      error = spoken;
+      announce(spoken, { interrupt: true });
+    } finally {
+      nlBusy = false;
+    }
+  }
+
+  async function confirmNlPlan() {
+    if (!nlPlan) return;
+    const p = nlPlan;
+    nlPlan = null;
+    // An explicit "smoothest" ask in the utterance wins; otherwise follow
+    // the Tuning tab's route preference.
+    const profile =
+      p.profile === "pedestrian-smooth" || routePref === "smoothest"
+        ? "pedestrian-smooth"
+        : "pedestrian";
+    await planWith(p.start, p.end, {
+      profile,
+      vias: p.vias,
+      roundtrip: p.roundtrip,
+    });
+  }
+
+  function cancelNlPlan() {
+    nlPlan = null;
+    announce("Cancelled.", { interrupt: true });
+  }
+
+  async function toggleListening() {
+    if (listening) {
+      listening = false;
+      const h = listenHandle;
+      listenHandle = null;
+      await h?.stop();
+      return;
+    }
+    prewarmNlProxy();
+    announce("Listening. Tap again when you're done.", { interrupt: true });
+    listening = true;
+    listenHandle = await startListening(
+      (partial) => (nlText = partial),
+      (finalText) => {
+        listening = false;
+        listenHandle = null;
+        if (finalText) {
+          nlText = finalText;
+          void understand();
+        }
+      },
+    );
+    if (!listenHandle) listening = false;
+  }
 </script>
 
 <section class="screen" aria-labelledby="plan-title">
   <h1 id="plan-title">Plan a trip</h1>
   <p class="muted">Enter where you're starting and where you're going.</p>
+
+  <fieldset>
+    <legend>Describe your walk</legend>
+    <label for="nl-q">Say or type where you want to walk</label>
+    <input id="nl-q" type="text" bind:value={nlText}
+           enterkeyhint="go"
+           aria-describedby="nl-help"
+           placeholder="From the 90th Street entrance around the reservoir and back"
+           onfocus={prewarmNlProxy}
+           onkeydown={(e) => e.key === "Enter" && understand()} />
+    <p id="nl-help" class="muted small">
+      Use the keyboard's microphone key to dictate. Loops and landmarks work:
+      "around the reservoir and back".
+    </p>
+    <div class="tabs">
+      {#if micAvailable}
+        <button type="button" onclick={toggleListening} aria-pressed={listening}>
+          {listening ? "Stop listening" : "Speak"}
+        </button>
+      {/if}
+      <button type="button" onclick={understand} disabled={nlBusy}>
+        {nlBusy ? "Understanding..." : "Understand"}
+      </button>
+    </div>
+    {#if nlPlan}
+      <p class="ok">{nlPlan.spokenSummary}</p>
+      <p class="muted small">
+        From {nlPlan.start.label} to {nlPlan.end.label}{nlPlan.vias.length
+          ? ` via ${nlPlan.vias.length} waypoint${nlPlan.vias.length === 1 ? "" : "s"}`
+          : ""}.
+      </p>
+      <div class="tabs">
+        <button type="button" class="primary" onclick={confirmNlPlan}>
+          Confirm and plan
+        </button>
+        <button type="button" onclick={cancelNlPlan}>Cancel</button>
+      </div>
+    {/if}
+  </fieldset>
 
   <fieldset>
     <legend>Start</legend>

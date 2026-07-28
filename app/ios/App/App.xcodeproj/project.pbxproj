@@ -17,6 +17,13 @@
 		87D9EF4A2FC8C95700CCAA50 /* PathScout.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = 87D9EF492FC8C95700CCAA50 /* PathScout.mlpackage */; };
 		87D9EF4C2FCA22BC00CCAA50 /* PathScoutPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87D9EF4B2FCA22BC00CCAA50 /* PathScoutPlugin.swift */; };
 		87D9EF4E2FCA22BC00CCAA50 /* PathScout.onnx in Resources */ = {isa = PBXBuildFile; fileRef = 87D9EF4D2FCA22BC00CCAA50 /* PathScout.onnx */; };
+		87D9F0042FD0000100CCAA50 /* MLXVLM in Frameworks */ = {isa = PBXBuildFile; productRef = 87D9F0022FD0000100CCAA50 /* MLXVLM */; };
+		87D9F0052FD0000100CCAA50 /* MLXLMCommon in Frameworks */ = {isa = PBXBuildFile; productRef = 87D9F0032FD0000100CCAA50 /* MLXLMCommon */; };
+		87D9F0072FD0000200CCAA50 /* SceneDescriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87D9F0062FD0000200CCAA50 /* SceneDescriber.swift */; };
+		87D9F0112FD0000400CCAA50 /* GeoFixPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87D9F0102FD0000400CCAA50 /* GeoFixPlugin.swift */; };
+		87D9F00D2FD0000300CCAA50 /* MLXHuggingFace in Frameworks */ = {isa = PBXBuildFile; productRef = 87D9F00A2FD0000300CCAA50 /* MLXHuggingFace */; };
+		87D9F00E2FD0000300CCAA50 /* HuggingFace in Frameworks */ = {isa = PBXBuildFile; productRef = 87D9F00B2FD0000300CCAA50 /* HuggingFace */; };
+		87D9F00F2FD0000300CCAA50 /* Tokenizers in Frameworks */ = {isa = PBXBuildFile; productRef = 87D9F00C2FD0000300CCAA50 /* Tokenizers */; };
 		A084ECDBA7D38E1E42DFC39D /* Pods_App.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AF277DCFFFF123FFC6DF26C7 /* Pods_App.framework */; };
 /* End PBXBuildFile section */
 
@@ -33,6 +40,8 @@
 		87D9EF492FC8C95700CCAA50 /* PathScout.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = PathScout.mlpackage; sourceTree = "<group>"; };
 		87D9EF4B2FCA22BC00CCAA50 /* PathScoutPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PathScoutPlugin.swift; sourceTree = "<group>"; };
 		87D9EF4D2FCA22BC00CCAA50 /* PathScout.onnx */ = {isa = PBXFileReference; lastKnownFileType = file; path = PathScout.onnx; sourceTree = "<group>"; };
+		87D9F0062FD0000200CCAA50 /* SceneDescriber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDescriber.swift; sourceTree = "<group>"; };
+		87D9F0102FD0000400CCAA50 /* GeoFixPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoFixPlugin.swift; sourceTree = "<group>"; };
 		AF277DCFFFF123FFC6DF26C7 /* Pods_App.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_App.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		AF51FD2D460BCFE21FA515B2 /* Pods-App.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.release.xcconfig"; path = "Pods/Target Support Files/Pods-App/Pods-App.release.xcconfig"; sourceTree = "<group>"; };
 		FC68EB0AF532CFC21C3344DD /* Pods-App.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.debug.xcconfig"; path = "Pods/Target Support Files/Pods-App/Pods-App.debug.xcconfig"; sourceTree = "<group>"; };
@@ -44,6 +53,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				A084ECDBA7D38E1E42DFC39D /* Pods_App.framework in Frameworks */,
+				87D9F0042FD0000100CCAA50 /* MLXVLM in Frameworks */,
+				87D9F0052FD0000100CCAA50 /* MLXLMCommon in Frameworks */,
+				87D9F00D2FD0000300CCAA50 /* MLXHuggingFace in Frameworks */,
+				87D9F00E2FD0000300CCAA50 /* HuggingFace in Frameworks */,
+				87D9F00F2FD0000300CCAA50 /* Tokenizers in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -82,6 +96,8 @@
 			isa = PBXGroup;
 			children = (
 				87D9EF4B2FCA22BC00CCAA50 /* PathScoutPlugin.swift */,
+				87D9F0062FD0000200CCAA50 /* SceneDescriber.swift */,
+				87D9F0102FD0000400CCAA50 /* GeoFixPlugin.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -115,12 +131,20 @@
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
 				9592DBEFFC6D2A0C8D5DEB22 /* [CP] Embed Pods Frameworks */,
+				21D6A4F2DE96841204424442 /* [CP] Copy Pods Resources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
 			name = App;
+			packageProductDependencies = (
+				87D9F0022FD0000100CCAA50 /* MLXVLM */,
+				87D9F0032FD0000100CCAA50 /* MLXLMCommon */,
+				87D9F00A2FD0000300CCAA50 /* MLXHuggingFace */,
+				87D9F00B2FD0000300CCAA50 /* HuggingFace */,
+				87D9F00C2FD0000300CCAA50 /* Tokenizers */,
+			);
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
@@ -151,6 +175,9 @@
 			);
 			mainGroup = 504EC2FB1FED79650016851F;
 			packageReferences = (
+				87D9F0012FD0000100CCAA50 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */,
+				87D9F0082FD0000300CCAA50 /* XCRemoteSwiftPackageReference "swift-huggingface" */,
+				87D9F0092FD0000300CCAA50 /* XCRemoteSwiftPackageReference "swift-transformers" */,
 			);
 			productRefGroup = 504EC3051FED79650016851F /* Products */;
 			projectDirPath = "";
@@ -179,6 +206,21 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		21D6A4F2DE96841204424442 /* [CP] Copy Pods Resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "[CP] Copy Pods Resources";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-App/Pods-App-resources.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
 		6634F4EFEBD30273BCE97C65 /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -222,6 +264,8 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				87D9EF4A2FC8C95700CCAA50 /* PathScout.mlpackage in Sources */,
 				87D9EF4C2FCA22BC00CCAA50 /* PathScoutPlugin.swift in Sources */,
+				87D9F0072FD0000200CCAA50 /* SceneDescriber.swift in Sources */,
+				87D9F0112FD0000400CCAA50 /* GeoFixPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -295,7 +339,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -346,7 +390,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = iphoneos;
 				SWIFT_OPTIMIZATION_LEVEL = "-Owholemodule";
@@ -360,10 +404,10 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				DEVELOPMENT_TEAM = JG5P9U7ZNQ;
 				INFOPLIST_FILE = App/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 1.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
@@ -381,10 +425,10 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				DEVELOPMENT_TEAM = JG5P9U7ZNQ;
 				INFOPLIST_FILE = App/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = org.pharos.app;
@@ -417,6 +461,61 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		87D9F0012FD0000100CCAA50 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ml-explore/mlx-swift-lm";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 3.31.4;
+			};
+		};
+		87D9F0082FD0000300CCAA50 /* XCRemoteSwiftPackageReference "swift-huggingface" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/huggingface/swift-huggingface";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.9.0;
+			};
+		};
+		87D9F0092FD0000300CCAA50 /* XCRemoteSwiftPackageReference "swift-transformers" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/huggingface/swift-transformers";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.3.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		87D9F0022FD0000100CCAA50 /* MLXVLM */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 87D9F0012FD0000100CCAA50 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */;
+			productName = MLXVLM;
+		};
+		87D9F0032FD0000100CCAA50 /* MLXLMCommon */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 87D9F0012FD0000100CCAA50 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */;
+			productName = MLXLMCommon;
+		};
+		87D9F00A2FD0000300CCAA50 /* MLXHuggingFace */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 87D9F0012FD0000100CCAA50 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */;
+			productName = MLXHuggingFace;
+		};
+		87D9F00B2FD0000300CCAA50 /* HuggingFace */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 87D9F0082FD0000300CCAA50 /* XCRemoteSwiftPackageReference "swift-huggingface" */;
+			productName = HuggingFace;
+		};
+		87D9F00C2FD0000300CCAA50 /* Tokenizers */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 87D9F0092FD0000300CCAA50 /* XCRemoteSwiftPackageReference "swift-transformers" */;
+			productName = Tokenizers;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 504EC2FC1FED79650016851F /* Project object */;
 }

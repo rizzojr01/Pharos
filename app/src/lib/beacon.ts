@@ -397,7 +397,16 @@ export function placeBeaconsDP(
     const sy = DEG_TO_FT;
     const bx = (b[0] - a[0]) * sx;
     const by = (b[1] - a[1]) * sy;
-    const L = Math.hypot(bx, by) || 1.0;
+    const L = Math.hypot(bx, by);
+    // Degenerate chord: on a loop the start==end chord has zero length, so
+    // perpendicular deviation would measure every sample as 0 and DP would
+    // stop at the coincident endpoints (one beacon for the whole loop).
+    // Distance to the anchor point is the correct degenerate metric — the
+    // first split then lands on the sample farthest around the loop and
+    // normal DP proceeds on the two halves. Real chords are never this
+    // short: interior samples only exist for spans wider than one 20 ft
+    // resampling step.
+    const degenerate = L < 1.0;
     let k = -1;
     let d = 0;
     let dRaw = 0;
@@ -405,7 +414,9 @@ export function placeBeaconsDP(
       const p = samples[m];
       const px = (p[0] - a[0]) * sx;
       const py = (p[1] - a[1]) * sy;
-      const dev = Math.abs(px * by - py * bx) / L;
+      const dev = degenerate
+        ? Math.hypot(px, py)
+        : Math.abs(px * by - py * bx) / L;
       if (dev > dRaw) dRaw = dev;
       const score = dev * factor(m);
       if (score > d) {

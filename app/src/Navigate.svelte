@@ -28,6 +28,7 @@
     releaseWakeLock,
     setSpeechEnabled,
     tickHaptic,
+    waitForSpeechEnd,
   } from "./lib/a11y";
   import {
     cumulativePolylineLengthsFt,
@@ -44,6 +45,22 @@
     type PostureWatcher,
     type PathScoutEngine,
   } from "./lib/pathScout";
+  import {
+    describeScene,
+    downloadModel,
+    progressStep,
+    safeDescribeAvailability,
+    type DescribeAvailability,
+  } from "./lib/sceneDescribe";
+  import {
+    choosePosition,
+    chooseHeading,
+    safeGeoFixAvailable,
+    startGeoFix,
+    stopGeoFix,
+    type VpsFix,
+  } from "./lib/geoFix";
+  import type { PluginListenerHandle } from "@capacitor/core";
   import type { Trip } from "./lib/storage";
   import RouteMap from "./RouteMap.svelte";
 
@@ -265,6 +282,66 @@
   });
   let pathScoutLatencyMs = $state<number | null>(null);
 
+  // Scene description (SmolVLM2 via MLX, on demand). The Describe button
+  // pauses the segmentation loop while the VLM runs (memory + speech
+  // contention), then resumes it; reassurance haptics tick during the
+  // ~5-7 s of inference so the user knows the app is alive.
+  let describeAvail = $state<DescribeAvailability>({
+    available: false,
+    downloaded: false,
+    memoryOK: false,
+  });
+  let describeDownloading = $state(false);
+  let describeBusy = $state(false);
+  let describeLatencyMs = $state<number | null>(null);
+  let describeTicker: ReturnType<typeof setInterval> | null = null;
+
+  // Precise fix (VPS): optional ARCore Geospatial position/heading source.
+  // Off by default; when on, fresh sub-10 m fixes replace raw GPS and
+  // fresh sub-15 deg headings replace the compass (lib/geoFix.ts policy).
+  // Unified camera session: while enabled, the AR session is the sole
+  // camera owner and natively serves PathScout/describer frames too, so
+  // lifting the phone improves localization rather than pausing it.
+  let geoFixAvailable = $state(false);
+  let preciseFixEnabled = $state(false);
+  let usingVpsPosition = $state(false);
+  let vpsFix: VpsFix | null = null;
+  let geoFixHandle: PluginListenerHandle | null = null;
+
+  function effectiveHeadingDeg(h: HeadingFix): number {
+    return chooseHeading(h, vpsFix, Date.now()).fix.headingDeg;
+  }
+
+  async function startPreciseFix(): Promise<void> {
+    if (geoFixHandle) return;
+    geoFixHandle = await startGeoFix((fix) => {
+      vpsFix = fix;
+    });
+  }
+
+  async function stopPreciseFix(): Promise<void> {
+    const h = geoFixHandle;
+    geoFixHandle = null;
+    vpsFix = null;
+    usingVpsPosition = false;
+    await stopGeoFix(h);
+  }
+
+  async function changePreciseFix(on: boolean): Promise<void> {
+    if (preciseFixEnabled === on) return;
+    preciseFixEnabled = on;
+    if (on) {
+      if (running) await startPreciseFix();
+      announce(
+        "Precise fix on. Position improves where street imagery coverage exists.",
+        { dedupeMs: 1000 },
+      );
+    } else {
+      await stopPreciseFix();
+      announce("Precise fix off.", { dedupeMs: 1000 });
+    }
+  }
+
   // Auto-start navigation as soon as a trip is available. The plan() flow
   // in Plan.svelte ran inside a user gesture, and Navigate mounts inside
   // that same call stack, so iOS WKWebView typically still has user
@@ -304,6 +381,12 @@
       // Prefer CoreML when present; otherwise fall back to whatever shipped.
       if (!e.coreml && e.onnx) pathScoutEngine = "onnx";
     });
+    void safeDescribeAvailability().then((a) => {
+      describeAvail = a;
+    });
+    void safeGeoFixAvailable().then((ok) => {
+      geoFixAvailable = ok;
+    });
   });
 
   // Install / tear down the posture watcher when the user toggles
@@ -324,6 +407,10 @@
   async function onPathScoutLift(): Promise<void> {
     if (pathScoutActive) return;
     pathScoutActive = true;
+    // Unified camera session: when VPS is on, the native side keeps the
+    // AR session as the sole camera owner and serves PathScout frames
+    // from it — lifting the phone IMPROVES localization (best view of
+    // the scene) instead of pausing it. No hand-off needed here.
     // Immediate feedback the instant the lift is detected, before the
     // camera/model spin up -- confirms posture detection independently of
     // whether the scan ultimately produces guidance.
@@ -384,7 +471,76 @@
     }
   }
 
+  async function onDescribeScene(): Promise<void> {
+    if (describeBusy || !pathScoutActive) return;
+    describeBusy = true;
+    void tickHaptic();
+    announce("Describing the scene. About five seconds.", { interrupt: true });
+    // Pause segmentation so the VLM doesn't compete for memory and the
+    // description isn't talked over. Beacon audio is non-speech; it stays.
+    if (pathScoutLoopHandle) {
+      clearTimeout(pathScoutLoopHandle);
+      pathScoutLoopHandle = null;
+    }
+    describeTicker = setInterval(() => void tickHaptic(), 1500);
+    const res = await describeScene();
+    if (describeTicker) {
+      clearInterval(describeTicker);
+      describeTicker = null;
+    }
+    // Stale guard: if the phone was lowered mid-describe, swallow the
+    // late paragraph — the user has moved on.
+    if (pathScoutActive) {
+      if (res.ok) {
+        describeLatencyMs = res.result.latencyMs;
+        announce(res.result.description, { interrupt: true, dedupeMs: 0 });
+      } else {
+        announce(res.spokenError, { interrupt: true });
+      }
+      // Let the description finish speaking before OpenPath guidance
+      // (which announces with interrupt) is allowed to resume — a
+      // paragraph takes 10-20 s to speak and must not be cut off.
+      await waitForSpeechEnd();
+    }
+    describeBusy = false;
+    if (pathScoutActive && !pathScoutLoopHandle) {
+      pathScoutLoopHandle = setTimeout(() => void runPathScoutLoop(), 1000);
+    }
+  }
+
+  async function downloadDescriber(): Promise<void> {
+    if (describeDownloading) return;
+    describeDownloading = true;
+    announce(
+      "Downloading the scene describer. It is six hundred megabytes; Wi-Fi is recommended. I will announce progress.",
+      { interrupt: true },
+    );
+    let lastPct = 0;
+    const ok = await downloadModel((frac) => {
+      const step = progressStep(frac, lastPct);
+      if (step != null) {
+        lastPct = step;
+        announce(`Download ${step} percent.`, { dedupeMs: 4000 });
+      }
+    });
+    describeDownloading = false;
+    if (ok) {
+      describeAvail = await safeDescribeAvailability();
+      announce("Scene describer ready. Lift the phone and press Describe scene.", {
+        interrupt: true,
+      });
+    } else {
+      announce("Download failed. Check your connection and try again.", {
+        interrupt: true,
+      });
+    }
+  }
+
   function teardownPathScout(): void {
+    if (describeTicker) {
+      clearInterval(describeTicker);
+      describeTicker = null;
+    }
     if (postureWatcher) {
       postureWatcher.stop();
       postureWatcher = null;
@@ -846,18 +1002,26 @@
       const handle = await startSensors();
       stopSensors = handle.stop;
 
-      unsubPos = handle.position.subscribe((p) => {
-        if (!p) return;
+      unsubPos = handle.position.subscribe((raw) => {
+        if (!raw) return;
+        // Precise fix: a fresh, accurate VPS position replaces raw GPS
+        // (policy in lib/geoFix.ts); otherwise identical to before.
+        const chosen = choosePosition(raw, vpsFix, Date.now());
+        usingVpsPosition = chosen.vps;
+        const p = chosen.fix;
         position = p;
-        if (heading) update(p.position, heading.headingDeg, true);
+        if (heading) update(p.position, effectiveHeadingDeg(heading), true);
       });
       unsubHeading = handle.heading.subscribe((h) => {
         if (!h) return;
         heading = h;
-        if (position) update(position.position, h.headingDeg, false);
+        if (position) update(position.position, effectiveHeadingDeg(h), false);
       });
 
-      // 4. Audio loop.
+      // 4. Optional VPS session (time-shares the camera with PathScout).
+      if (preciseFixEnabled) await startPreciseFix();
+
+      // 5. Audio loop.
       engine.start();
 
       // 5. Wake lock.
@@ -900,6 +1064,7 @@
     if (unsubHeading) { unsubHeading(); unsubHeading = null; }
     if (stopSensors) { await stopSensors(); stopSensors = null; }
     teardownPathScout();
+    await stopPreciseFix();
     await releaseWakeLock();
   }
 
@@ -1055,7 +1220,7 @@
           <span class="value">
             {position == null
               ? "..."
-              : `±${Math.round(position.accuracyM)} m`}
+              : `±${usingVpsPosition && position.accuracyM < 1 ? position.accuracyM.toFixed(1) : Math.round(position.accuracyM)} m${usingVpsPosition ? " VPS" : ""}`}
           </span>
         </div>
         <div class="cell">
@@ -1136,6 +1301,27 @@
                 onclick={() => changeSnap(true)}>Snap to route</button>
       </fieldset>
 
+      {#if geoFixAvailable}
+        <fieldset class="mode-switch">
+          <legend>
+            Precise fix (VPS){#if usingVpsPosition} (active){/if}
+          </legend>
+          <button type="button" class:selected={!preciseFixEnabled}
+                  aria-pressed={!preciseFixEnabled}
+                  onclick={() => void changePreciseFix(false)}>Off</button>
+          <button type="button" class:selected={preciseFixEnabled}
+                  aria-pressed={preciseFixEnabled}
+                  onclick={() => void changePreciseFix(true)}>On</button>
+        </fieldset>
+        {#if preciseFixEnabled}
+          <p class="muted scout-note">
+            Uses the camera and Google's Street View features to refine
+            position and heading where coverage exists. Camera frames are
+            processed by Google's ARCore service.
+          </p>
+        {/if}
+      {/if}
+
       <fieldset class="mode-switch">
         <legend>Voice announcements</legend>
         <button type="button" class:selected={speechOn}
@@ -1185,6 +1371,14 @@
                   aria-pressed={pathScoutPreview}
                   onclick={() => changePathScoutPreview(true)}>On</button>
         </fieldset>
+        {#if describeAvail.available && !describeAvail.downloaded}
+          <button type="button" onclick={() => void downloadDescriber()}
+                  disabled={describeDownloading}>
+            {describeDownloading
+              ? "Downloading scene describer..."
+              : "Download scene describer (600 MB, Wi-Fi recommended)"}
+          </button>
+        {/if}
       {/if}
 
       {#if pathScoutPreview && pathScoutPreviewSrc}
@@ -1202,6 +1396,21 @@
           <button type="button" class="scout-close"
                   onclick={() => changePathScoutPreview(false)}>Close preview</button>
         </div>
+      {/if}
+
+      {#if pathScoutAvailable && describeAvail.downloaded}
+        <button type="button" class="big"
+                onclick={() => void onDescribeScene()}
+                disabled={describeBusy || !pathScoutActive}>
+          {describeBusy
+            ? "Describing..."
+            : pathScoutActive
+              ? "Describe scene"
+              : "Describe scene (lift the phone first)"}
+          {#if describeLatencyMs != null && !describeBusy}
+            <span class="muted"> · {(describeLatencyMs / 1000).toFixed(1)} s</span>
+          {/if}
+        </button>
       {/if}
 
       <button type="button" class="danger big" onclick={stop}>Stop</button>

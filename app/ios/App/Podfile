@@ -1,6 +1,6 @@
 require_relative '../../node_modules/@capacitor/ios/scripts/pods_helpers'
 
-platform :ios, '14.0'
+platform :ios, '17.0'
 use_frameworks!
 
 # workaround to avoid Xcode caching of Pods that requires
@@ -11,6 +11,7 @@ install! 'cocoapods', :disable_input_output_paths => true
 def capacitor_pods
   pod 'Capacitor', :path => '../../node_modules/@capacitor/ios'
   pod 'CapacitorCordova', :path => '../../node_modules/@capacitor/ios'
+  pod 'CapacitorCommunitySpeechRecognition', :path => '../../node_modules/@capacitor-community/speech-recognition'
   pod 'CapacitorGeolocation', :path => '../../node_modules/@capacitor/geolocation'
   pod 'CapacitorHaptics', :path => '../../node_modules/@capacitor/haptics'
 end
@@ -19,6 +20,8 @@ target 'App' do
   capacitor_pods
   # Native ONNX Runtime engine for Path Scout (CoreML/ONNX A/B comparison).
   pod 'onnxruntime-objc'
+  # Google ARCore Geospatial (VPS) for the optional "Precise fix" toggle.
+  pod 'ARCore/Geospatial'
 end
 
 post_install do |installer|

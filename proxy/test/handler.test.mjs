@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { handleNlRoute } from "../server.mjs";
+import { INTENT_SCHEMA } from "../prompt.mjs";
+
+const RESERVOIR_INTENT = {
+  start_query: "Engineers' Gate, New York",
+  end_query: null,
+  via_queries: ["Jacqueline Kennedy Onassis Reservoir, New York"],
+  amenity_stops: [],
+  roundtrip: true,
+  profile_hint: "none",
+  spoken_gloss: "from the 90th Street entrance, around the reservoir, and back",
+};
+
+function stubLlm({ stopReason = "end_turn", text = JSON.stringify(RESERVOIR_INTENT) } = {}) {
+  const calls = [];
+  return {
+    calls,
+    messages: {
+      create: async (params) => {
+        calls.push(params);
+        return {
+          model: params.model,
+          stop_reason: stopReason,
+          content: [{ type: "text", text }],
+        };
+      },
+    },
+  };
+}
+
+test("happy path returns parsed intent", async () => {
+  const llm = stubLlm();
+  const { status, json } = await handleNlRoute(
+    {
+      utterance:
+        "walk me from the 90th Street entrance around the reservoir loop and back",
+      near: [-73.955, 40.785],
+    },
+    llm,
+  );
+  assert.equal(status, 200);
+  assert.deepEqual(json.intent, RESERVOIR_INTENT);
+  assert.equal(json.model, "claude-opus-4-8");
+  // Structured outputs + pinned prompt actually sent.
+  const params = llm.calls[0];
+  assert.equal(params.output_config.format.schema, INTENT_SCHEMA);
+  assert.match(params.system[0].text, /never invent places/);
+  const userMsg = JSON.parse(params.messages[0].content);
+  assert.deepEqual(userMsg.user_location, [-73.955, 40.785]);
+});
+
+test("empty utterance is a 400 without calling the LLM", async () => {
+  const llm = stubLlm();
+  const { status } = await handleNlRoute({ utterance: "   " }, llm);
+  assert.equal(status, 400);
+  assert.equal(llm.calls.length, 0);
+});
+
+test("oversized utterance is truncated to 500 chars", async () => {
+  const llm = stubLlm();
+  await handleNlRoute({ utterance: "x".repeat(2000) }, llm);
+  const sent = JSON.parse(llm.calls[0].messages[0].content).utterance;
+  assert.equal(sent.length, 500);
+});
+
+test("malformed near is passed as null", async () => {
+  const llm = stubLlm();
+  await handleNlRoute({ utterance: "walk", near: ["a", "b"] }, llm);
+  assert.equal(JSON.parse(llm.calls[0].messages[0].content).user_location, null);
+});
+
+test("refusal stop reason is a 502, not parsed", async () => {
+  const llm = stubLlm({ stopReason: "refusal", text: "" });
+  const { status, json } = await handleNlRoute({ utterance: "walk" }, llm);
+  assert.equal(status, 502);
+  assert.equal(json.error, "llm_failed");
+});
+
+test("LLM transport error is a 502", async () => {
+  const llm = {
+    messages: {
+      create: async () => {
+        throw new Error("overloaded");
+      },
+    },
+  };
+  const { status, json } = await handleNlRoute({ utterance: "walk" }, llm);
+  assert.equal(status, 502);
+  assert.match(json.message, /overloaded/);
+});

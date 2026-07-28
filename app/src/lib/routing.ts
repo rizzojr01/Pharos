@@ -5,12 +5,15 @@
  * ordered fallback chain so that one dead public server doesn't block the
  * whole pipeline.
  *
- * Pedestrian routing goes to our self-hosted OSRM first (stock foot profile
- * with `weight_name = 'distance'` — see osrm/README.md). The public FOSSGIS
- * profile penalizes unpaved surfaces, which steered routes off paths like
- * Central Park's reservoir running track even when they were shorter AND
- * faster; ours returns the shortest mapped footpath. FOSSGIS + Valhalla
- * remain as fallbacks so a dead Fly machine doesn't break the app.
+ * Pedestrian routing goes EXCLUSIVELY to our self-hosted OSRM (stock foot
+ * profile with `weight_name = 'distance'` — see osrm/README.md). The
+ * public FOSSGIS profile penalizes unpaved surfaces, which steered routes
+ * off paths like Central Park's reservoir running track even when they
+ * were shorter AND faster; ours returns the shortest mapped footpath.
+ * There is deliberately NO public-server fallback for walking routes: a
+ * fallback would silently swap the cost function that planned the route.
+ * Outside the NYC extract, or with the Fly machine down, planning fails
+ * with a clear error instead.
  *
  * All endpoints return `Access-Control-Allow-Origin: *`, so we can call
  * them directly from the (WKWebView) browser context.
@@ -61,24 +64,23 @@ const OSRM_FOOT_PHAROS =
 const OSRM_FOOT_SMOOTH =
   (typeof process !== "undefined" && process.env?.OSRM_FOOT_SMOOTH_URL) ||
   "https://pharos-osrm.fly.dev/smooth/route/v1/foot";
-const OSRM_FOOT = "https://routing.openstreetmap.de/routed-foot/route/v1/foot";
 const OSRM_BIKE = "https://routing.openstreetmap.de/routed-bike/route/v1/bike";
 const OSRM_CAR = "https://router.project-osrm.org/route/v1/driving";
 const VALHALLA = "https://valhalla1.openstreetmap.de/route";
 
 const PROFILES: Record<Profile, Endpoint[]> = {
   auto: [{ kind: "osrm", url: OSRM_CAR }],
-  pedestrian: [
-    { kind: "osrm", url: OSRM_FOOT_PHAROS },
-    { kind: "osrm", url: OSRM_FOOT },
-    { kind: "valhalla", url: VALHALLA, costing: "pedestrian" },
-  ],
+  // Pedestrian routing is DELIBERATELY pharos-osrm only. The public
+  // FOSSGIS profile has different routing semantics (it penalizes
+  // unpaved surfaces, steering routes off park paths) — the entire
+  // reason the self-hosted server exists. A silent fallback would
+  // quietly change which cost function planned the route, which is
+  // worse than a clean "outside coverage / server unreachable" error.
+  pedestrian: [{ kind: "osrm", url: OSRM_FOOT_PHAROS }],
   "pedestrian-smooth": [
     { kind: "osrm", url: OSRM_FOOT_SMOOTH, pickSmoothest: true },
-    // graceful degradation: an ordinary walking route beats no route
+    // graceful degradation: same server, our distance-true profile
     { kind: "osrm", url: OSRM_FOOT_PHAROS },
-    { kind: "osrm", url: OSRM_FOOT },
-    { kind: "valhalla", url: VALHALLA, costing: "pedestrian" },
   ],
   bicycle: [
     { kind: "osrm", url: OSRM_BIKE },
@@ -97,10 +99,18 @@ export interface RouteResult {
 
 class RoutingError extends Error {
   public readonly underlying?: unknown;
-  constructor(message: string, underlying?: unknown) {
+  /** True when the request was answerable but lies outside the routing
+   *  graph's coverage (vs. a server/network failure). */
+  public readonly outsideCoverage: boolean;
+  constructor(
+    message: string,
+    underlying?: unknown,
+    outsideCoverage = false,
+  ) {
     super(message);
     this.name = "RoutingError";
     this.underlying = underlying;
+    this.outsideCoverage = outsideCoverage;
   }
 }
 
@@ -181,15 +191,28 @@ export function pickSmoothestRoute(
   return best < 0 ? 0 : best;
 }
 
+/** OSRM route URL for an ordered coordinate list (start, ...vias, end).
+ *  OSRM rejects `alternatives` with more than 2 waypoints, so the
+ *  smoothest-candidate request is only made on plain start->end routes;
+ *  via routes still run on the turn-penalized graph, they just take its
+ *  single best route. Exported for tests. */
+export function buildOsrmUrl(
+  endpoint: OsrmEndpoint,
+  coords: readonly LonLat[],
+): string {
+  const locs = coords.map(([lon, lat]) => `${lon},${lat}`).join(";");
+  const alt =
+    endpoint.pickSmoothest && coords.length === 2 ? `&alternatives=3` : "";
+  return `${endpoint.url}/${locs}?overview=full&geometries=geojson${alt}`;
+}
+
 async function fetchOsrm(
   endpoint: OsrmEndpoint,
   start: LonLat,
   end: LonLat,
+  vias: readonly LonLat[] = [],
 ): Promise<RouteResult> {
-  const url =
-    `${endpoint.url}/${start[0]},${start[1]};${end[0]},${end[1]}` +
-    `?overview=full&geometries=geojson` +
-    (endpoint.pickSmoothest ? `&alternatives=3` : "");
+  const url = buildOsrmUrl(endpoint, [start, ...vias, end]);
   const resp = await fetchWithTimeout(url);
   if (!resp.ok) {
     throw new RoutingError(`OSRM HTTP ${resp.status}`);
@@ -197,6 +220,22 @@ async function fetchOsrm(
   const data = await resp.json();
   if (data.code !== "Ok" || !data.routes?.length) {
     throw new RoutingError(`OSRM error: ${data.message ?? data.code}`);
+  }
+  // Coverage guard: a regional OSRM (our NYC-extract server) happily
+  // snaps out-of-coverage waypoints to the nearest edge of its graph --
+  // miles away -- and "succeeds" with a garbage route (a 0-beacon trip
+  // pointing at the graph boundary). waypoints[].distance is meters
+  // from each input point to its snap.
+  const MAX_SNAP_M = 500;
+  const badSnap = (data.waypoints as Array<{ distance?: number }> | undefined)?.find(
+    (w) => typeof w.distance === "number" && w.distance > MAX_SNAP_M,
+  );
+  if (badSnap) {
+    throw new RoutingError(
+      "This area is outside Pharos's map coverage (New York City).",
+      undefined,
+      true,
+    );
   }
   const all: LonLat[][] = data.routes.map((r: any) =>
     (r.geometry.coordinates as number[][]).map((c) => [c[0], c[1]] as LonLat),
@@ -248,12 +287,10 @@ async function fetchValhalla(
   endpoint: ValhallaEndpoint,
   start: LonLat,
   end: LonLat,
+  vias: readonly LonLat[] = [],
 ): Promise<RouteResult> {
   const body = JSON.stringify({
-    locations: [
-      { lon: start[0], lat: start[1] },
-      { lon: end[0], lat: end[1] },
-    ],
+    locations: [start, ...vias, end].map(([lon, lat]) => ({ lon, lat })),
     costing: endpoint.costing,
   });
   const resp = await fetchWithTimeout(endpoint.url, {
@@ -295,16 +332,23 @@ export async function fetchRoute(
   start: LonLat,
   end: LonLat,
   profile: Profile = "pedestrian",
+  /** Ordered intermediate waypoints. Required for loop routes (OSRM
+   *  collapses start == end to a zero-length route without at least one
+   *  via forcing it away from the trivial answer). */
+  vias: readonly LonLat[] = [],
 ): Promise<RouteResult> {
   const chain = PROFILES[profile];
   let lastErr: unknown;
   for (const endpoint of chain) {
     try {
       if (endpoint.kind === "osrm") {
-        return await fetchOsrm(endpoint, start, end);
+        return await fetchOsrm(endpoint, start, end, vias);
       }
-      return await fetchValhalla(endpoint, start, end);
+      return await fetchValhalla(endpoint, start, end, vias);
     } catch (err) {
+      // Outside-coverage is a property of the request, not the endpoint;
+      // surface it directly instead of masking it as a backend failure.
+      if (err instanceof RoutingError && err.outsideCoverage) throw err;
       lastErr = err;
     }
   }
@@ -321,10 +365,45 @@ export async function fetchRoute(
 export interface GeocodeResult {
   display: string;
   position: LonLat;
+  /** OSM object kind, when Nominatim reported it. */
+  osmType?: "node" | "way" | "relation";
+  osmId?: number;
+  /** Full feature geometry (GeoJSON), present when `polygon` was requested
+   *  and Nominatim had one. Used to derive loop via-waypoints. */
+  geometry?: { type: string; coordinates: unknown };
 }
 
-export async function geocode(query: string): Promise<GeocodeResult[]> {
-  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(query)}`;
+export interface GeocodeOptions {
+  /** Soft-bias results toward this location (Nominatim viewbox, unbounded). */
+  near?: LonLat;
+  /** Half-size of the bias box, default 5 km. */
+  radiusKm?: number;
+  /** Restrict results to the viewbox instead of merely preferring it
+   *  (bounded=1). Rescues locally-mapped names that global ranking
+   *  buries under same-named places elsewhere. */
+  bounded?: boolean;
+  /** Request the feature's GeoJSON geometry (polygon_geojson=1). */
+  polygon?: boolean;
+  limit?: number;
+}
+
+export async function geocode(
+  query: string,
+  opts: GeocodeOptions = {},
+): Promise<GeocodeResult[]> {
+  let url =
+    `https://nominatim.openstreetmap.org/search?format=json` +
+    `&limit=${opts.limit ?? 5}&q=${encodeURIComponent(query)}`;
+  if (opts.near) {
+    const dDeg = (opts.radiusKm ?? 5) / 111; // ~111 km per degree
+    const [lon, lat] = opts.near;
+    // viewbox = x1,y1,x2,y2 (lon,lat corners); bounded=0 is a soft bias,
+    // bounded=1 a hard restriction.
+    url +=
+      `&viewbox=${lon - dDeg},${lat + dDeg},${lon + dDeg},${lat - dDeg}` +
+      `&bounded=${opts.bounded ? 1 : 0}`;
+  }
+  if (opts.polygon) url += `&polygon_geojson=1`;
   const resp = await fetchWithTimeout(url, {
     headers: { Accept: "application/json" },
   });
@@ -335,9 +414,17 @@ export async function geocode(query: string): Promise<GeocodeResult[]> {
     display_name: string;
     lon: string;
     lat: string;
+    osm_type?: string;
+    osm_id?: number;
+    geojson?: { type: string; coordinates: unknown };
   }>;
   return arr.map((r) => ({
     display: r.display_name,
     position: [parseFloat(r.lon), parseFloat(r.lat)] as LonLat,
+    ...(r.osm_type === "node" || r.osm_type === "way" || r.osm_type === "relation"
+      ? { osmType: r.osm_type }
+      : {}),
+    ...(typeof r.osm_id === "number" ? { osmId: r.osm_id } : {}),
+    ...(r.geojson ? { geometry: r.geojson } : {}),
   }));
 }

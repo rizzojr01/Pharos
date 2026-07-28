@@ -21,6 +21,12 @@ export interface Trip {
   end: LonLat;
   startLabel?: string;
   endLabel?: string;
+  /** Ordered intermediate waypoints the route was requested through
+   *  (natural-language loop/via plans). Absent on plain start->end trips;
+   *  route.coords always carries the full resulting polyline either way. */
+  waypoints?: LonLat[];
+  /** True when the trip was planned as a loop (end == start). */
+  roundtrip?: boolean;
   driftBudgetFt: number;
   route: RouteResult;
   tune: TuneResult;

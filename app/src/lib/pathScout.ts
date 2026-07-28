@@ -17,7 +17,7 @@
  * on anything that isn't iOS-with-the-model-bundled, so callers can
  * unconditionally hide the UI when `isAvailable()` returns false.
  */
-import { registerPlugin } from "@capacitor/core";
+import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
 /** Inference engines the native plugin can run the same model through. */
 export type PathScoutEngine = "coreml" | "onnx";
@@ -36,6 +36,19 @@ export interface PathScoutPlugin {
   start(): Promise<void>;
   stop(): Promise<void>;
   scan(opts?: { preview?: boolean; engine?: PathScoutEngine }): Promise<ScanResult>;
+  // Scene description (SmolVLM2 via MLX) — same plugin, separate model.
+  // Wrappers live in lib/sceneDescribe.ts.
+  describeAvailability(): Promise<{
+    available: boolean;
+    downloaded: boolean;
+    memoryOK: boolean;
+  }>;
+  downloadDescriberModel(): Promise<{ downloaded: boolean }>;
+  describeScene(): Promise<{ description: string; latencyMs: number }>;
+  addListener(
+    event: "describerDownloadProgress",
+    cb: (data: { progress: number }) => void,
+  ): Promise<PluginListenerHandle>;
 }
 
 export interface ScanResult {
@@ -72,7 +85,9 @@ export interface ScanResult {
 
 // The Capacitor proxy works fine even when the native side is absent;
 // every method call will reject, which we catch in `safeIsAvailable`.
-const Native = registerPlugin<PathScoutPlugin>("PathScout");
+// Exported for lib/sceneDescribe.ts — same native plugin, second model;
+// registering the plugin twice would shadow the listener registry.
+export const Native = registerPlugin<PathScoutPlugin>("PathScout");
 
 export async function safeIsAvailable(): Promise<boolean> {
   try {

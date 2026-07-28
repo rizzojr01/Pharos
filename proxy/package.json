@@ -1,0 +1,13 @@
+{
+  "name": "pharos-nl",
+  "private": true,
+  "type": "module",
+  "description": "Claude proxy for Pharos natural-language route parsing (holds ANTHROPIC_API_KEY server-side)",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.70.0"
+  }
+}

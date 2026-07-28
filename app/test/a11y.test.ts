@@ -4,6 +4,7 @@ import {
   isSpeechEnabled,
   liveAnnouncement,
   setSpeechEnabled,
+  waitForSpeechEnd,
 } from "../src/lib/a11y";
 
 afterEach(() => {
@@ -32,5 +33,13 @@ describe("read-aloud toggle", () => {
     await Promise.resolve(); // flush the queueMicrotask that sets the message
     expect(latest).toBe("off route");
     unsub();
+  });
+});
+
+describe("waitForSpeechEnd", () => {
+  it("resolves immediately when speechSynthesis is unavailable (node/tests)", async () => {
+    const t0 = Date.now();
+    await waitForSpeechEnd(5_000);
+    expect(Date.now() - t0).toBeLessThan(100);
   });
 });

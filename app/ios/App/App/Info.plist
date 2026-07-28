@@ -51,5 +51,11 @@
 	<string>Pharos uses the compass to pan audio toward the next beacon.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Pharos uses the camera only while Path Scout is on, to detect sidewalks and curbs in front of you.</string>
+	<key>ARCoreAPIKey</key>
+	<string></string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Pharos uses the microphone so you can speak the walk you want to plan.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Pharos converts your spoken route request into text on this device.</string>
 </dict>
 </plist>
