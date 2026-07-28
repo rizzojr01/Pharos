@@ -218,53 +218,117 @@ interface ProjectionResult {
   segmentIdx: number;
 }
 
+/** Offsets within this of the true minimum count as "equally near" for the
+ *  continuity tie-break below. Big enough to cover GPS jitter between two
+ *  copies of the same pavement, small enough that a genuinely nearer
+ *  parallel path still wins outright. */
+const CONTINUITY_TOLERANCE_FT = 25;
+
 /**
  * Project a point onto a polyline using a local equirectangular
  * approximation (accurate to <1% over distances of a few km, plenty for
  * pedestrian-scale routes).
+ *
+ * `preferAlongFt` (the caller's last known along-route position) breaks
+ * ties on routes that traverse the same pavement twice — out-and-back
+ * legs, the shared spine of a multi-stop roundtrip. There the outbound
+ * and return copies of a point have identical perpendicular offsets, and
+ * without a prior the first (outbound) copy always won: a user walking
+ * the return leg appeared to move *backwards* through the outbound leg,
+ * which misfired backtrack detection, muted return-leg crossing warnings,
+ * and fought the missed-beacon heal.
+ *
+ * Among segments whose offset is within CONTINUITY_TOLERANCE_FT of the
+ * minimum, candidates are ranked by along-route displacement from the
+ * prior with backward displacement penalized 4x. Position continuity
+ * alone cannot resolve the turnaround of a fold — "walking the return
+ * copy" and "backtracking the outbound copy" are the same motion — but
+ * routes expect forward progress: right past the apex the return copy is
+ * a few feet *forward* while the outbound copy is a few feet backward,
+ * so the penalty latches the projection onto the return leg within a
+ * fix or two. A genuine mid-route backtrack still resolves to the
+ * outbound copy, because there the return copy is hundreds of feet
+ * forward and loses even against the 4x-penalized backward step.
  */
+const BACKWARD_DELTA_PENALTY = 4;
+
 export function projectPointOntoPolylineFt(
   point: LonLat,
   coords: readonly LonLat[],
   cumulative: readonly number[],
+  preferAlongFt: number | null = null,
 ): ProjectionResult {
   let bestOff = Infinity;
   let bestAlong = 0;
   let bestFoot: LonLat = coords[0];
   let bestSeg = 0;
+  // Best among the near-tie candidates, ranked by |along - preferAlongFt|.
+  let prefDelta = Infinity;
+  let prefAlong = 0;
+  let prefFoot: LonLat = coords[0];
+  let prefSeg = 0;
+  let prefOff = Infinity;
 
-  for (let i = 0; i < coords.length - 1; i++) {
-    const a = coords[i];
-    const b = coords[i + 1];
-    const segLen = cumulative[i + 1] - cumulative[i];
-    if (segLen === 0) continue;
+  const passes = preferAlongFt == null ? 1 : 2;
+  for (let pass = 0; pass < passes; pass++) {
+    // Pass 0 finds the true minimum offset; pass 1 re-walks the segments
+    // and picks, among those within tolerance of it, the one closest to
+    // the caller's prior along-route position.
+    const cutoff = pass === 0 ? Infinity : bestOff + CONTINUITY_TOLERANCE_FT;
+    for (let i = 0; i < coords.length - 1; i++) {
+      const a = coords[i];
+      const b = coords[i + 1];
+      const segLen = cumulative[i + 1] - cumulative[i];
+      if (segLen === 0) continue;
 
-    // Local equirectangular feet, origin at `a`.
-    const lat0 = (a[1] * Math.PI) / 180;
-    const cos0 = Math.cos(lat0);
-    const ftPerDegLon = FT_PER_DEG * cos0;
+      // Local equirectangular feet, origin at `a`.
+      const lat0 = (a[1] * Math.PI) / 180;
+      const cos0 = Math.cos(lat0);
+      const ftPerDegLon = FT_PER_DEG * cos0;
 
-    const bx = (b[0] - a[0]) * ftPerDegLon;
-    const by = (b[1] - a[1]) * FT_PER_DEG;
-    const px = (point[0] - a[0]) * ftPerDegLon;
-    const py = (point[1] - a[1]) * FT_PER_DEG;
+      const bx = (b[0] - a[0]) * ftPerDegLon;
+      const by = (b[1] - a[1]) * FT_PER_DEG;
+      const px = (point[0] - a[0]) * ftPerDegLon;
+      const py = (point[1] - a[1]) * FT_PER_DEG;
 
-    const segLenSq = bx * bx + by * by;
-    let t = segLenSq > 0 ? (px * bx + py * by) / segLenSq : 0;
-    t = Math.max(0, Math.min(1, t));
+      const segLenSq = bx * bx + by * by;
+      let t = segLenSq > 0 ? (px * bx + py * by) / segLenSq : 0;
+      t = Math.max(0, Math.min(1, t));
 
-    const fx = bx * t;
-    const fy = by * t;
-    const off = Math.hypot(px - fx, py - fy);
+      const fx = bx * t;
+      const fy = by * t;
+      const off = Math.hypot(px - fx, py - fy);
 
-    if (off < bestOff) {
-      bestOff = off;
-      bestAlong = cumulative[i] + segLen * t;
-      bestFoot = [a[0] + fx / ftPerDegLon, a[1] + fy / FT_PER_DEG];
-      bestSeg = i;
+      if (pass === 0) {
+        if (off < bestOff) {
+          bestOff = off;
+          bestAlong = cumulative[i] + segLen * t;
+          bestFoot = [a[0] + fx / ftPerDegLon, a[1] + fy / FT_PER_DEG];
+          bestSeg = i;
+        }
+      } else if (off <= cutoff) {
+        const along = cumulative[i] + segLen * t;
+        const d = along - (preferAlongFt as number);
+        const delta = d >= 0 ? d : -d * BACKWARD_DELTA_PENALTY;
+        if (delta < prefDelta) {
+          prefDelta = delta;
+          prefAlong = along;
+          prefFoot = [a[0] + fx / ftPerDegLon, a[1] + fy / FT_PER_DEG];
+          prefSeg = i;
+          prefOff = off;
+        }
+      }
     }
   }
 
+  if (preferAlongFt != null && prefDelta < Infinity) {
+    return {
+      foot: prefFoot,
+      distanceAlongRouteFt: prefAlong,
+      offRouteFt: prefOff,
+      segmentIdx: prefSeg,
+    };
+  }
   return {
     foot: bestFoot,
     distanceAlongRouteFt: bestAlong,
