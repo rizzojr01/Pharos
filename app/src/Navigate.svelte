@@ -246,6 +246,12 @@
   // snap-back is gated on regressing well behind this, so lateral GPS jitter
   // between dense beacons never reverts the target during a transition.
   let maxAlongFt = 0;
+  // Last on-route projected along-route position, fed back into the next
+  // projection as its continuity prior. On routes that reuse pavement
+  // (out-and-back legs, roundtrip spines) the outbound and return copies of
+  // a point project equally well; the prior makes the projection follow the
+  // leg the user is actually walking instead of always the outbound copy.
+  let lastProjAlongFt: number | null = null;
   // Along-route distance at which we last *spoke* a beacon count. Gates the
   // verbal "Beacon N of M" so densely-spaced beacons don't barrage the user
   // (see MIN_BEACON_ANNOUNCE_GAP_FT). -Infinity so the first beacon always speaks.
@@ -368,6 +374,7 @@
     beaconIdx = 0;
     startSynced = false;
     maxAlongFt = 0;
+    lastProjAlongFt = null;
     lastBeaconAnnounceAlongFt = -Infinity;
   });
 
@@ -619,8 +626,11 @@
     // raw-vs-route safety checks (crossings, off-route, backtrack)
     // further down -- those need the *raw* offset, not the snapped one,
     // or off-route detection would silently never fire under snap.
+    // Continuity prior: last on-route projection, or the current target
+    // beacon's along-position before we have one (fresh trip / resume).
+    const prior = lastProjAlongFt ?? beaconAlongFts[beaconIdx] ?? null;
     const proj = routeCumFt.length
-      ? projectPointOntoPolylineFt(pos, trip.route.coords, routeCumFt)
+      ? projectPointOntoPolylineFt(pos, trip.route.coords, routeCumFt, prior)
       : null;
 
     // Effective navigation position: raw GPS in good conditions, blended
@@ -658,6 +668,10 @@
     // jitter.
     if (proj && proj.offRouteFt <= SNAP_MAX_OFFROUTE_FT) {
       maxAlongFt = Math.max(maxAlongFt, proj.distanceAlongRouteFt);
+      // Only on-route fixes update the continuity prior: a far-off-route
+      // projection is a guess, and dragging the prior with it could latch
+      // onto the wrong pavement copy when the user rejoins the route.
+      lastProjAlongFt = proj.distanceAlongRouteFt;
     }
 
     checkCrossings(proj);
