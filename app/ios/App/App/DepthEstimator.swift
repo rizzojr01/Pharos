@@ -68,10 +68,11 @@ struct DepthMap {
 
 final class DepthEstimator {
     /// The exported .mlpackage trees are hosted in the app repo itself
-    /// (models/depth/, ~35 MB total) and served via raw.githubusercontent.
-    /// manifest.json lists per-variant files + sizes, written by
-    /// convert_depth_to_coreml.py's staging step.
-    static let hostBase = "https://raw.githubusercontent.com/arikanev/Pharos/main/models/depth/"
+    /// (models/depth/, ~35 MB total) and served via raw.githubusercontent,
+    /// pinned to the commit that added them (immutable; survives branch
+    /// deletion once merged). Re-exporting the models means committing them
+    /// and updating this SHA. manifest.json lists per-variant files + sizes.
+    static let hostBase = "https://raw.githubusercontent.com/arikanev/Pharos/68da20c4/models/depth/"
 
     /// Model input/output side (export fixed at 768).
     static let modelSide = 768
