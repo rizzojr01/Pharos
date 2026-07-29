@@ -72,7 +72,12 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "scan",        returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "describeAvailability",   returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "downloadDescriberModel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setDescriberModel",      returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "describeScene",          returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "depthAvailability",      returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "downloadDepthModel",     returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setDepthEnabled",        returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "deleteDepthModel",       returnType: CAPPluginReturnPromise),
     ]
 
     private let scanner = PathScoutScanner()
@@ -86,7 +91,87 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         ) { [weak self] _ in
             guard let self = self else { return }
             Task { await self.describer.unload() }
+            // Depth reloads lazily on the next enabled scan; cheap to drop.
+            self.scanner.depthEstimator.unload()
         }
+    }
+
+    // MARK: Depth (YOLO26-depth + LiDAR)
+
+    @objc func depthAvailability(_ call: CAPPluginCall) {
+        call.resolve([
+            "supported": true,
+            "lidar": GeoFixTracker.shared.lidarDepthAvailable,
+            "downloaded": [
+                "nano": DepthEstimator.isDownloaded(.nano),
+                "small": DepthEstimator.isDownloaded(.small),
+            ],
+            "variant": scanner.depthEstimator.currentVariant?.rawValue ?? "",
+        ])
+    }
+
+    @objc func downloadDepthModel(_ call: CAPPluginCall) {
+        guard let variant = DepthModelVariant(rawValue: call.getString("variant") ?? "") else {
+            call.reject("variant must be \"nano\" or \"small\"")
+            return
+        }
+        call.keepAlive = true
+        let estimator = scanner.depthEstimator
+        Task { [weak self] in
+            do {
+                try await estimator.download(variant) { [weak self] f in
+                    self?.notifyListeners("depthDownloadProgress", data: [
+                        "variant": variant.rawValue,
+                        "progress": f,
+                    ])
+                }
+                call.resolve(["done": true])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+            if let call = call.callbackId, let bridge = self?.bridge {
+                bridge.releaseCall(withID: call)
+            }
+        }
+    }
+
+    /// Enable/disable depth: loads the chosen NN variant (eagerly, off the
+    /// scan path so the first depth scan isn't slow) and flips the LiDAR
+    /// frameSemantics on the shared AR session when it is running.
+    @objc func setDepthEnabled(_ call: CAPPluginCall) {
+        let enabled = call.getBool("enabled") ?? false
+        let estimator = scanner.depthEstimator
+        if !enabled {
+            estimator.unload()
+            GeoFixTracker.shared.wantSceneDepth = false
+            call.resolve(["enabled": false])
+            return
+        }
+        guard let variant = DepthModelVariant(rawValue: call.getString("variant") ?? "") else {
+            call.reject("variant must be \"nano\" or \"small\"")
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try estimator.load(variant)
+                GeoFixTracker.shared.wantSceneDepth = true
+                call.resolve(["enabled": true, "variant": variant.rawValue])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    @objc func deleteDepthModel(_ call: CAPPluginCall) {
+        guard let variant = DepthModelVariant(rawValue: call.getString("variant") ?? "") else {
+            call.reject("variant must be \"nano\" or \"small\"")
+            return
+        }
+        if scanner.depthEstimator.currentVariant == variant {
+            scanner.depthEstimator.unload()
+        }
+        DepthEstimator.delete(variant)
+        call.resolve()
     }
 
     @objc func isAvailable(_ call: CAPPluginCall) {
@@ -142,25 +227,58 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     // MARK: - Scene description (SmolVLM2 via MLX; see SceneDescriber.swift)
 
     @objc func describeAvailability(_ call: CAPPluginCall) {
-        call.resolve([
-            "available": true,  // iOS 16+ guaranteed by the deployment target
-            "downloaded": SceneDescriber.isDownloaded,
-            "memoryOK": SceneDescriber.memoryOK(),
-        ])
+        Task {
+            let active = await describer.activeKind
+            var models: [String: Any] = [:]
+            for kind in DescriberModelKind.allCases {
+                models[kind.rawValue] = [
+                    "downloaded": SceneDescriber.isDownloaded(kind),
+                    "memoryOK": SceneDescriber.memoryOK(kind),
+                    "sizeLabel": kind.spec.sizeLabel,
+                ]
+            }
+            call.resolve([
+                "available": true,  // iOS 17+ guaranteed by the deployment target
+                "active": active.rawValue,
+                // Legacy shape (pre-multi-model callers): the ACTIVE model.
+                "downloaded": SceneDescriber.isDownloaded(active),
+                "memoryOK": SceneDescriber.memoryOK(active),
+                "models": models,
+            ])
+        }
     }
 
     @objc func downloadDescriberModel(_ call: CAPPluginCall) {
+        let kind = DescriberModelKind(rawValue: call.getString("model") ?? "")
         call.keepAlive = true
         Task {
             do {
-                try await describer.download { [weak self] frac in
+                let target: DescriberModelKind
+                if let kind {
+                    target = kind
+                } else {
+                    target = await describer.activeKind
+                }
+                try await describer.download(target) { [weak self] frac in
                     self?.notifyListeners(
-                        "describerDownloadProgress", data: ["progress": frac])
+                        "describerDownloadProgress",
+                        data: ["progress": frac, "model": target.rawValue])
                 }
                 call.resolve(["downloaded": true])
             } catch {
                 call.reject(error.localizedDescription)
             }
+        }
+    }
+
+    @objc func setDescriberModel(_ call: CAPPluginCall) {
+        guard let kind = DescriberModelKind(rawValue: call.getString("model") ?? "") else {
+            call.reject("model must be \"smolvlm2\" or \"fastvlm05b\"")
+            return
+        }
+        Task {
+            await describer.setModel(kind)
+            call.resolve(["active": kind.rawValue])
         }
     }
 
@@ -173,8 +291,8 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         Task {
             defer { scanner.describeInFlight = false }
             do {
-                let (text, ms) = try await describer.describe(frame)
-                call.resolve(["description": text, "latencyMs": ms])
+                let (text, ms, model) = try await describer.describe(frame)
+                call.resolve(["description": text, "latencyMs": ms, "model": model])
             } catch {
                 call.reject(error.localizedDescription)
             }
@@ -195,7 +313,11 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             external = frame
         }
-        scanner.scanOnce(engine: engine, externalFrame: external) { result in
+        scanner.scanOnce(
+            engine: engine,
+            externalFrame: external,
+            depth: call.getBool("depth") ?? false
+        ) { result in
             switch result {
             case .success(let dict): call.resolve(dict)
             case .failure(let err):  call.reject(err.localizedDescription)
@@ -407,6 +529,15 @@ final class PathScoutScanner: NSObject {
     /// spoken description must not be talked over by guidance.
     var describeInFlight = false
 
+    /// Metric depth companion (YOLO26-depth via Core ML), loaded only while
+    /// the depth setting is on. Inference runs inline in buildGuidance on
+    /// inferenceQueue, on the same pixel buffer as the segmentation scan.
+    let depthEstimator = DepthEstimator()
+    /// Whether THIS scan should run NN depth (guidance scans yes, 300 ms
+    /// preview polls no — see the `depth` scan option). Written on
+    /// inferenceQueue right before buildGuidance; scans are serialized.
+    var depthRequested = false
+
     private func setupSession(completion: @escaping (Error?) -> Void) {
         if session != nil { completion(nil); return }   // already running
         let session = AVCaptureSession()
@@ -460,6 +591,7 @@ final class PathScoutScanner: NSObject {
     /// by the GeoFix ARSession instead of this scanner's own capture.
     func scanOnce(engine: PathScoutEngine,
                   externalFrame: CVPixelBuffer? = nil,
+                  depth: Bool = false,
                   completion: @escaping (Result<[String: Any], Error>) -> Void) {
         // Empty guidance is silently ignored by the JS loop, so a scan that
         // lands mid-description degrades to a no-op instead of competing
@@ -492,6 +624,7 @@ final class PathScoutScanner: NSObject {
 
         inferenceQueue.async { [weak self] in
             guard let self = self else { return }
+            self.depthRequested = depth
             switch resolved {
             case .coreml: self.scanCoreML(pixelBuffer: pixelBuffer, completion: completion)
             case .onnx:   self.scanONNX(pixelBuffer: pixelBuffer, completion: completion)
@@ -731,13 +864,40 @@ final class PathScoutScanner: NSObject {
         let curbDownPresent = perClassCount[0] > 0
         let curbUpPresent   = perClassCount[1] > 0
 
-        // 7) Estimate distance to nearest curb (very rough; see header).
-        let curbDownDistFt = curbDownInFan ? estimateForwardDistanceFt(of: classMaskUnion[0],
-                                                                       size: Self.maskProtoSize) : nil
-        let curbUpDistFt   = curbUpInFan   ? estimateForwardDistanceFt(of: classMaskUnion[1],
-                                                                       size: Self.maskProtoSize) : nil
+        // 7) Depth source for this scan: LiDAR (shared AR session, free) >
+        //    NN (YOLO26-depth on the same frame) > none. With no sampler the
+        //    curb distances fall back to the crude pinhole estimate — exactly
+        //    the pre-depth behavior.
+        var depthSource = "none"
+        var depthLatencyMs: Double? = nil
+        var sampler: ((Int, Int) -> Float?)? = nil
+        if GeoFixTracker.shared.lidarDepthAvailable,
+           let pd = GeoFixTracker.shared.latestPortraitDepth() {
+            depthSource = "lidar"
+            sampler = Self.makeLidarSampler(pd, pixelBuffer: pixelBuffer)
+        } else if depthRequested, let map = depthEstimator.estimateDepth(pixelBuffer) {
+            depthSource = "nn"
+            depthLatencyMs = map.latencyMs
+            sampler = Self.makeNnSampler(map)
+        }
 
-        // 8) Combine everything into a single human sentence.
+        // 8) Distances. Curb: median depth over curb-mask pixels in the fan
+        //    (thin band -> median is the curb line). Obstacle: whatever in
+        //    the center fan is NOT sidewalk; median of the nearest quartile
+        //    tracks the closest surface while rejecting speckle.
+        let curbDownDistFt = curbDownInFan
+            ? (maskDepthFt(mask: classMaskUnion[0], sampler: sampler, invert: false)
+                ?? estimateForwardDistanceFt(of: classMaskUnion[0], size: Self.maskProtoSize))
+            : nil
+        let curbUpDistFt = curbUpInFan
+            ? (maskDepthFt(mask: classMaskUnion[1], sampler: sampler, invert: false)
+                ?? estimateForwardDistanceFt(of: classMaskUnion[1], size: Self.maskProtoSize))
+            : nil
+        let obstacleDistFt: Double? = openPath.intensity == "weak"
+            ? maskDepthFt(mask: classMaskUnion[3], sampler: sampler, invert: true)
+            : nil
+
+        // 9) Combine everything into a single human sentence.
         let guidance = composeGuidance(direction: openPath.direction,
                                        intensity: openPath.intensity,
                                        sidewalkArea: areaFraction[3],
@@ -745,7 +905,8 @@ final class PathScoutScanner: NSObject {
                                        curbDownInFan: curbDownInFan,
                                        curbUpInFan: curbUpInFan,
                                        curbDownDistFt: curbDownDistFt,
-                                       curbUpDistFt: curbUpDistFt)
+                                       curbUpDistFt: curbUpDistFt,
+                                       obstacleDistFt: obstacleDistFt)
 
         var dict: [String: Any] = [
             "guidance":        guidance,
@@ -759,6 +920,10 @@ final class PathScoutScanner: NSObject {
             "curbUpDistFt":    curbUpDistFt as Any,
             "curbDownPresent": curbDownPresent,
             "curbUpPresent":   curbUpPresent,
+            "obstacleDistFt":  obstacleDistFt as Any,
+            "depthSource":     depthSource,            // "lidar" | "nn" | "none"
+            "depthLatencyMs":  depthLatencyMs as Any,
+            "depthModel":      depthEstimator.currentVariant?.rawValue ?? "",
         ]
 
         // Debug overlay: only composited when explicitly requested, since it
@@ -1038,6 +1203,104 @@ final class PathScoutScanner: NSObject {
         return max(2.0, min(30.0, dist))
     }
 
+    // ---- Depth sampling (LiDAR / NN) -------------------------------------
+
+    /// Assumed phone height for the slant correction: depth is
+    /// line-of-sight; horizontal distance = sqrt(d^2 - h^2).
+    private static let phoneHeightM: Float = 1.2
+    private static let mToFt = 3.28084
+
+    /// Mask-space (x, y in 160x160) -> meters for the NN depth map. Both
+    /// segmentation and the depth model letterbox the same portrait buffer
+    /// via Vision .scaleFit, so normalized square coordinates are shared:
+    /// pure scaling, no geometry.
+    private static func makeNnSampler(_ map: DepthMap) -> (Int, Int) -> Float? {
+        let scale = Float(map.side) / Float(maskProtoSize)
+        return { mx, my in
+            let dx = min(map.side - 1, Int((Float(mx) + 0.5) * scale))
+            let dy = min(map.side - 1, Int((Float(my) + 0.5) * scale))
+            let v = map.values[dy * map.side + dx]
+            return (v >= DepthEstimator.minValidM && v <= DepthEstimator.maxValidM) ? v : nil
+        }
+    }
+
+    /// Mask-space -> meters for LiDAR depth. The depth map is the raw
+    /// portrait frame (NOT letterboxed), so mask coordinates un-letterbox
+    /// first: for a 3:4 portrait frame fit into the square, content spans
+    /// the middle `aspect` of the width, full height. Confidence below
+    /// medium is invalid.
+    private static func makeLidarSampler(
+        _ pd: PortraitDepth, pixelBuffer: CVPixelBuffer
+    ) -> (Int, Int) -> Float? {
+        let frameW = Float(CVPixelBufferGetWidth(pixelBuffer))
+        let frameH = Float(CVPixelBufferGetHeight(pixelBuffer))
+        let aspect = min(1, frameW / frameH)     // portrait: < 1
+        let padX = (1 - aspect) / 2
+        return { mx, my in
+            let u = (Float(mx) + 0.5) / Float(maskProtoSize)
+            let v = (Float(my) + 0.5) / Float(maskProtoSize)
+            let ux = (u - padX) / aspect
+            guard ux >= 0, ux < 1 else { return nil }   // letterbox bar
+            let dx = min(pd.width - 1, Int(ux * Float(pd.width)))
+            let dy = min(pd.height - 1, Int(v * Float(pd.height)))
+            let idx = dy * pd.width + dx
+            if let conf = pd.confidence, conf[idx] < 1 { return nil } // < medium
+            let d = pd.depth[idx]
+            return (d >= DepthEstimator.minValidM && d <= DepthEstimator.maxValidM) ? d : nil
+        }
+    }
+
+    /// Distance (ft, slant-corrected) to a mask region inside the fan
+    /// wedge. `invert: false` samples where the mask IS set (curb bands);
+    /// `invert: true` samples where it is NOT set (obstacle = non-sidewalk
+    /// in the fan) and uses the median of the nearest quartile so far
+    /// background mixed into "not sidewalk" doesn't inflate the estimate.
+    /// Returns nil without a sampler or with too few valid samples.
+    private func maskDepthFt(
+        mask: [UInt8], sampler: ((Int, Int) -> Float?)?, invert: Bool
+    ) -> Double? {
+        guard let sampler else { return nil }
+        let size = Self.maskProtoSize
+        let topY = size / 3
+        let xLo = (2 * size) / 7
+        let xHi = (5 * size) / 7
+        var samples: [Float] = []
+        var y = topY
+        while y < size {
+            let rb = y * size
+            var x = xLo
+            while x < xHi {
+                let inMask = mask[rb + x] != 0
+                if inMask != invert, let d = sampler(x, y) {
+                    samples.append(d)
+                }
+                x += 2
+            }
+            y += 2
+        }
+        let minSamples = invert ? 30 : 5
+        guard samples.count >= minSamples else { return nil }
+        samples.sort()
+        let d: Float
+        if invert {
+            let quartile = samples.prefix(max(1, samples.count / 4))
+            d = quartile[quartile.count / 2]
+        } else {
+            d = samples[samples.count / 2]
+        }
+        let horizontal = sqrtf(max(0, d * d - Self.phoneHeightM * Self.phoneHeightM))
+        return Double(horizontal) * Self.mToFt
+    }
+
+    /// Quantize a distance for speech: fine granularity near, coarse far,
+    /// omitted (nil) beyond usefulness/trustworthiness.
+    static func quantizeFeetForSpeech(_ ft: Double) -> Int? {
+        if ft > 60 { return nil }
+        if ft < 8 { return max(1, Int(ft.rounded())) }
+        if ft <= 20 { return Int((ft / 2).rounded()) * 2 }
+        return Int((ft / 5).rounded()) * 5
+    }
+
     // ---- Guidance composition -------------------------------------------
 
     private func composeGuidance(direction: String,
@@ -1047,7 +1310,8 @@ final class PathScoutScanner: NSObject {
                                  curbDownInFan: Bool,
                                  curbUpInFan: Bool,
                                  curbDownDistFt: Double?,
-                                 curbUpDistFt: Double?) -> String {
+                                 curbUpDistFt: Double?,
+                                 obstacleDistFt: Double? = nil) -> String {
 
         // Nothing recognisable in view at all.
         if sidewalkArea < 0.02 && roadArea < 0.02 && !curbDownInFan && !curbUpInFan {
@@ -1058,25 +1322,40 @@ final class PathScoutScanner: NSObject {
         // or trip if we let path guidance speak first.
         var parts: [String] = []
         if curbUpInFan, let d = curbUpDistFt {
-            parts.append("Curb up \(Int(d.rounded())) feet ahead, step up cautiously.")
+            if let q = Self.quantizeFeetForSpeech(d) {
+                parts.append("Curb up \(q) feet ahead, step up cautiously.")
+            } else {
+                parts.append("Curb up ahead, step up cautiously.")
+            }
         } else if curbDownInFan, let d = curbDownDistFt {
-            parts.append("Curb down \(Int(d.rounded())) feet ahead, step down cautiously.")
+            if let q = Self.quantizeFeetForSpeech(d) {
+                parts.append("Curb down \(q) feet ahead, step down cautiously.")
+            } else {
+                parts.append("Curb down ahead, step down cautiously.")
+            }
         }
+
+        // Obstacle distance clause, present only when a depth source gave a
+        // trustworthy estimate (see maskDepthFt); phrases degrade to the
+        // pre-depth wording without it.
+        let about = obstacleDistFt
+            .flatMap(Self.quantizeFeetForSpeech)
+            .map { ", about \($0) feet" } ?? ""
 
         // Path direction.
         switch (direction, intensity) {
         case ("center", "strong"):
             parts.append("Path is clear, continue straight.")
         case ("center", "weak"):
-            parts.append("Sidewalk narrow ahead, proceed with caution.")
+            parts.append("Sidewalk narrow ahead\(about), proceed with caution.")
         case ("left", "strong"):
             parts.append("Sidewalk continues to your left, turn left.")
         case ("left", "weak"):
-            parts.append("Obstacle ahead, move slightly to your left.")
+            parts.append("Obstacle ahead\(about), move slightly to your left.")
         case ("right", "strong"):
             parts.append("Sidewalk continues to your right, turn right.")
         case ("right", "weak"):
-            parts.append("Obstacle ahead, move slightly to your right.")
+            parts.append("Obstacle ahead\(about), move slightly to your right.")
         case (_, "none"):
             // Sidewalk visible but no clear gap. If road area is high,
             // the user is probably mid-street.

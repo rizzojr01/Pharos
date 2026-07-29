@@ -116,6 +116,17 @@ public class GeoFixPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
+/// Portrait-orientation LiDAR depth snapshot (see latestPortraitDepth).
+struct PortraitDepth {
+    /// Row-major, width x height, meters (line-of-sight).
+    let depth: [Float]
+    /// ARConfidenceLevel raw values (0 low / 1 medium / 2 high), same
+    /// layout as depth; nil when ARKit supplied no confidence map.
+    let confidence: [UInt8]?
+    let width: Int
+    let height: Int
+}
+
 // MARK: - Tracker (ARSession + GARSession)
 
 final class GeoFixTracker: NSObject, ARSessionDelegate {
@@ -140,10 +151,40 @@ final class GeoFixTracker: NSObject, ARSessionDelegate {
     // ARKit's pool; retaining more would starve it.
     private let frameLock = NSLock()
     private var latestPixelBuffer: CVPixelBuffer?
+    // LiDAR scene depth riding the same frames (nil on non-LiDAR devices
+    // or when wantSceneDepth is off). Same one-buffer retention rule.
+    private var latestDepthMap: CVPixelBuffer?
+    private var latestDepthConfidence: CVPixelBuffer?
     private static let ciContext = CIContext(options: [.cacheIntermediates: false])
+
+    /// Set by PathScoutPlugin when the depth feature is enabled. Effective
+    /// only on devices supporting LiDAR scene depth; re-runs the AR
+    /// configuration when toggled mid-session (legal, keeps tracking).
+    var wantSceneDepth = false {
+        didSet {
+            guard wantSceneDepth != oldValue, running, !pausedForCamera else { return }
+            runARConfiguration()
+        }
+    }
+
+    private static var sceneDepthSemantics: ARConfiguration.FrameSemantics? {
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.smoothedSceneDepth) {
+            // Temporally fused: less flicker for spoken distances.
+            return .smoothedSceneDepth
+        }
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
+            return .sceneDepth
+        }
+        return nil // effectively the LiDAR-device gate
+    }
 
     /// True while this tracker owns the camera and can serve frames.
     var isProvidingFrames: Bool { running && !pausedForCamera }
+
+    /// True when frames currently carry LiDAR depth.
+    var lidarDepthAvailable: Bool {
+        isProvidingFrames && wantSceneDepth && Self.sceneDepthSemantics != nil
+    }
 
     /// Latest ARKit frame converted to the portrait 32BGRA layout the
     /// PathScout pipelines expect (ARKit captures landscape YCbCr).
@@ -164,6 +205,60 @@ final class GeoFixTracker: NSObject, ARSessionDelegate {
         guard let out else { return nil }
         Self.ciContext.render(image, to: out)
         return out
+    }
+
+    /// Portrait LiDAR depth + confidence, or nil when unavailable. ARKit
+    /// delivers 256x192 landscape DepthFloat32 aligned with capturedImage;
+    /// a manual CPU transpose matching .oriented(.right) (~49k floats,
+    /// sub-millisecond) avoids fragile float-depth CoreImage rendering.
+    /// Confidence bytes are ARConfidenceLevel raw values (0/1/2); samplers
+    /// should treat < medium (1) as invalid.
+    func latestPortraitDepth() -> PortraitDepth? {
+        frameLock.lock()
+        let depth = latestDepthMap
+        let conf = latestDepthConfidence
+        frameLock.unlock()
+        guard let depth else { return nil }
+
+        CVPixelBufferLockBaseAddress(depth, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(depth, .readOnly) }
+        let sw = CVPixelBufferGetWidth(depth)   // 256 (landscape)
+        let sh = CVPixelBufferGetHeight(depth)  // 192
+        guard let base = CVPixelBufferGetBaseAddress(depth) else { return nil }
+        let rowFloats = CVPixelBufferGetBytesPerRow(depth) / MemoryLayout<Float32>.size
+        let src = base.assumingMemoryBound(to: Float32.self)
+
+        // 90-degree clockwise rotation, matching .oriented(.right) on the
+        // color frame: dst(x, y) = src(sx: y, sy: dw - 1 - x), where the
+        // portrait output is dw x dh = sh x sw. (Verified against the
+        // corners: src top-left -> dst top-right; src bottom-left -> dst
+        // top-left. Field checklist re-verifies alignment on device.)
+        let dw = sh
+        let dh = sw
+        var outDepth = [Float](repeating: 0, count: dw * dh)
+        for y in 0..<dh {
+            for x in 0..<dw {
+                outDepth[y * dw + x] = src[(dw - 1 - x) * rowFloats + y]
+            }
+        }
+
+        var outConf: [UInt8]? = nil
+        if let conf {
+            CVPixelBufferLockBaseAddress(conf, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(conf, .readOnly) }
+            if let cbase = CVPixelBufferGetBaseAddress(conf) {
+                let crow = CVPixelBufferGetBytesPerRow(conf)
+                let csrc = cbase.assumingMemoryBound(to: UInt8.self)
+                var arr = [UInt8](repeating: 0, count: dw * dh)
+                for y in 0..<dh {
+                    for x in 0..<dw {
+                        arr[y * dw + x] = csrc[(dw - 1 - x) * crow + y]
+                    }
+                }
+                outConf = arr
+            }
+        }
+        return PortraitDepth(depth: outDepth, confidence: outConf, width: dw, height: dh)
     }
 
     func start(apiKey: String) throws {
@@ -191,6 +286,8 @@ final class GeoFixTracker: NSObject, ARSessionDelegate {
         garSession = nil
         frameLock.lock()
         latestPixelBuffer = nil
+        latestDepthMap = nil
+        latestDepthConfidence = nil
         frameLock.unlock()
     }
 
@@ -200,6 +297,8 @@ final class GeoFixTracker: NSObject, ARSessionDelegate {
         arSession?.pause()
         frameLock.lock()
         latestPixelBuffer = nil
+        latestDepthMap = nil
+        latestDepthConfidence = nil
         frameLock.unlock()
     }
 
@@ -213,6 +312,11 @@ final class GeoFixTracker: NSObject, ARSessionDelegate {
         let config = ARWorldTrackingConfiguration()
         config.worldAlignment = .gravity
         // No plane detection / scene reconstruction — position only, cheap.
+        // LiDAR scene depth is the one opt-in extra: frameSemantics is
+        // orthogonal to GAR's consumption of capturedImage.
+        if wantSceneDepth, let semantics = Self.sceneDepthSemantics {
+            config.frameSemantics.insert(semantics)
+        }
         arSession?.run(config)
     }
 
@@ -243,6 +347,9 @@ final class GeoFixTracker: NSObject, ARSessionDelegate {
         guard running, !pausedForCamera else { return }
         frameLock.lock()
         latestPixelBuffer = frame.capturedImage
+        let sceneDepth = frame.smoothedSceneDepth ?? frame.sceneDepth
+        latestDepthMap = sceneDepth?.depthMap
+        latestDepthConfidence = sceneDepth?.confidenceMap
         frameLock.unlock()
         guard let garSession else { return }
         guard let garFrame = try? garSession.update(frame) else { return }

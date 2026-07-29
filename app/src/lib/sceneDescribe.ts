@@ -10,10 +10,23 @@
 
 import { Native } from "./pathScout";
 
-export interface DescribeAvailability {
-  available: boolean;
+/** Selectable describer models. "fastvlm05b" is Apple ML Research
+ *  License — research use only, labeled as such in the UI. */
+export type DescriberModelId = "smolvlm2" | "fastvlm05b";
+
+export interface DescriberModelState {
   downloaded: boolean;
   memoryOK: boolean;
+  sizeLabel: string;
+}
+
+export interface DescribeAvailability {
+  available: boolean;
+  /** Active model's state (legacy shape, still what the Describe button gates on). */
+  downloaded: boolean;
+  memoryOK: boolean;
+  active?: DescriberModelId;
+  models?: Record<DescriberModelId, DescriberModelState>;
 }
 
 export async function safeDescribeAvailability(): Promise<DescribeAvailability> {
@@ -21,6 +34,16 @@ export async function safeDescribeAvailability(): Promise<DescribeAvailability> 
     return await Native.describeAvailability();
   } catch {
     return { available: false, downloaded: false, memoryOK: false };
+  }
+}
+
+/** Select the active describer model. Resolves false on failure. */
+export async function setDescriberModel(model: DescriberModelId): Promise<boolean> {
+  try {
+    await Native.setDescriberModel({ model });
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -37,16 +60,18 @@ export function progressStep(
   return pct >= lastAnnounced + stepPct ? pct - (pct % stepPct) : null;
 }
 
-/** Download (or resume) the model. Resolves false on any failure. */
+/** Download (or resume) a model (default: the active one). Resolves
+ *  false on any failure. */
 export async function downloadModel(
   onProgress: (frac: number) => void,
+  model?: DescriberModelId,
 ): Promise<boolean> {
   let handle: { remove: () => Promise<void> } | null = null;
   try {
-    handle = await Native.addListener("describerDownloadProgress", (d) =>
-      onProgress(d.progress),
-    );
-    await Native.downloadDescriberModel();
+    handle = await Native.addListener("describerDownloadProgress", (d) => {
+      if (!model || !d.model || d.model === model) onProgress(d.progress);
+    });
+    await Native.downloadDescriberModel(model ? { model } : undefined);
     return true;
   } catch {
     return false;
@@ -58,6 +83,8 @@ export async function downloadModel(
 export interface DescribeResult {
   description: string;
   latencyMs: number;
+  /** Which model produced this description. */
+  model?: DescriberModelId;
 }
 
 /** One scene description from the current camera frame. Null on failure;

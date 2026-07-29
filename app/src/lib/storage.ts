@@ -9,10 +9,11 @@
  * only really matters for SSR / unit tests).
  */
 
-import type { LonLat } from "./beacon";
+import type { BeaconKind, LonLat } from "./beacon";
 import type { TuneResult } from "./beacon";
 import type { RouteResult } from "./routing";
 import type { CrossingWaypoint } from "./crossings";
+import type { ForkWaypoint } from "./forks";
 import type { SurfaceSegment } from "./surface";
 
 export interface Trip {
@@ -36,6 +37,13 @@ export interface Trip {
   /** OSM-sourced per-segment surface labels (paved/unpaved/unknown). May be
    *  empty if Overpass was unavailable. */
   surface?: SurfaceSegment[];
+  /** OSM-sourced walkway forks (decision points) projected onto the route.
+   *  Empty/absent when Overpass was unavailable at plan time. */
+  forks?: ForkWaypoint[];
+  /** Per-beacon role, parallel to tune.result.beacons: "crossing" beacons
+   *  sit at street crossings, render amber, and speak a safety clause.
+   *  Absent on legacy trips (treat as all "normal"). */
+  beaconKinds?: BeaconKind[];
 }
 
 const DB_NAME = "pharos";

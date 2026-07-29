@@ -42,6 +42,12 @@
     startCamera as pathScoutStartCamera,
     stopCamera as pathScoutStopCamera,
     watchPosture,
+    safeDepthAvailability,
+    downloadDepthModel,
+    setDepthEnabled,
+    shouldRequestDepth,
+    type DepthAvailability,
+    type DepthVariant,
     type PostureWatcher,
     type PathScoutEngine,
   } from "./lib/pathScout";
@@ -50,7 +56,9 @@
     downloadModel,
     progressStep,
     safeDescribeAvailability,
+    setDescriberModel,
     type DescribeAvailability,
+    type DescriberModelId,
   } from "./lib/sceneDescribe";
   import {
     choosePosition,
@@ -298,6 +306,26 @@
     memoryOK: false,
   });
   let describeDownloading = $state(false);
+  // Describer model A/B: SmolVLM2 (default, Apache 2.0) vs FastVLM-0.5B
+  // ("research" — Apple ML Research License, research use only). Selection
+  // persists in localStorage and re-applies on mount; the native side is
+  // stateless across launches.
+  let describerModel = $state<DescriberModelId>("smolvlm2");
+
+  // Metric depth (YOLO26-depth nano/small + LiDAR when the VPS session
+  // runs). "off" keeps today's pinhole estimates; a variant choice loads
+  // that CoreML model and turns on LiDAR frameSemantics. Depth runs on
+  // guidance scans only (see shouldRequestDepth) so preview polls stay fast.
+  let depthAvail = $state<DepthAvailability>({
+    supported: false,
+    lidar: false,
+    downloaded: { nano: false, small: false },
+    variant: "",
+  });
+  let depthChoice = $state<"off" | DepthVariant>("off");
+  let depthDownloading = $state<DepthVariant | null>(null);
+  let depthSource = $state<string>("none");
+  let depthLatencyMs = $state<number | null>(null);
   let describeBusy = $state(false);
   let describeLatencyMs = $state<number | null>(null);
   let describeTicker: ReturnType<typeof setInterval> | null = null;
@@ -388,8 +416,18 @@
       // Prefer CoreML when present; otherwise fall back to whatever shipped.
       if (!e.coreml && e.onnx) pathScoutEngine = "onnx";
     });
-    void safeDescribeAvailability().then((a) => {
+    void safeDescribeAvailability().then(async (a) => {
       describeAvail = a;
+      const saved = localStorage.getItem("pharos.describerModel");
+      if ((saved === "smolvlm2" || saved === "fastvlm05b") && saved !== describerModel) {
+        if (await setDescriberModel(saved)) {
+          describerModel = saved;
+          describeAvail = await safeDescribeAvailability();
+        }
+      }
+    });
+    void safeDepthAvailability().then((a) => {
+      depthAvail = a;
     });
     void safeGeoFixAvailable().then((ok) => {
       geoFixAvailable = ok;
@@ -452,9 +490,20 @@
     const result = await pathScoutScan({
       engine: pathScoutEngine,
       ...(wantPreview ? { preview: true } : {}),
+      depth: shouldRequestDepth(
+        depthChoice !== "off",
+        wantPreview,
+        Date.now(),
+        lastScoutAnnounceAt,
+        PATH_SCOUT_INTERVAL_MS,
+      ),
     });
     if (result && typeof result.latencyMs === "number") {
       pathScoutLatencyMs = result.latencyMs;
+    }
+    if (result?.depthSource) {
+      depthSource = result.depthSource;
+      depthLatencyMs = result.depthLatencyMs ?? null;
     }
     if (wantPreview && result?.previewJpeg) {
       pathScoutPreviewSrc = `data:image/jpeg;base64,${result.previewJpeg}`;
@@ -515,11 +564,77 @@
     }
   }
 
+  async function changeDepth(choice: "off" | DepthVariant): Promise<void> {
+    if (depthChoice === choice) return;
+    if (choice === "off") {
+      depthChoice = "off";
+      depthSource = "none";
+      depthLatencyMs = null;
+      await setDepthEnabled(false);
+      announce("Depth off.", { dedupeMs: 1000 });
+      return;
+    }
+    if (!depthAvail.downloaded[choice]) return; // button should be disabled
+    const ok = await setDepthEnabled(true, choice);
+    if (ok) {
+      depthChoice = choice;
+      depthLatencyMs = null;
+      announce(`Depth on, ${choice} model.`, { dedupeMs: 1000 });
+    } else {
+      announce("Depth model could not load. Try re-downloading it.", {
+        interrupt: true,
+      });
+    }
+  }
+
+  async function downloadDepth(variant: DepthVariant): Promise<void> {
+    if (depthDownloading) return;
+    depthDownloading = variant;
+    const size = variant === "nano" ? "13" : "27";
+    announce(`Downloading the ${variant} depth model, ${size} megabytes.`, {
+      interrupt: true,
+    });
+    let lastPct = 0;
+    const ok = await downloadDepthModel(variant, (frac) => {
+      const step = progressStep(frac, lastPct);
+      if (step != null) {
+        lastPct = step;
+        announce(`Download ${step} percent.`, { dedupeMs: 4000 });
+      }
+    });
+    depthDownloading = null;
+    depthAvail = await safeDepthAvailability();
+    if (ok) {
+      announce(`${variant} depth model ready.`, { interrupt: true });
+      await changeDepth(variant);
+    } else {
+      announce("Download failed. Check your connection and try again.", {
+        interrupt: true,
+      });
+    }
+  }
+
+  async function changeDescriberModel(m: DescriberModelId): Promise<void> {
+    if (describerModel === m) return;
+    if (await setDescriberModel(m)) {
+      describerModel = m;
+      localStorage.setItem("pharos.describerModel", m);
+      describeAvail = await safeDescribeAvailability();
+      announce(
+        m === "fastvlm05b" ? "FastVLM model, research build." : "SmolVLM model.",
+        { dedupeMs: 1000 },
+      );
+    }
+  }
+
   async function downloadDescriber(): Promise<void> {
     if (describeDownloading) return;
     describeDownloading = true;
+    const size = describerModel === "fastvlm05b"
+      ? "one point eight gigabytes"
+      : "six hundred megabytes";
     announce(
-      "Downloading the scene describer. It is six hundred megabytes; Wi-Fi is recommended. I will announce progress.",
+      `Downloading the scene describer. It is ${size}; Wi-Fi is recommended. I will announce progress.`,
       { interrupt: true },
     );
     let lastPct = 0;
@@ -529,7 +644,7 @@
         lastPct = step;
         announce(`Download ${step} percent.`, { dedupeMs: 4000 });
       }
-    });
+    }, describerModel);
     describeDownloading = false;
     if (ok) {
       describeAvail = await safeDescribeAvailability();
@@ -714,9 +829,19 @@
         // spoken beacon (or we can't tell where we are). Tightly-clustered
         // beacons still chime + advance above, but stay verbally silent so the
         // spatial audio guidance between them isn't buried under a barrage of
-        // "Beacon N of M". See MIN_BEACON_ANNOUNCE_GAP_FT.
+        // "Beacon N of M". See MIN_BEACON_ANNOUNCE_GAP_FT. Exception: a
+        // CROSSING beacon (the next target sits at a street crossing) always
+        // speaks its safety clause, gap or no gap -- the crossing warning
+        // pipeline gives the timed advance notice, this labels the spot.
         const landedAlongFt = beaconAlongFts[beaconIdx] ?? userAlongFt ?? null;
-        if (
+        const nextIsCrossing = trip.beaconKinds?.[beaconIdx] === "crossing";
+        if (nextIsCrossing) {
+          if (landedAlongFt != null) lastBeaconAnnounceAlongFt = landedAlongFt;
+          announce(
+            `Beacon ${beaconIdx} of ${totalBeacons - 1}. Road crossing ahead — use caution.`,
+            { interrupt: true, dedupeMs: 4000 },
+          );
+        } else if (
           landedAlongFt == null ||
           landedAlongFt - lastBeaconAnnounceAlongFt >= MIN_BEACON_ANNOUNCE_GAP_FT
         ) {
@@ -1191,6 +1316,7 @@
     <RouteMap
       routeCoords={trip.route.coords}
       beacons={trip.tune.result.beacons}
+      beaconKinds={trip.beaconKinds ?? []}
       nextBeaconIdx={beaconIdx}
       userPos={userMapPos ?? position?.position ?? null}
       accuracyM={position?.accuracyM ?? null}
@@ -1385,12 +1511,61 @@
                   aria-pressed={pathScoutPreview}
                   onclick={() => changePathScoutPreview(true)}>On</button>
         </fieldset>
+        {#if depthAvail.supported}
+          <fieldset class="mode-switch">
+            <legend>
+              Depth{#if depthChoice !== "off"}{#if depthSource === "lidar"}
+                &nbsp;(LiDAR){:else if depthLatencyMs != null}
+                &nbsp;({depthLatencyMs.toFixed(0)} ms){/if}{/if}
+            </legend>
+            <button type="button" class:selected={depthChoice === "off"}
+                    aria-pressed={depthChoice === "off"}
+                    onclick={() => void changeDepth("off")}>Off</button>
+            <button type="button" class:selected={depthChoice === "nano"}
+                    aria-pressed={depthChoice === "nano"}
+                    disabled={!depthAvail.downloaded.nano}
+                    onclick={() => void changeDepth("nano")}>Nano</button>
+            <button type="button" class:selected={depthChoice === "small"}
+                    aria-pressed={depthChoice === "small"}
+                    disabled={!depthAvail.downloaded.small}
+                    onclick={() => void changeDepth("small")}>Small</button>
+          </fieldset>
+          {#if !depthAvail.downloaded.nano}
+            <button type="button" onclick={() => void downloadDepth("nano")}
+                    disabled={depthDownloading != null}>
+              {depthDownloading === "nano"
+                ? "Downloading nano depth model..."
+                : "Download depth model — nano (13 MB)"}
+            </button>
+          {/if}
+          {#if !depthAvail.downloaded.small}
+            <button type="button" onclick={() => void downloadDepth("small")}
+                    disabled={depthDownloading != null}>
+              {depthDownloading === "small"
+                ? "Downloading small depth model..."
+                : "Download depth model — small (27 MB)"}
+            </button>
+          {/if}
+        {/if}
+        {#if describeAvail.available}
+          <fieldset class="mode-switch">
+            <legend>Describer model</legend>
+            <button type="button" class:selected={describerModel === "smolvlm2"}
+                    aria-pressed={describerModel === "smolvlm2"}
+                    onclick={() => void changeDescriberModel("smolvlm2")}>SmolVLM2</button>
+            <button type="button" class:selected={describerModel === "fastvlm05b"}
+                    aria-pressed={describerModel === "fastvlm05b"}
+                    onclick={() => void changeDescriberModel("fastvlm05b")}>FastVLM (research)</button>
+          </fieldset>
+        {/if}
         {#if describeAvail.available && !describeAvail.downloaded}
           <button type="button" onclick={() => void downloadDescriber()}
                   disabled={describeDownloading}>
             {describeDownloading
               ? "Downloading scene describer..."
-              : "Download scene describer (600 MB, Wi-Fi recommended)"}
+              : describerModel === "fastvlm05b"
+                ? "Download FastVLM describer (1.8 GB, Wi-Fi strongly recommended, research license)"
+                : "Download scene describer (600 MB, Wi-Fi recommended)"}
           </button>
         {/if}
       {/if}

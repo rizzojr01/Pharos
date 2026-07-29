@@ -1,7 +1,15 @@
 <script lang="ts">
   import { Geolocation } from "@capacitor/geolocation";
 
-  import { polylineLengthFt, tuneDP, TURN_GAIN, type LonLat } from "./lib/beacon";
+  import {
+    classifyBeacons,
+    CORNER_ANCHOR_DEG,
+    polylineLengthFt,
+    tuneDP,
+    TURN_GAIN,
+    type LonLat,
+  } from "./lib/beacon";
+  import { fetchForks } from "./lib/forks";
   import { fetchRoute, geocode, type GeocodeResult } from "./lib/routing";
   import { fetchCrossings } from "./lib/crossings";
   import { fetchSurfaces, summarizeSurface } from "./lib/surface";
@@ -206,20 +214,39 @@
     const vias = extras.vias ?? [];
     try {
       const route = await fetchRoute(s.pos, e.pos, extras.profile, vias);
-      // Run beacon placement and the OSM Overpass queries in parallel; the
-      // crossing and surface fetches are best-effort and never block routing.
+      // OSM Overpass queries run in parallel and are best-effort: crossings,
+      // surfaces, and walkway forks never block routing (failure -> []).
+      const [forks, crossings, surface] = await Promise.all([
+        fetchForks(route.coords).catch(() => []),
+        fetchCrossings(route.coords).catch(() => []),
+        fetchSurfaces(route.coords).catch(() => []),
+      ]);
       // Corner-first (DP) placement: anchors beacons at the sharpest turns
       // first and needs fewer beacons than the greedy walk at the same drift
       // budget, so it's the only placement mode. TURN_GAIN biases the split
       // order toward turn apexes over gentle arcs; the drift guarantee is
-      // still on raw deviation.
-      const [tune, crossings, surface] = await Promise.all([
-        Promise.resolve(
-          tuneDP(route.coords, driftFt, { stepFt, turnGain: TURN_GAIN }),
-        ),
-        fetchCrossings(route.coords).catch(() => []),
-        fetchSurfaces(route.coords).catch(() => []),
-      ]);
+      // still on raw deviation. Sharp-turn apexes (>= CORNER_ANCHOR_DEG),
+      // walkway forks, AND street crossings are MANDATORY beacons regardless
+      // of drift budget -- a corner, decision point, or road crossing whose
+      // deviation is under budget must still be marked (placement runs after
+      // the Overpass fetches for this reason; it is milliseconds, so nothing
+      // is lost vs running them in parallel).
+      const tune = tuneDP(route.coords, driftFt, {
+        stepFt,
+        turnGain: TURN_GAIN,
+        cornerThresholdDeg: CORNER_ANCHOR_DEG,
+        anchorsAlongFt: [
+          ...forks.map((f) => f.distanceAlongRouteFt),
+          ...crossings.map((c) => c.distanceAlongRouteFt),
+        ],
+      });
+      // Crossing beacons render in a warning color and speak a safety
+      // clause on arrival (see RouteMap + Navigate).
+      const beaconKinds = classifyBeacons(
+        tune.result.indices,
+        stepFt,
+        crossings.map((c) => c.distanceAlongRouteFt),
+      );
       const lengthFt = polylineLengthFt(route.coords);
       const trip: Trip = {
         savedAt: Date.now(),
@@ -232,8 +259,10 @@
         driftBudgetFt: driftFt,
         route,
         tune,
+        beaconKinds,
         crossings,
         surface,
+        forks,
       };
       await saveCurrentTrip(trip);
       const crossingSummary =
@@ -245,7 +274,9 @@
         surf.pavedFt + surf.unpavedFt === 0
           ? "Surface unknown"
           : `${Math.round(surf.unpavedFraction * 100)}% unpaved`;
-      summary = `${tune.beaconCount} beacons over ${Math.round(lengthFt).toLocaleString()} ft. Worst drift ${tune.driftFt.toFixed(1)} ft. ${crossingSummary}. ${surfaceSummary}.`;
+      const forkSummary =
+        forks.length === 1 ? "1 path junction" : `${forks.length} path junctions`;
+      summary = `${tune.beaconCount} beacons over ${Math.round(lengthFt).toLocaleString()} ft. Worst drift ${tune.driftFt.toFixed(1)} ft. ${crossingSummary}. ${forkSummary}. ${surfaceSummary}.`;
       // Don't speak the summary here -- Navigate.svelte:start() will
       // announce "Navigation started. X beacons and Y crossings ahead..."
       // immediately after this returns, and using `interrupt: true` here

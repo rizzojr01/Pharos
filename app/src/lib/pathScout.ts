@@ -27,6 +27,18 @@ export interface EngineAvailability {
   onnx: boolean;
 }
 
+/** Downloadable YOLO26-depth variants (see DepthEstimator.swift). */
+export type DepthVariant = "nano" | "small";
+
+export interface DepthAvailability {
+  supported: boolean;
+  /** LiDAR depth currently riding the shared AR session. */
+  lidar: boolean;
+  downloaded: { nano: boolean; small: boolean };
+  /** Loaded NN variant, "" when none. */
+  variant: DepthVariant | "";
+}
+
 export interface PathScoutPlugin {
   isAvailable(): Promise<{
     available: boolean;
@@ -35,19 +47,50 @@ export interface PathScoutPlugin {
   }>;
   start(): Promise<void>;
   stop(): Promise<void>;
-  scan(opts?: { preview?: boolean; engine?: PathScoutEngine }): Promise<ScanResult>;
+  scan(opts?: {
+    preview?: boolean;
+    engine?: PathScoutEngine;
+    /** Run NN depth on this scan (guidance scans yes, preview polls no). */
+    depth?: boolean;
+  }): Promise<ScanResult>;
   // Scene description (SmolVLM2 via MLX) — same plugin, separate model.
   // Wrappers live in lib/sceneDescribe.ts.
   describeAvailability(): Promise<{
     available: boolean;
     downloaded: boolean;
     memoryOK: boolean;
+    active?: "smolvlm2" | "fastvlm05b";
+    models?: Record<
+      "smolvlm2" | "fastvlm05b",
+      { downloaded: boolean; memoryOK: boolean; sizeLabel: string }
+    >;
   }>;
-  downloadDescriberModel(): Promise<{ downloaded: boolean }>;
-  describeScene(): Promise<{ description: string; latencyMs: number }>;
+  downloadDescriberModel(opts?: {
+    model: "smolvlm2" | "fastvlm05b";
+  }): Promise<{ downloaded: boolean }>;
+  setDescriberModel(opts: {
+    model: "smolvlm2" | "fastvlm05b";
+  }): Promise<{ active: string }>;
+  describeScene(): Promise<{
+    description: string;
+    latencyMs: number;
+    model?: "smolvlm2" | "fastvlm05b";
+  }>;
+  // Metric depth (YOLO26-depth CoreML + LiDAR when available).
+  depthAvailability(): Promise<DepthAvailability>;
+  downloadDepthModel(opts: { variant: DepthVariant }): Promise<{ done: boolean }>;
+  setDepthEnabled(opts: {
+    enabled: boolean;
+    variant?: DepthVariant;
+  }): Promise<{ enabled: boolean; variant?: DepthVariant }>;
+  deleteDepthModel(opts: { variant: DepthVariant }): Promise<void>;
   addListener(
     event: "describerDownloadProgress",
-    cb: (data: { progress: number }) => void,
+    cb: (data: { progress: number; model?: string }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    event: "depthDownloadProgress",
+    cb: (data: { variant: DepthVariant; progress: number }) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -81,6 +124,15 @@ export interface ScanResult {
   engine?: PathScoutEngine;
   /** Wall-clock inference time in milliseconds, for the CoreML/ONNX A/B. */
   latencyMs?: number;
+  /** Depth-fused distance to the blocking obstacle (ft), when a depth
+   *  source produced a trustworthy estimate for an obstacle phrase. */
+  obstacleDistFt?: number | null;
+  /** Which depth source served this scan. */
+  depthSource?: "lidar" | "nn" | "none";
+  /** NN depth inference time (ms); null/absent for lidar/none. */
+  depthLatencyMs?: number | null;
+  /** Loaded NN depth variant ("nano" | "small" | ""). */
+  depthModel?: string;
 }
 
 // The Capacitor proxy works fine even when the native side is absent;
@@ -121,12 +173,78 @@ export async function stopCamera(): Promise<void> {
 }
 
 export async function scan(
-  opts?: { preview?: boolean; engine?: PathScoutEngine },
+  opts?: { preview?: boolean; engine?: PathScoutEngine; depth?: boolean },
 ): Promise<ScanResult | null> {
   try {
     return await Native.scan(opts);
   } catch {
     return null;
+  }
+}
+
+// --------------------------------------------------------------------------- //
+// Depth (YOLO26-depth + LiDAR)                                                //
+// --------------------------------------------------------------------------- //
+
+/**
+ * Whether THIS scan should pay for NN depth inference. Guidance scans
+ * (the ones that may be announced) always do; 300 ms preview polls skip
+ * it so the fast loop stays fast. Pure so it is unit-testable.
+ */
+export function shouldRequestDepth(
+  depthOn: boolean,
+  preview: boolean,
+  nowMs: number,
+  lastAnnounceAtMs: number,
+  announceIntervalMs: number,
+): boolean {
+  if (!depthOn) return false;
+  if (!preview) return true;
+  return nowMs - lastAnnounceAtMs >= announceIntervalMs;
+}
+
+export async function safeDepthAvailability(): Promise<DepthAvailability> {
+  try {
+    return await Native.depthAvailability();
+  } catch {
+    return {
+      supported: false,
+      lidar: false,
+      downloaded: { nano: false, small: false },
+      variant: "",
+    };
+  }
+}
+
+export async function downloadDepthModel(
+  variant: DepthVariant,
+  onProgress?: (fraction: number) => void,
+): Promise<boolean> {
+  let handle: PluginListenerHandle | null = null;
+  try {
+    if (onProgress) {
+      handle = await Native.addListener("depthDownloadProgress", (d) => {
+        if (d.variant === variant) onProgress(d.progress);
+      });
+    }
+    await Native.downloadDepthModel({ variant });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await handle?.remove();
+  }
+}
+
+export async function setDepthEnabled(
+  enabled: boolean,
+  variant?: DepthVariant,
+): Promise<boolean> {
+  try {
+    const r = await Native.setDepthEnabled({ enabled, variant });
+    return r.enabled === enabled;
+  } catch {
+    return false;
   }
 }
 

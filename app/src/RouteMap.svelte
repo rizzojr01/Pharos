@@ -20,7 +20,7 @@
   import L from "leaflet";
   import "leaflet/dist/leaflet.css";
 
-  import type { LonLat } from "./lib/beacon";
+  import type { BeaconKind, LonLat } from "./lib/beacon";
   import type { CrossingWaypoint } from "./lib/crossings";
   import {
     mergeSurfaceSpans,
@@ -32,6 +32,9 @@
   interface Props {
     routeCoords: readonly LonLat[];
     beacons: readonly LonLat[];
+    /** Parallel to beacons; "crossing" renders amber (street-crossing
+     *  safety beacon). Shorter/absent = all normal (legacy trips). */
+    beaconKinds?: readonly BeaconKind[];
     nextBeaconIdx: number;
     userPos: LonLat | null;
     accuracyM: number | null;
@@ -43,6 +46,7 @@
   const {
     routeCoords,
     beacons,
+    beaconKinds = [],
     nextBeaconIdx,
     userPos,
     accuracyM,
@@ -154,15 +158,23 @@
     beacons.forEach(([lng, lat], i) => {
       const isNext = i === nextBeaconIdx;
       const isPast = i < nextBeaconIdx;
-      const fill = isNext ? "#1a6" : isPast ? "#bbb" : "#fff";
-      const stroke = isNext ? "#0a4" : isPast ? "#888" : "#246";
+      const isCrossing = beaconKinds[i] === "crossing";
+      // Crossing beacons stay amber even when past (the safety context of
+      // the walked route is still legible); the next-target ring + radius
+      // still marks which one is live.
+      const fill = isCrossing
+        ? isPast ? "#fcd34d" : "#f59e0b"
+        : isNext ? "#1a6" : isPast ? "#bbb" : "#fff";
+      const stroke = isCrossing
+        ? isPast ? "#b45309" : "#92400e"
+        : isNext ? "#0a4" : isPast ? "#888" : "#246";
       const m = L.circleMarker([lat, lng], {
         radius: isNext ? 9 : 6,
         color: stroke,
         weight: 2,
         fillColor: fill,
         fillOpacity: 1,
-      }).bindTooltip(`${i + 1}`, {
+      }).bindTooltip(isCrossing ? `${i + 1} ⚠` : `${i + 1}`, {
         permanent: true,
         direction: "top",
         offset: [0, -6],
