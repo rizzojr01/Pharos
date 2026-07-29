@@ -27,6 +27,13 @@
  * refuses to write the page on any mismatch, so the page stays bit-identical
  * to the app.
  *
+ * KNOWN DIVERGENCE (2026-07): the app now additionally forces MANDATORY
+ * beacons at sharp-turn apexes (cornerThresholdDeg = CORNER_ANCHOR_DEG) and
+ * at OSM walkway forks (anchorsAlongFt from lib/forks.ts) regardless of
+ * drift budget. This page still shows pure drift-budget placement; porting
+ * the anchor seeding into CLIENT_ALGO (and re-publishing) is pending. The
+ * self-test below intentionally compares WITHOUT those options.
+ *
  * Russ's hand-placed waypoints stay as the reference layer, with
  * nearest-beacon stats for the selected combination (plus ordered i-th vs
  * i-th stats in the match-N mode).

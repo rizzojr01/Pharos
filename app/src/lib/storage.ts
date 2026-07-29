@@ -13,6 +13,7 @@ import type { LonLat } from "./beacon";
 import type { TuneResult } from "./beacon";
 import type { RouteResult } from "./routing";
 import type { CrossingWaypoint } from "./crossings";
+import type { ForkWaypoint } from "./forks";
 import type { SurfaceSegment } from "./surface";
 
 export interface Trip {
@@ -36,6 +37,9 @@ export interface Trip {
   /** OSM-sourced per-segment surface labels (paved/unpaved/unknown). May be
    *  empty if Overpass was unavailable. */
   surface?: SurfaceSegment[];
+  /** OSM-sourced walkway forks (decision points) projected onto the route.
+   *  Empty/absent when Overpass was unavailable at plan time. */
+  forks?: ForkWaypoint[];
 }
 
 const DB_NAME = "pharos";

@@ -17,7 +17,7 @@
  *     often modelled twice (a node + a way). 8 m radius is empirical.
  */
 
-import { EARTH_RADIUS_FT, haversineFt, type LonLat } from "./beacon";
+import { EARTH_RADIUS_FT, haversineFt, type LonLat } from "./beacon.ts";
 
 export type CrossingKind = "marked" | "unmarked" | "signals" | "unknown";
 

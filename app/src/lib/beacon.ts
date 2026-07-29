@@ -323,6 +323,15 @@ export interface DpOptions {
    *  budget on turn apexes first. maxDriftFt still applies to RAW deviation,
    *  so the drift guarantee is unchanged. Default 0: pure deviation. */
   turnGain?: number;
+  /** Turn angle (deg) at/above which apexes become MANDATORY anchors,
+   *  regardless of drift budget (see cornerAnchorIndices). turnGain only
+   *  reorders drift splits; a sharp corner whose deviation is under budget
+   *  still gets skipped without this. Default undefined/0: disabled. */
+  cornerThresholdDeg?: number;
+  /** Mandatory anchors as distance along the route polyline (ft) -- e.g.
+   *  walkway forks from lib/forks.ts. Snapped to the nearest resampled
+   *  sample (sample m sits at exactly m x stepFt along the polyline). */
+  anchorsAlongFt?: readonly number[];
 }
 
 interface DpSpan {
@@ -340,7 +349,7 @@ interface DpSpan {
  *  outgoing legs over a +-window samples span. 0 = straight, 180 = U-turn.
  *  The window smooths over resampling noise (default 3 samples = 60 ft at
  *  the 20 ft step). */
-function turnAnglesDeg(
+export function turnAnglesDeg(
   samples: readonly LonLat[],
   window = 3,
 ): Float64Array {
@@ -362,6 +371,45 @@ function turnAnglesDeg(
     if (lu === 0 || lv === 0) continue;
     const cos = Math.min(1, Math.max(-1, (ux * vx + uy * vy) / (lu * lv)));
     out[m] = (Math.acos(cos) * 180) / Math.PI;
+  }
+  return out;
+}
+
+/** Default sharpness threshold for mandatory corner anchors. The turn-angle
+ *  window spans ~120 ft, so a curve of radius R reads roughly 120/R radians;
+ *  50 deg only fires for R below ~140 ft -- real corners, not gentle arcs.
+ *  Shared by Plan.svelte and the compare-page generator. */
+export const CORNER_ANCHOR_DEG = 50;
+
+/**
+ * Indices of turn apexes with turn angle >= thresholdDeg, one per physical
+ * corner. A single 90-degree corner smoothed over the +-window reads as a
+ * multi-sample ridge of high angles; non-max suppression (windowed local
+ * maximum, strict > on the left and >= on the right to break plateau ties
+ * deterministically) keeps exactly the apex. Two distinct corners further
+ * apart than the window both survive; a tight double-jog inside one window
+ * collapses to a single anchor and drift-based splitting recovers the
+ * second corner when the budget demands it.
+ */
+export function cornerAnchorIndices(
+  samples: readonly LonLat[],
+  thresholdDeg: number,
+  window = 3,
+): number[] {
+  const n = samples.length;
+  if (n < 3) return [];
+  const angles = turnAnglesDeg(samples, window);
+  const out: number[] = [];
+  for (let m = 1; m < n - 1; m++) {
+    if (angles[m] < thresholdDeg) continue;
+    let isMax = true;
+    for (let k = Math.max(1, m - window); k < m && isMax; k++) {
+      if (angles[k] >= angles[m]) isMax = false;
+    }
+    for (let k = m + 1; k <= Math.min(n - 2, m + window) && isMax; k++) {
+      if (angles[k] > angles[m]) isMax = false;
+    }
+    if (isMax) out.push(m);
   }
   return out;
 }
@@ -427,8 +475,42 @@ export function placeBeaconsDP(
     return { i, j, k, d, dRaw };
   };
 
-  const spans: DpSpan[] = [measure(0, samples.length - 1)];
-  let count = 2; // endpoints
+  // Mandatory anchors: corner apexes + caller-supplied along-route points
+  // (walkway forks). Merged, deduped to one per 40 ft (corner apex wins --
+  // its index is geometrically exact; a fork within 2 samples of a corner
+  // is the same physical junction), endpoints excluded. Spans are then
+  // seeded BETWEEN consecutive anchors, so every anchor is a beacon no
+  // matter what the drift budget says. With no anchors this reduces to the
+  // single (0, n-1) span -- exactly the previous behavior. Note maxCount
+  // below the anchor count is not honored: mandatory wins.
+  const last = samples.length - 1;
+  const corner = opts.cornerThresholdDeg
+    ? cornerAnchorIndices(samples, opts.cornerThresholdDeg)
+    : [];
+  const forkIdx = (opts.anchorsAlongFt ?? []).map((ft) =>
+    Math.min(last - 1, Math.max(1, Math.round(ft / stepFt))),
+  );
+  const cornerSet = new Set(corner);
+  const anchors: number[] = [];
+  for (const idx of [...corner, ...forkIdx].sort((a, b) => a - b)) {
+    if (idx < 2 || idx > last - 2) continue; // endpoint-adjacent: already covered
+    const prev = anchors[anchors.length - 1];
+    if (prev !== undefined && idx - prev <= 2) {
+      // Within 40 ft of the previous anchor: keep the corner apex.
+      if (cornerSet.has(idx) && !cornerSet.has(prev)) {
+        anchors[anchors.length - 1] = idx;
+      }
+      continue;
+    }
+    anchors.push(idx);
+  }
+
+  const seeds = [0, ...anchors, last];
+  const spans: DpSpan[] = [];
+  for (let s = 0; s < seeds.length - 1; s++) {
+    spans.push(measure(seeds[s], seeds[s + 1]));
+  }
+  let count = seeds.length;
   while (count < maxCount) {
     let wi = 0;
     for (let s = 1; s < spans.length; s++) {
@@ -464,13 +546,21 @@ export function placeBeaconsDP(
 export function tuneDP(
   coords: readonly LonLat[],
   maxDriftFt: number,
-  opts: { stepFt?: number; maxCount?: number; turnGain?: number } = {},
+  opts: {
+    stepFt?: number;
+    maxCount?: number;
+    turnGain?: number;
+    cornerThresholdDeg?: number;
+    anchorsAlongFt?: readonly number[];
+  } = {},
 ): TuneResult {
   const result = placeBeaconsDP(coords, {
     stepFt: opts.stepFt,
     maxDriftFt,
     maxCount: opts.maxCount,
     turnGain: opts.turnGain,
+    cornerThresholdDeg: opts.cornerThresholdDeg,
+    anchorsAlongFt: opts.anchorsAlongFt,
   });
   return {
     method: "dp",
