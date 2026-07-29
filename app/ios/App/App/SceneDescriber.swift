@@ -1,17 +1,25 @@
 //
 //  SceneDescriber.swift
 //
-//  On-device scene description for blind pedestrians: SmolVLM2-500M via
-//  MLX. Complements PathScout's curb/sidewalk segmentation with semantic
-//  descriptions ordered LEFT TO RIGHT. The ~600 MB model is downloaded on
-//  demand from the HuggingFace Hub (never bundled) into Application
-//  Support, excluded from iCloud backup.
+//  On-device scene description for blind pedestrians. Two selectable
+//  models, downloaded on demand (never bundled) into Application Support,
+//  excluded from iCloud backup:
 //
-//  An actor gives single-flight for free: concurrent describe() calls
-//  from the JS side serialize instead of racing the GPU.
+//    - SmolVLM2-500M (default): Apache 2.0, ~620 MB, pure MLX.
+//    - FastVLM-0.5B ("research"): Apple ML Research License — RESEARCH
+//      USE ONLY, must be removed from any commercial build. ~1.8 GB;
+//      hybrid CoreML vision encoder + MLX Qwen2 LLM (see FastVLM.swift,
+//      vendored from apple/ml-fastvlm).
+//
+//  Both run the IDENTICAL prompt and generation parameters so field
+//  comparisons measure the models, not the configs. An actor gives
+//  single-flight for free: concurrent describe() calls from the JS side
+//  serialize instead of racing the GPU. Switching models unloads the
+//  other first — two resident VLMs would jetsam 4-6 GB phones.
 //
 
 import CoreImage
+import CoreML
 import Foundation
 import HuggingFace
 import MLX
@@ -25,6 +33,7 @@ enum SceneDescribeError: LocalizedError {
     case downloadStalled
     case lowMemory
     case tooHot
+    case prepareFailed
 
     var errorDescription: String? {
         switch self {
@@ -33,21 +42,71 @@ enum SceneDescribeError: LocalizedError {
             return "The download stalled. Check your connection and try again — it resumes where it left off."
         case .lowMemory: return "Not enough free memory to describe right now."
         case .tooHot: return "The phone is too warm. Try again in a minute."
+        case .prepareFailed: return "The model could not be prepared. Try re-downloading it."
         }
     }
 }
 
-actor SceneDescriber {
-    /// Pinned model snapshot (Apache 2.0): 8-bit language model with a
-    /// full-precision vision encoder (vision quantizes badly). 620 MB on
-    /// disk vs 1.02 GB for the bf16 repo, and correspondingly less
-    /// inference RAM on 4-6 GB iPhones.
-    static let modelID = "mlx-community/SmolVLM2-500M-Video-Instruct-mlx-8bit-skip-vision"
+/// Selectable describer models. Raw values cross the JS bridge.
+enum DescriberModelKind: String, CaseIterable {
+    case smolvlm2
+    case fastvlm05b
 
+    var spec: DescriberModelSpec {
+        switch self {
+        case .smolvlm2:
+            // 8-bit language model with a full-precision vision encoder
+            // (vision quantizes badly): 620 MB on disk vs 1.02 GB bf16.
+            return DescriberModelSpec(
+                repoID: "mlx-community/SmolVLM2-500M-Video-Instruct-mlx-8bit-skip-vision",
+                // Keeps the pre-multi-model directory name so existing
+                // installs' downloads stay valid — no migration.
+                subdir: "model",
+                wantedExtensions: ["safetensors", "json", "txt"],
+                recursive: false,
+                minFreeMemoryBytes: 1_200 * 1024 * 1024,
+                resize: CGSize(width: 512, height: 512),
+                sizeLabel: "600 MB",
+                needsVisionCompile: false)
+        case .fastvlm05b:
+            // fp16 is the only official 0.5B export (int8 exists only for
+            // 1.5B). safetensors 1.27 GB + fastvithd.mlpackage 0.5 GB.
+            // 2.4 GB floor: fp16 weights + CoreML encoder + KV peak
+            // ~2.2-2.6 GB — 4 GB iPhones will (correctly) report memoryOK
+            // false. The nested mlpackage needs the recursive tree listing;
+            // "bin"/"mlmodel" pull its weight + spec files.
+            return DescriberModelSpec(
+                repoID: "apple/FastVLM-0.5B-fp16",
+                subdir: "fastvlm-0.5b-fp16",
+                wantedExtensions: ["safetensors", "json", "txt", "bin", "mlmodel"],
+                recursive: true,
+                minFreeMemoryBytes: 2_400 * 1024 * 1024,
+                // FastVLM's processor owns its 1024 pipeline; no override.
+                resize: nil,
+                sizeLabel: "1.8 GB",
+                needsVisionCompile: true)
+        }
+    }
+}
+
+struct DescriberModelSpec {
+    let repoID: String
+    let subdir: String
+    let wantedExtensions: Set<String>
+    let recursive: Bool
+    let minFreeMemoryBytes: UInt64
+    let resize: CGSize?
+    let sizeLabel: String
+    /// FastVLM's fastvithd.mlpackage must be CoreML-compiled once after
+    /// download; the .complete marker is only written after that succeeds.
+    let needsVisionCompile: Bool
+}
+
+actor SceneDescriber {
     /// Model-coupled prompt: left-to-right ordering is the product
     /// contract; the explicit bans (mood, color, scenery, guessing) fight
-    /// the small model's tendency to add decorative "flair" that wastes a
-    /// blind listener's time.
+    /// a small model's tendency to add decorative "flair" that wastes a
+    /// blind listener's time. SHARED by both models on purpose.
     static let prompt = """
         You are the eyes of a blind pedestrian. Report what is physically in \
         front of them in exactly three short parts, strictly ordered left to \
@@ -65,12 +124,29 @@ actor SceneDescriber {
         photo, the camera, or yourself.
         """
 
-    private static let minFreeMemoryBytes: UInt64 = 1_200 * 1024 * 1024
-
+    /// Selected model. Switching unloads the previous one (memory bound).
+    private(set) var activeKind: DescriberModelKind = .smolvlm2
     private var container: ModelContainer?
+    private var containerKind: DescriberModelKind?
+    /// FastVLM registers custom model/processor types into the shared
+    /// factory exactly once per process.
+    private static var fastVLMRegistered = false
+
+    func setModel(_ kind: DescriberModelKind) {
+        guard kind != activeKind || containerKind != kind else {
+            activeKind = kind
+            return
+        }
+        if containerKind != kind {
+            container = nil
+            containerKind = nil
+            MLX.GPU.clearCache()
+        }
+        activeKind = kind
+    }
 
     /// Application Support/SceneDescriber, excluded from iCloud backup —
-    /// 600 MB of re-downloadable weights don't belong in backups.
+    /// gigabytes of re-downloadable weights don't belong in backups.
     private static func downloadBase() throws -> URL {
         let base = try FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask,
@@ -87,78 +163,119 @@ actor SceneDescriber {
         return base
     }
 
-    /// Flat directory the model files are downloaded into. We fetch the
-    /// files ourselves with URLSession — swift-huggingface 0.9.0's
-    /// large-file download path stalls at 0 bytes (reproduced on macOS
-    /// against a healthy CDN) — and load via the factory's local-directory
-    /// API, so the broken code path is never used.
-    private static func modelDir() throws -> URL {
-        try downloadBase().appendingPathComponent("model", isDirectory: true)
+    private static func modelDir(_ kind: DescriberModelKind) throws -> URL {
+        try downloadBase().appendingPathComponent(kind.spec.subdir, isDirectory: true)
     }
 
-    /// Written after every file has downloaded and size-verified.
+    /// Written after download AND any post-processing (CoreML compile)
+    /// succeed — "downloaded" always means "ready to load".
     private static let completeMarker = ".complete"
 
-    nonisolated static var isDownloaded: Bool {
-        guard let dir = try? modelDir() else { return false }
+    nonisolated static func isDownloaded(_ kind: DescriberModelKind) -> Bool {
+        guard let dir = try? modelDir(kind) else { return false }
         return FileManager.default.fileExists(
             atPath: dir.appendingPathComponent(completeMarker).path)
     }
 
-    static func memoryOK() -> Bool {
-        os_proc_available_memory() > Int(minFreeMemoryBytes)
+    nonisolated static func memoryOK(_ kind: DescriberModelKind) -> Bool {
+        os_proc_available_memory() > Int(kind.spec.minFreeMemoryBytes)
     }
 
-    /// Download missing snapshot files (HubApi resumes partial downloads)
-    /// and load the model. Also the load-from-disk path when already
-    /// downloaded — no network traffic in that case.
-    func download(progress: @Sendable @escaping (Double) -> Void) async throws {
-        if container != nil { return }
-        let dir = try Self.modelDir()
+    /// Download missing snapshot files for `kind` (size-verified resume via
+    /// ModelDownloader) and load it. Also the load-from-disk path when
+    /// already downloaded — no network traffic then.
+    func download(
+        _ kind: DescriberModelKind? = nil,
+        progress: @Sendable @escaping (Double) -> Void
+    ) async throws {
+        let kind = kind ?? activeKind
+        if containerKind == kind, container != nil { return }
+        let spec = kind.spec
+        let dir = try Self.modelDir(kind)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let marker = dir.appendingPathComponent(Self.completeMarker)
 
         if !FileManager.default.fileExists(atPath: marker.path) {
             do {
                 try await ModelDownloader.fetchRepo(
-                    repoID: Self.modelID, into: dir,
-                    wantedExtensions: ["safetensors", "json", "txt"],
-                    label: "SceneDescriber", progress: progress)
+                    repoID: spec.repoID, into: dir,
+                    wantedExtensions: spec.wantedExtensions,
+                    recursive: spec.recursive,
+                    label: "SceneDescriber"
+                ) { f in progress(spec.needsVisionCompile ? f * 0.95 : f) }
             } catch is ModelDownloadError {
                 throw SceneDescribeError.downloadStalled
+            }
+            if spec.needsVisionCompile {
+                try Self.compileVisionEncoder(in: dir)
             }
             try Data().write(to: marker)
         }
         progress(1.0)
+        try await load(kind)
+    }
 
-        // Local-directory load: no downloader involved.
+    /// Compile fastvithd.mlpackage -> fastvithd.mlmodelc (kept package
+    /// enables silent recompile after OS updates; FastVLM.swift's loader
+    /// prefers the compiled model and recompiles itself if it is missing).
+    private static func compileVisionEncoder(in dir: URL) throws {
+        let pkg = dir.appendingPathComponent("fastvithd.mlpackage")
+        let compiled = dir.appendingPathComponent("fastvithd.mlmodelc")
+        if FileManager.default.fileExists(atPath: compiled.path) { return }
+        NSLog("[SceneDescriber] compiling fastvithd.mlpackage")
+        do {
+            let tmp = try MLModel.compileModel(at: pkg)
+            try FileManager.default.moveItem(at: tmp, to: compiled)
+        } catch {
+            NSLog("[SceneDescriber] vision compile failed: %@", "\(error)")
+            throw SceneDescribeError.prepareFailed
+        }
+    }
+
+    private func load(_ kind: DescriberModelKind) async throws {
+        if containerKind == kind, container != nil { return }
+        container = nil
+        containerKind = nil
+        let dir = try Self.modelDir(kind)
+        if kind.spec.needsVisionCompile {
+            if !Self.fastVLMRegistered {
+                FastVLM.register(modelFactory: VLMModelFactory.shared)
+                Self.fastVLMRegistered = true
+            }
+            // Tell the vendored vision-encoder loader exactly where the
+            // downloaded fastvithd model lives (avoids its fallback scan).
+            FastVLM.modelDirectory = dir
+        }
         container = try await VLMModelFactory.shared.loadContainer(
             from: dir, using: #huggingFaceTokenizerLoader())
+        containerKind = kind
         // Keep the Metal cache small; activations dominate anyway.
         MLX.GPU.set(cacheLimit: 20 * 1024 * 1024)
     }
 
     func describe(_ pixelBuffer: CVPixelBuffer) async throws
-        -> (text: String, latencyMs: Double)
+        -> (text: String, latencyMs: Double, model: String)
     {
-        guard Self.memoryOK() else { throw SceneDescribeError.lowMemory }
+        let kind = activeKind
+        guard Self.memoryOK(kind) else { throw SceneDescribeError.lowMemory }
         guard ProcessInfo.processInfo.thermalState.rawValue
             < ProcessInfo.ThermalState.serious.rawValue
         else { throw SceneDescribeError.tooHot }
-        if container == nil {
-            guard Self.isDownloaded else { throw SceneDescribeError.notDownloaded }
-            try await download(progress: { _ in })
+        if containerKind != kind || container == nil {
+            guard Self.isDownloaded(kind) else { throw SceneDescribeError.notDownloaded }
+            try await load(kind)
         }
         guard let container else { throw SceneDescribeError.notDownloaded }
 
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+        let resize = kind.spec.resize
         let t0 = CFAbsoluteTimeGetCurrent()
         let text: String = try await container.perform { context in
             var input = UserInput(chat: [
                 .system(Self.prompt),
                 .user("Describe the scene.", images: [.ciImage(ciImage)]),
             ])
-            input.processing.resize = CGSize(width: 512, height: 512)
+            if let resize { input.processing.resize = resize }
             let prepared = try await context.processor.prepare(input: input)
             let stream = try MLXLMCommon.generate(
                 input: prepared,
@@ -172,11 +289,17 @@ actor SceneDescriber {
             return out
         }
         let latencyMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000
-        return (text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines), latencyMs)
+        NSLog("[SceneDescriber] model=%@ latency=%.0fms", kind.rawValue, latencyMs)
+        return (
+            text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines),
+            latencyMs,
+            kind.rawValue
+        )
     }
 
     func unload() {
         container = nil
+        containerKind = nil
         MLX.GPU.clearCache()
     }
 }

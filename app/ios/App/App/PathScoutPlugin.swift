@@ -72,6 +72,7 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "scan",        returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "describeAvailability",   returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "downloadDescriberModel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setDescriberModel",      returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "describeScene",          returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "depthAvailability",      returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "downloadDepthModel",     returnType: CAPPluginReturnPromise),
@@ -226,25 +227,58 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     // MARK: - Scene description (SmolVLM2 via MLX; see SceneDescriber.swift)
 
     @objc func describeAvailability(_ call: CAPPluginCall) {
-        call.resolve([
-            "available": true,  // iOS 16+ guaranteed by the deployment target
-            "downloaded": SceneDescriber.isDownloaded,
-            "memoryOK": SceneDescriber.memoryOK(),
-        ])
+        Task {
+            let active = await describer.activeKind
+            var models: [String: Any] = [:]
+            for kind in DescriberModelKind.allCases {
+                models[kind.rawValue] = [
+                    "downloaded": SceneDescriber.isDownloaded(kind),
+                    "memoryOK": SceneDescriber.memoryOK(kind),
+                    "sizeLabel": kind.spec.sizeLabel,
+                ]
+            }
+            call.resolve([
+                "available": true,  // iOS 17+ guaranteed by the deployment target
+                "active": active.rawValue,
+                // Legacy shape (pre-multi-model callers): the ACTIVE model.
+                "downloaded": SceneDescriber.isDownloaded(active),
+                "memoryOK": SceneDescriber.memoryOK(active),
+                "models": models,
+            ])
+        }
     }
 
     @objc func downloadDescriberModel(_ call: CAPPluginCall) {
+        let kind = DescriberModelKind(rawValue: call.getString("model") ?? "")
         call.keepAlive = true
         Task {
             do {
-                try await describer.download { [weak self] frac in
+                let target: DescriberModelKind
+                if let kind {
+                    target = kind
+                } else {
+                    target = await describer.activeKind
+                }
+                try await describer.download(target) { [weak self] frac in
                     self?.notifyListeners(
-                        "describerDownloadProgress", data: ["progress": frac])
+                        "describerDownloadProgress",
+                        data: ["progress": frac, "model": target.rawValue])
                 }
                 call.resolve(["downloaded": true])
             } catch {
                 call.reject(error.localizedDescription)
             }
+        }
+    }
+
+    @objc func setDescriberModel(_ call: CAPPluginCall) {
+        guard let kind = DescriberModelKind(rawValue: call.getString("model") ?? "") else {
+            call.reject("model must be \"smolvlm2\" or \"fastvlm05b\"")
+            return
+        }
+        Task {
+            await describer.setModel(kind)
+            call.resolve(["active": kind.rawValue])
         }
     }
 
@@ -257,8 +291,8 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         Task {
             defer { scanner.describeInFlight = false }
             do {
-                let (text, ms) = try await describer.describe(frame)
-                call.resolve(["description": text, "latencyMs": ms])
+                let (text, ms, model) = try await describer.describe(frame)
+                call.resolve(["description": text, "latencyMs": ms, "model": model])
             } catch {
                 call.reject(error.localizedDescription)
             }

@@ -59,9 +59,23 @@ export interface PathScoutPlugin {
     available: boolean;
     downloaded: boolean;
     memoryOK: boolean;
+    active?: "smolvlm2" | "fastvlm05b";
+    models?: Record<
+      "smolvlm2" | "fastvlm05b",
+      { downloaded: boolean; memoryOK: boolean; sizeLabel: string }
+    >;
   }>;
-  downloadDescriberModel(): Promise<{ downloaded: boolean }>;
-  describeScene(): Promise<{ description: string; latencyMs: number }>;
+  downloadDescriberModel(opts?: {
+    model: "smolvlm2" | "fastvlm05b";
+  }): Promise<{ downloaded: boolean }>;
+  setDescriberModel(opts: {
+    model: "smolvlm2" | "fastvlm05b";
+  }): Promise<{ active: string }>;
+  describeScene(): Promise<{
+    description: string;
+    latencyMs: number;
+    model?: "smolvlm2" | "fastvlm05b";
+  }>;
   // Metric depth (YOLO26-depth CoreML + LiDAR when available).
   depthAvailability(): Promise<DepthAvailability>;
   downloadDepthModel(opts: { variant: DepthVariant }): Promise<{ done: boolean }>;
@@ -72,7 +86,7 @@ export interface PathScoutPlugin {
   deleteDepthModel(opts: { variant: DepthVariant }): Promise<void>;
   addListener(
     event: "describerDownloadProgress",
-    cb: (data: { progress: number }) => void,
+    cb: (data: { progress: number; model?: string }) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     event: "depthDownloadProgress",

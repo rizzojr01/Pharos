@@ -204,3 +204,21 @@ load) and larger min-spacing (fewer "are we there yet?" transitions). See
   inside `Navigate.svelte`'s **Start** handler — already wired up.
 - Synthesized beacon tones, not Soundscape's audio assets. To use the
   originals, see [`app/src/assets/README.md`](app/src/assets/README.md).
+
+## Model licenses (research prototype)
+
+Pharos is currently a non-commercial research prototype. Two on-device
+models carry licenses that MUST be revisited before any commercial
+release:
+
+- **YOLO26-depth** (nano/small, `models/depth/`, served by pharos-nl):
+  Ultralytics weights are **AGPL-3.0**. Commercial distribution requires
+  an Ultralytics Enterprise license.
+- **FastVLM-0.5B** (optional "research" scene describer): weights are
+  under the **Apple ML Research License — research use only**. The
+  vendored model code (`app/ios/App/App/FastVLM.swift`,
+  `MediaProcessingExtensions.swift`, from apple/ml-fastvlm, ported to
+  mlx-swift-lm 3.x + runtime CoreML loading) keeps Apple's sample-code
+  license; see `app/ios/App/App/ThirdParty/`. Remove this model from any
+  store/commercial build.
+- SmolVLM2-500M (default describer) is Apache 2.0 — no restrictions.
