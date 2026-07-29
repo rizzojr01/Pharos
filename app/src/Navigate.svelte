@@ -42,6 +42,12 @@
     startCamera as pathScoutStartCamera,
     stopCamera as pathScoutStopCamera,
     watchPosture,
+    safeDepthAvailability,
+    downloadDepthModel,
+    setDepthEnabled,
+    shouldRequestDepth,
+    type DepthAvailability,
+    type DepthVariant,
     type PostureWatcher,
     type PathScoutEngine,
   } from "./lib/pathScout";
@@ -298,6 +304,21 @@
     memoryOK: false,
   });
   let describeDownloading = $state(false);
+
+  // Metric depth (YOLO26-depth nano/small + LiDAR when the VPS session
+  // runs). "off" keeps today's pinhole estimates; a variant choice loads
+  // that CoreML model and turns on LiDAR frameSemantics. Depth runs on
+  // guidance scans only (see shouldRequestDepth) so preview polls stay fast.
+  let depthAvail = $state<DepthAvailability>({
+    supported: false,
+    lidar: false,
+    downloaded: { nano: false, small: false },
+    variant: "",
+  });
+  let depthChoice = $state<"off" | DepthVariant>("off");
+  let depthDownloading = $state<DepthVariant | null>(null);
+  let depthSource = $state<string>("none");
+  let depthLatencyMs = $state<number | null>(null);
   let describeBusy = $state(false);
   let describeLatencyMs = $state<number | null>(null);
   let describeTicker: ReturnType<typeof setInterval> | null = null;
@@ -391,6 +412,9 @@
     void safeDescribeAvailability().then((a) => {
       describeAvail = a;
     });
+    void safeDepthAvailability().then((a) => {
+      depthAvail = a;
+    });
     void safeGeoFixAvailable().then((ok) => {
       geoFixAvailable = ok;
     });
@@ -452,9 +476,20 @@
     const result = await pathScoutScan({
       engine: pathScoutEngine,
       ...(wantPreview ? { preview: true } : {}),
+      depth: shouldRequestDepth(
+        depthChoice !== "off",
+        wantPreview,
+        Date.now(),
+        lastScoutAnnounceAt,
+        PATH_SCOUT_INTERVAL_MS,
+      ),
     });
     if (result && typeof result.latencyMs === "number") {
       pathScoutLatencyMs = result.latencyMs;
+    }
+    if (result?.depthSource) {
+      depthSource = result.depthSource;
+      depthLatencyMs = result.depthLatencyMs ?? null;
     }
     if (wantPreview && result?.previewJpeg) {
       pathScoutPreviewSrc = `data:image/jpeg;base64,${result.previewJpeg}`;
@@ -512,6 +547,56 @@
     describeBusy = false;
     if (pathScoutActive && !pathScoutLoopHandle) {
       pathScoutLoopHandle = setTimeout(() => void runPathScoutLoop(), 1000);
+    }
+  }
+
+  async function changeDepth(choice: "off" | DepthVariant): Promise<void> {
+    if (depthChoice === choice) return;
+    if (choice === "off") {
+      depthChoice = "off";
+      depthSource = "none";
+      depthLatencyMs = null;
+      await setDepthEnabled(false);
+      announce("Depth off.", { dedupeMs: 1000 });
+      return;
+    }
+    if (!depthAvail.downloaded[choice]) return; // button should be disabled
+    const ok = await setDepthEnabled(true, choice);
+    if (ok) {
+      depthChoice = choice;
+      depthLatencyMs = null;
+      announce(`Depth on, ${choice} model.`, { dedupeMs: 1000 });
+    } else {
+      announce("Depth model could not load. Try re-downloading it.", {
+        interrupt: true,
+      });
+    }
+  }
+
+  async function downloadDepth(variant: DepthVariant): Promise<void> {
+    if (depthDownloading) return;
+    depthDownloading = variant;
+    const size = variant === "nano" ? "13" : "27";
+    announce(`Downloading the ${variant} depth model, ${size} megabytes.`, {
+      interrupt: true,
+    });
+    let lastPct = 0;
+    const ok = await downloadDepthModel(variant, (frac) => {
+      const step = progressStep(frac, lastPct);
+      if (step != null) {
+        lastPct = step;
+        announce(`Download ${step} percent.`, { dedupeMs: 4000 });
+      }
+    });
+    depthDownloading = null;
+    depthAvail = await safeDepthAvailability();
+    if (ok) {
+      announce(`${variant} depth model ready.`, { interrupt: true });
+      await changeDepth(variant);
+    } else {
+      announce("Download failed. Check your connection and try again.", {
+        interrupt: true,
+      });
     }
   }
 
@@ -1385,6 +1470,42 @@
                   aria-pressed={pathScoutPreview}
                   onclick={() => changePathScoutPreview(true)}>On</button>
         </fieldset>
+        {#if depthAvail.supported}
+          <fieldset class="mode-switch">
+            <legend>
+              Depth{#if depthChoice !== "off"}{#if depthSource === "lidar"}
+                &nbsp;(LiDAR){:else if depthLatencyMs != null}
+                &nbsp;({depthLatencyMs.toFixed(0)} ms){/if}{/if}
+            </legend>
+            <button type="button" class:selected={depthChoice === "off"}
+                    aria-pressed={depthChoice === "off"}
+                    onclick={() => void changeDepth("off")}>Off</button>
+            <button type="button" class:selected={depthChoice === "nano"}
+                    aria-pressed={depthChoice === "nano"}
+                    disabled={!depthAvail.downloaded.nano}
+                    onclick={() => void changeDepth("nano")}>Nano</button>
+            <button type="button" class:selected={depthChoice === "small"}
+                    aria-pressed={depthChoice === "small"}
+                    disabled={!depthAvail.downloaded.small}
+                    onclick={() => void changeDepth("small")}>Small</button>
+          </fieldset>
+          {#if !depthAvail.downloaded.nano}
+            <button type="button" onclick={() => void downloadDepth("nano")}
+                    disabled={depthDownloading != null}>
+              {depthDownloading === "nano"
+                ? "Downloading nano depth model..."
+                : "Download depth model — nano (13 MB)"}
+            </button>
+          {/if}
+          {#if !depthAvail.downloaded.small}
+            <button type="button" onclick={() => void downloadDepth("small")}
+                    disabled={depthDownloading != null}>
+              {depthDownloading === "small"
+                ? "Downloading small depth model..."
+                : "Download depth model — small (27 MB)"}
+            </button>
+          {/if}
+        {/if}
         {#if describeAvail.available && !describeAvail.downloaded}
           <button type="button" onclick={() => void downloadDescriber()}
                   disabled={describeDownloading}>

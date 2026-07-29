@@ -1,0 +1,36 @@
+{
+ "nano": {
+  "package": "PharosDepthN.mlpackage",
+  "files": [
+   {
+    "path": "PharosDepthN.mlpackage/Data/com.apple.CoreML/model.mlmodel",
+    "size": 162784
+   },
+   {
+    "path": "PharosDepthN.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
+    "size": 10343040
+   },
+   {
+    "path": "PharosDepthN.mlpackage/Manifest.json",
+    "size": 617
+   }
+  ]
+ },
+ "small": {
+  "package": "PharosDepthS.mlpackage",
+  "files": [
+   {
+    "path": "PharosDepthS.mlpackage/Data/com.apple.CoreML/model.mlmodel",
+    "size": 162996
+   },
+   {
+    "path": "PharosDepthS.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
+    "size": 24064448
+   },
+   {
+    "path": "PharosDepthS.mlpackage/Manifest.json",
+    "size": 617
+   }
+  ]
+ }
+}

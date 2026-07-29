@@ -37,48 +37,6 @@ enum SceneDescribeError: LocalizedError {
     }
 }
 
-/// Thread-safe download progress bookkeeping: throttles JS events to
-/// meaningful deltas (the raw handler fires per network chunk), logs a
-/// diagnostic line every few seconds, and tracks the last time the
-/// fraction actually advanced so a stall can be detected and cancelled
-/// instead of hanging the UI forever.
-private final class DownloadWatch: @unchecked Sendable {
-    private let lock = NSLock()
-    private var lastFraction: Double = -1
-    private var lastChangeAt = CFAbsoluteTimeGetCurrent()
-    private var lastForwarded: Double = -1
-    private var lastLogAt: CFAbsoluteTime = 0
-
-    /// Record a callback; returns true when the value is worth forwarding.
-    func tick(_ f: Double) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        let now = CFAbsoluteTimeGetCurrent()
-        if f > lastFraction {
-            lastFraction = f
-            lastChangeAt = now
-        }
-        if now - lastLogAt > 5 {
-            lastLogAt = now
-            NSLog("[SceneDescriber] download %.2f%%", f * 100)
-        }
-        if f >= 1 || f - lastForwarded >= 0.005 {
-            lastForwarded = f
-            return true
-        }
-        return false
-    }
-
-    var stalledSeconds: Double {
-        lock.lock()
-        defer { lock.unlock() }
-        // Once the bytes are in, weight loading legitimately reports no
-        // progress — never treat that phase as a stall.
-        if lastFraction >= 0.999 { return 0 }
-        return CFAbsoluteTimeGetCurrent() - lastChangeAt
-    }
-}
-
 actor SceneDescriber {
     /// Pinned model snapshot (Apache 2.0): 8-bit language model with a
     /// full-precision vision encoder (vision quantizes badly). 620 MB on
@@ -161,29 +119,13 @@ actor SceneDescriber {
         let marker = dir.appendingPathComponent(Self.completeMarker)
 
         if !FileManager.default.fileExists(atPath: marker.path) {
-            let watch = DownloadWatch()
-            let work = Task {
-                try await Self.fetchAllFiles(into: dir, watch: watch, progress: progress)
-            }
-            // Stall watchdog: 90 s with zero byte progress cancels so the UI
-            // speaks a retry message instead of hanging. Completed files are
-            // size-verified and skipped on the next attempt.
-            let watchdog = Task {
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 15_000_000_000)
-                    if watch.stalledSeconds > 90 {
-                        NSLog("[SceneDescriber] download stalled; cancelling")
-                        work.cancel()
-                        break
-                    }
-                }
-            }
-            defer { watchdog.cancel() }
             do {
-                try await work.value
-            } catch {
-                if work.isCancelled { throw SceneDescribeError.downloadStalled }
-                throw error
+                try await ModelDownloader.fetchRepo(
+                    repoID: Self.modelID, into: dir,
+                    wantedExtensions: ["safetensors", "json", "txt"],
+                    label: "SceneDescriber", progress: progress)
+            } catch is ModelDownloadError {
+                throw SceneDescribeError.downloadStalled
             }
             try Data().write(to: marker)
         }
@@ -194,96 +136,6 @@ actor SceneDescriber {
             from: dir, using: #huggingFaceTokenizerLoader())
         // Keep the Metal cache small; activations dominate anyway.
         MLX.GPU.set(cacheLimit: 20 * 1024 * 1024)
-    }
-
-    // MARK: Direct download (URLSession; bypasses the broken hub path)
-
-    private struct TreeEntry: Decodable {
-        let type: String
-        let path: String
-        let size: Int64?
-    }
-
-    private static func fetchAllFiles(
-        into dir: URL,
-        watch: DownloadWatch,
-        progress: @Sendable @escaping (Double) -> Void
-    ) async throws {
-        let api = URL(string: "https://huggingface.co/api/models/\(modelID)/tree/main")!
-        let (data, resp) = try await URLSession.shared.data(from: api)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
-            throw URLError(.badServerResponse)
-        }
-        let wanted: Set<String> = ["safetensors", "json", "txt"]
-        let files = try JSONDecoder().decode([TreeEntry].self, from: data)
-            .filter { $0.type == "file" }
-            .filter { wanted.contains(($0.path as NSString).pathExtension) }
-        guard !files.isEmpty else { throw URLError(.resourceUnavailable) }
-        let totalBytes = max(files.reduce(Int64(0)) { $0 + ($1.size ?? 0) }, 1)
-
-        var doneBytes: Int64 = 0
-        for file in files {
-            try Task.checkCancellation()
-            let dest = dir.appendingPathComponent(file.path)
-            if let size = try? FileManager.default
-                .attributesOfItem(atPath: dest.path)[.size] as? Int64,
-                size == file.size
-            {
-                doneBytes += file.size ?? 0
-                let frac = Double(doneBytes) / Double(totalBytes)
-                if watch.tick(frac) { progress(frac) }
-                continue
-            }
-            let src = URL(
-                string: "https://huggingface.co/\(modelID)/resolve/main/\(file.path)")!
-            let base = doneBytes
-            try await streamDownload(from: src, to: dest) { written in
-                let frac = Double(base + written) / Double(totalBytes)
-                if watch.tick(frac) { progress(frac) }
-            }
-            doneBytes += file.size ?? 0
-        }
-    }
-
-    /// Stream a file to disk with incremental byte progress. Writes to a
-    /// .part file and moves atomically, so an interrupted transfer never
-    /// leaves a plausible-looking truncated file behind.
-    private static func streamDownload(
-        from src: URL,
-        to dest: URL,
-        onBytes: (Int64) -> Void
-    ) async throws {
-        let tmp = dest.appendingPathExtension("part")
-        FileManager.default.createFile(atPath: tmp.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: tmp)
-        defer { try? handle.close() }
-
-        let (bytes, resp) = try await URLSession.shared.bytes(from: src)
-        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-            throw URLError(.badServerResponse)
-        }
-        var buffer = Data()
-        buffer.reserveCapacity(1 << 20)
-        var written: Int64 = 0
-        for try await byte in bytes {
-            buffer.append(byte)
-            if buffer.count >= 1 << 20 {
-                try handle.write(contentsOf: buffer)
-                written += Int64(buffer.count)
-                buffer.removeAll(keepingCapacity: true)
-                onBytes(written)
-            }
-        }
-        if !buffer.isEmpty {
-            try handle.write(contentsOf: buffer)
-            written += Int64(buffer.count)
-            onBytes(written)
-        }
-        try handle.close()
-        if FileManager.default.fileExists(atPath: dest.path) {
-            try FileManager.default.removeItem(at: dest)
-        }
-        try FileManager.default.moveItem(at: tmp, to: dest)
     }
 
     func describe(_ pixelBuffer: CVPixelBuffer) async throws

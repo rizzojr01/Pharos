@@ -20,6 +20,8 @@
 		87D9F0042FD0000100CCAA50 /* MLXVLM in Frameworks */ = {isa = PBXBuildFile; productRef = 87D9F0022FD0000100CCAA50 /* MLXVLM */; };
 		87D9F0052FD0000100CCAA50 /* MLXLMCommon in Frameworks */ = {isa = PBXBuildFile; productRef = 87D9F0032FD0000100CCAA50 /* MLXLMCommon */; };
 		87D9F0072FD0000200CCAA50 /* SceneDescriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87D9F0062FD0000200CCAA50 /* SceneDescriber.swift */; };
+		87D9F0072FD0000200CCAAAA /* ModelDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87D9F0062FD0000200CCAAAA /* ModelDownloader.swift */; };
+		87D9F0072FD0000200CCAABB /* DepthEstimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87D9F0062FD0000200CCAABB /* DepthEstimator.swift */; };
 		87D9F0112FD0000400CCAA50 /* GeoFixPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87D9F0102FD0000400CCAA50 /* GeoFixPlugin.swift */; };
 		87D9F00D2FD0000300CCAA50 /* MLXHuggingFace in Frameworks */ = {isa = PBXBuildFile; productRef = 87D9F00A2FD0000300CCAA50 /* MLXHuggingFace */; };
 		87D9F00E2FD0000300CCAA50 /* HuggingFace in Frameworks */ = {isa = PBXBuildFile; productRef = 87D9F00B2FD0000300CCAA50 /* HuggingFace */; };
@@ -41,6 +43,8 @@
 		87D9EF4B2FCA22BC00CCAA50 /* PathScoutPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PathScoutPlugin.swift; sourceTree = "<group>"; };
 		87D9EF4D2FCA22BC00CCAA50 /* PathScout.onnx */ = {isa = PBXFileReference; lastKnownFileType = file; path = PathScout.onnx; sourceTree = "<group>"; };
 		87D9F0062FD0000200CCAA50 /* SceneDescriber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDescriber.swift; sourceTree = "<group>"; };
+		87D9F0062FD0000200CCAAAA /* ModelDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelDownloader.swift; sourceTree = "<group>"; };
+		87D9F0062FD0000200CCAABB /* DepthEstimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DepthEstimator.swift; sourceTree = "<group>"; };
 		87D9F0102FD0000400CCAA50 /* GeoFixPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoFixPlugin.swift; sourceTree = "<group>"; };
 		AF277DCFFFF123FFC6DF26C7 /* Pods_App.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_App.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		AF51FD2D460BCFE21FA515B2 /* Pods-App.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.release.xcconfig"; path = "Pods/Target Support Files/Pods-App/Pods-App.release.xcconfig"; sourceTree = "<group>"; };
@@ -97,6 +101,8 @@
 			children = (
 				87D9EF4B2FCA22BC00CCAA50 /* PathScoutPlugin.swift */,
 				87D9F0062FD0000200CCAA50 /* SceneDescriber.swift */,
+				87D9F0062FD0000200CCAAAA /* ModelDownloader.swift */,
+				87D9F0062FD0000200CCAABB /* DepthEstimator.swift */,
 				87D9F0102FD0000400CCAA50 /* GeoFixPlugin.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
@@ -265,6 +271,8 @@
 				87D9EF4A2FC8C95700CCAA50 /* PathScout.mlpackage in Sources */,
 				87D9EF4C2FCA22BC00CCAA50 /* PathScoutPlugin.swift in Sources */,
 				87D9F0072FD0000200CCAA50 /* SceneDescriber.swift in Sources */,
+				87D9F0072FD0000200CCAAAA /* ModelDownloader.swift in Sources */,
+				87D9F0072FD0000200CCAABB /* DepthEstimator.swift in Sources */,
 				87D9F0112FD0000400CCAA50 /* GeoFixPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
