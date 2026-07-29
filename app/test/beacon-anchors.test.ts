@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   chordDriftFt,
+  classifyBeacons,
   cornerAnchorIndices,
   haversineFt,
   placeBeaconsDP,
@@ -150,6 +151,40 @@ describe("placeBeaconsDP mandatory anchors", () => {
     // One beacon for the junction, at the apex, not two.
     const nearApex = r.indices.filter((i) => Math.abs(i - apex) <= 2);
     expect(nearApex).toEqual([apex]);
+  });
+
+  it("places a mandatory beacon at a street crossing and classifies it", () => {
+    // Straight route, crossing at 500 ft: drift alone would never place a
+    // beacon there, but the crossing anchor forces one, and classifyBeacons
+    // marks exactly that beacon as "crossing".
+    const STRAIGHT: LonLat[] = [A, [-73.964, 40.77]];
+    const crossingAlongFt = [500];
+    const r = placeBeaconsDP(STRAIGHT, {
+      maxDriftFt: 30,
+      anchorsAlongFt: crossingAlongFt,
+    });
+    const kinds = classifyBeacons(r.indices, 20, crossingAlongFt);
+    expect(kinds.filter((k) => k === "crossing")).toHaveLength(1);
+    expect(kinds[r.indices.indexOf(25)]).toBe("crossing");
+    expect(kinds[0]).toBe("normal");
+    expect(kinds[kinds.length - 1]).toBe("normal");
+  });
+
+  it("classifies a crossing merged into a nearby corner apex", () => {
+    // A crossing anchor within the 40 ft dedupe window of a corner loses
+    // the anchor slot to the apex, but the apex beacon must still be
+    // classified as a crossing (the classifier works on along-route
+    // distance, not anchor identity).
+    const samples = resamplePolyline(L_PATH, 20);
+    const apex = cornerAnchorIndices(samples, 50)[0];
+    const crossingAlongFt = [(apex + 1) * 20];
+    const r = placeBeaconsDP(L_PATH, {
+      maxDriftFt: 2000,
+      cornerThresholdDeg: 50,
+      anchorsAlongFt: crossingAlongFt,
+    });
+    const kinds = classifyBeacons(r.indices, 20, crossingAlongFt);
+    expect(kinds[r.indices.indexOf(apex)]).toBe("crossing");
   });
 
   it("drops anchors adjacent to the endpoints", () => {

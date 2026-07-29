@@ -56,7 +56,9 @@
     downloadModel,
     progressStep,
     safeDescribeAvailability,
+    setDescriberModel,
     type DescribeAvailability,
+    type DescriberModelId,
   } from "./lib/sceneDescribe";
   import {
     choosePosition,
@@ -304,6 +306,11 @@
     memoryOK: false,
   });
   let describeDownloading = $state(false);
+  // Describer model A/B: SmolVLM2 (default, Apache 2.0) vs FastVLM-0.5B
+  // ("research" — Apple ML Research License, research use only). Selection
+  // persists in localStorage and re-applies on mount; the native side is
+  // stateless across launches.
+  let describerModel = $state<DescriberModelId>("smolvlm2");
 
   // Metric depth (YOLO26-depth nano/small + LiDAR when the VPS session
   // runs). "off" keeps today's pinhole estimates; a variant choice loads
@@ -409,8 +416,15 @@
       // Prefer CoreML when present; otherwise fall back to whatever shipped.
       if (!e.coreml && e.onnx) pathScoutEngine = "onnx";
     });
-    void safeDescribeAvailability().then((a) => {
+    void safeDescribeAvailability().then(async (a) => {
       describeAvail = a;
+      const saved = localStorage.getItem("pharos.describerModel");
+      if ((saved === "smolvlm2" || saved === "fastvlm05b") && saved !== describerModel) {
+        if (await setDescriberModel(saved)) {
+          describerModel = saved;
+          describeAvail = await safeDescribeAvailability();
+        }
+      }
     });
     void safeDepthAvailability().then((a) => {
       depthAvail = a;
@@ -600,11 +614,27 @@
     }
   }
 
+  async function changeDescriberModel(m: DescriberModelId): Promise<void> {
+    if (describerModel === m) return;
+    if (await setDescriberModel(m)) {
+      describerModel = m;
+      localStorage.setItem("pharos.describerModel", m);
+      describeAvail = await safeDescribeAvailability();
+      announce(
+        m === "fastvlm05b" ? "FastVLM model, research build." : "SmolVLM model.",
+        { dedupeMs: 1000 },
+      );
+    }
+  }
+
   async function downloadDescriber(): Promise<void> {
     if (describeDownloading) return;
     describeDownloading = true;
+    const size = describerModel === "fastvlm05b"
+      ? "one point eight gigabytes"
+      : "six hundred megabytes";
     announce(
-      "Downloading the scene describer. It is six hundred megabytes; Wi-Fi is recommended. I will announce progress.",
+      `Downloading the scene describer. It is ${size}; Wi-Fi is recommended. I will announce progress.`,
       { interrupt: true },
     );
     let lastPct = 0;
@@ -614,7 +644,7 @@
         lastPct = step;
         announce(`Download ${step} percent.`, { dedupeMs: 4000 });
       }
-    });
+    }, describerModel);
     describeDownloading = false;
     if (ok) {
       describeAvail = await safeDescribeAvailability();
@@ -799,9 +829,19 @@
         // spoken beacon (or we can't tell where we are). Tightly-clustered
         // beacons still chime + advance above, but stay verbally silent so the
         // spatial audio guidance between them isn't buried under a barrage of
-        // "Beacon N of M". See MIN_BEACON_ANNOUNCE_GAP_FT.
+        // "Beacon N of M". See MIN_BEACON_ANNOUNCE_GAP_FT. Exception: a
+        // CROSSING beacon (the next target sits at a street crossing) always
+        // speaks its safety clause, gap or no gap -- the crossing warning
+        // pipeline gives the timed advance notice, this labels the spot.
         const landedAlongFt = beaconAlongFts[beaconIdx] ?? userAlongFt ?? null;
-        if (
+        const nextIsCrossing = trip.beaconKinds?.[beaconIdx] === "crossing";
+        if (nextIsCrossing) {
+          if (landedAlongFt != null) lastBeaconAnnounceAlongFt = landedAlongFt;
+          announce(
+            `Beacon ${beaconIdx} of ${totalBeacons - 1}. Road crossing ahead — use caution.`,
+            { interrupt: true, dedupeMs: 4000 },
+          );
+        } else if (
           landedAlongFt == null ||
           landedAlongFt - lastBeaconAnnounceAlongFt >= MIN_BEACON_ANNOUNCE_GAP_FT
         ) {
@@ -1276,6 +1316,7 @@
     <RouteMap
       routeCoords={trip.route.coords}
       beacons={trip.tune.result.beacons}
+      beaconKinds={trip.beaconKinds ?? []}
       nextBeaconIdx={beaconIdx}
       userPos={userMapPos ?? position?.position ?? null}
       accuracyM={position?.accuracyM ?? null}
@@ -1506,12 +1547,25 @@
             </button>
           {/if}
         {/if}
+        {#if describeAvail.available}
+          <fieldset class="mode-switch">
+            <legend>Describer model</legend>
+            <button type="button" class:selected={describerModel === "smolvlm2"}
+                    aria-pressed={describerModel === "smolvlm2"}
+                    onclick={() => void changeDescriberModel("smolvlm2")}>SmolVLM2</button>
+            <button type="button" class:selected={describerModel === "fastvlm05b"}
+                    aria-pressed={describerModel === "fastvlm05b"}
+                    onclick={() => void changeDescriberModel("fastvlm05b")}>FastVLM (research)</button>
+          </fieldset>
+        {/if}
         {#if describeAvail.available && !describeAvail.downloaded}
           <button type="button" onclick={() => void downloadDescriber()}
                   disabled={describeDownloading}>
             {describeDownloading
               ? "Downloading scene describer..."
-              : "Download scene describer (600 MB, Wi-Fi recommended)"}
+              : describerModel === "fastvlm05b"
+                ? "Download FastVLM describer (1.8 GB, Wi-Fi strongly recommended, research license)"
+                : "Download scene describer (600 MB, Wi-Fi recommended)"}
           </button>
         {/if}
       {/if}

@@ -541,6 +541,31 @@ export function placeBeaconsDP(
   };
 }
 
+/** Per-beacon role, driving map color and arrival announcements. */
+export type BeaconKind = "normal" | "crossing";
+
+/**
+ * Classify placed beacons: a beacon whose along-route position (sample
+ * index x stepFt — resampling places sample m at exactly m x stepFt) lies
+ * within toleranceFt of a street-crossing's along-route position is a
+ * "crossing" beacon. Tolerance matches the anchor dedupe window, so a
+ * crossing anchor that was merged into a nearby corner apex still gets
+ * classified as a crossing.
+ */
+export function classifyBeacons(
+  indices: readonly number[],
+  stepFt: number,
+  crossingAlongsFt: readonly number[],
+  toleranceFt = 40,
+): BeaconKind[] {
+  return indices.map((idx) => {
+    const alongFt = idx * stepFt;
+    return crossingAlongsFt.some((c) => Math.abs(c - alongFt) <= toleranceFt)
+      ? "crossing"
+      : "normal";
+  });
+}
+
 /** Drop-in TuneResult wrapper for placeBeaconsDP, so Plan/storage/Navigate
  *  can treat corner-first placement exactly like an autotune result. */
 export function tuneDP(

@@ -2,6 +2,7 @@
   import { Geolocation } from "@capacitor/geolocation";
 
   import {
+    classifyBeacons,
     CORNER_ANCHOR_DEG,
     polylineLengthFt,
     tuneDP,
@@ -224,17 +225,28 @@
       // first and needs fewer beacons than the greedy walk at the same drift
       // budget, so it's the only placement mode. TURN_GAIN biases the split
       // order toward turn apexes over gentle arcs; the drift guarantee is
-      // still on raw deviation. Sharp-turn apexes (>= CORNER_ANCHOR_DEG) and
-      // walkway forks are MANDATORY beacons regardless of drift budget -- a
-      // corner or decision point whose deviation is under budget must still
-      // be marked (placement runs after the fork fetch for this reason; it
-      // is milliseconds, so nothing is lost vs running them in parallel).
+      // still on raw deviation. Sharp-turn apexes (>= CORNER_ANCHOR_DEG),
+      // walkway forks, AND street crossings are MANDATORY beacons regardless
+      // of drift budget -- a corner, decision point, or road crossing whose
+      // deviation is under budget must still be marked (placement runs after
+      // the Overpass fetches for this reason; it is milliseconds, so nothing
+      // is lost vs running them in parallel).
       const tune = tuneDP(route.coords, driftFt, {
         stepFt,
         turnGain: TURN_GAIN,
         cornerThresholdDeg: CORNER_ANCHOR_DEG,
-        anchorsAlongFt: forks.map((f) => f.distanceAlongRouteFt),
+        anchorsAlongFt: [
+          ...forks.map((f) => f.distanceAlongRouteFt),
+          ...crossings.map((c) => c.distanceAlongRouteFt),
+        ],
       });
+      // Crossing beacons render in a warning color and speak a safety
+      // clause on arrival (see RouteMap + Navigate).
+      const beaconKinds = classifyBeacons(
+        tune.result.indices,
+        stepFt,
+        crossings.map((c) => c.distanceAlongRouteFt),
+      );
       const lengthFt = polylineLengthFt(route.coords);
       const trip: Trip = {
         savedAt: Date.now(),
@@ -247,6 +259,7 @@
         driftBudgetFt: driftFt,
         route,
         tune,
+        beaconKinds,
         crossings,
         surface,
         forks,
