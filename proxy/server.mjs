@@ -13,6 +13,16 @@
  * server-fixed (cost hygiene). Plain node:http; no framework.
  */
 import { createServer } from "node:http";
+import { createReadStream } from "node:fs";
+import { stat as fsStat } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** Root of the static model tree baked into the image (see Dockerfile). */
+const MODELS_DIR = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "models",
+);
 
 import Anthropic from "@anthropic-ai/sdk";
 
@@ -124,6 +134,38 @@ export function createProxyServer(llm = client) {
     if (req.method === "GET" && req.url === "/healthz") {
       res.writeHead(200, { "Content-Type": "text/plain", ...cors });
       res.end("ok");
+      return;
+    }
+    // Static on-demand model files (depth .mlpackage trees + manifest).
+    // Served from here because the app repo is private (raw.github 404s)
+    // and this Fly app is infrastructure we already run. GETs are cheap;
+    // no rate limit (the app size-verifies and resumes).
+    if (req.method === "GET" && req.url?.startsWith("/models/")) {
+      const rel = decodeURIComponent(req.url.slice("/models/".length));
+      const file = path.join(MODELS_DIR, rel);
+      // Path-traversal guard: the resolved path must stay inside MODELS_DIR.
+      if (!file.startsWith(MODELS_DIR + path.sep)) {
+        send(res, 404, cors, { error: "not_found" });
+        return;
+      }
+      let stat;
+      try {
+        stat = await fsStat(file);
+      } catch {
+        send(res, 404, cors, { error: "not_found" });
+        return;
+      }
+      if (!stat.isFile()) {
+        send(res, 404, cors, { error: "not_found" });
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": String(stat.size),
+        "Cache-Control": "public, max-age=86400",
+        ...cors,
+      });
+      createReadStream(file).pipe(res);
       return;
     }
     if (req.method === "OPTIONS" && req.url === "/nl-route") {
