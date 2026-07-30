@@ -156,37 +156,105 @@ final class GlassesFrameSource: @unchecked Sendable {
         case failed(String)
     }
 
+    /// Poll `cond` until true or `timeout` seconds elapse. Polling (not
+    /// AsyncStream iteration) because SDK streams don't replay the current
+    /// value -- subscribe-after-transition would hang forever.
+    private func waitFor(
+        _ timeout: Double, stepMs: UInt64 = 300, _ cond: () -> Bool
+    ) async -> Bool {
+        let deadline = CFAbsoluteTimeGetCurrent() + timeout
+        while !cond() {
+            if CFAbsoluteTimeGetCurrent() >= deadline { return false }
+            try? await Task.sleep(nanoseconds: stepMs * 1_000_000)
+        }
+        return true
+    }
+
     /// Registration + permission + device session, but no stream: safe to
-    /// call from the UI "connect" button before any scan runs.
+    /// call from the UI "connect" button before any scan runs. One tolerant
+    /// pass -- every stage that races an async Meta AI round-trip (state
+    /// sync, approval return, permission grant, Bluetooth accessory link)
+    /// waits instead of failing.
     @discardableResult
     func connect() async -> ConnectResult {
         Self.ensureConfigured()
         let wearables = Wearables.shared
 
+        // 1. Registration. Right after the user approves in Meta AI and
+        // returns, handleUrl is still processing -- the state lags a few
+        // seconds behind. Wait before concluding "not registered".
+        if wearables.registrationState != .registered {
+            emitStatus("connecting", detail: "Finishing registration")
+            _ = await waitFor(10) { wearables.registrationState == .registered }
+        }
         guard wearables.registrationState == .registered else {
             emitStatus("needsRegistration")
             return .needsRegistration
         }
-        // The device list syncs from Meta AI asynchronously -- right after
-        // launch or a fresh approval it is EMPTY for a few seconds, and
-        // permission calls throw .noDevice against an empty registry. Wait
-        // for the sync before concluding the glasses are unreachable.
+
+        // 2. Device sync. The list syncs from Meta AI asynchronously --
+        // right after launch or a fresh approval it is EMPTY for a few
+        // seconds, and permission calls throw .noDevice against an empty
+        // registry.
         if wearables.devices.isEmpty {
             emitStatus("waitingForDevice")
-            let deadline = CFAbsoluteTimeGetCurrent() + 12
-            while wearables.devices.isEmpty, CFAbsoluteTimeGetCurrent() < deadline {
-                try? await Task.sleep(nanoseconds: 500_000_000)
-            }
+            _ = await waitFor(12, stepMs: 500) { !wearables.devices.isEmpty }
         }
         guard !wearables.devices.isEmpty else {
             let detail = "No glasses found. Open Meta AI and make sure your glasses show as connected, then try again."
             emitStatus("error", detail: detail)
             return .failed(detail)
         }
+
+        // 3. Eligibility. A listed device can still be ineligible for a
+        // session: firmware too old, or the Bluetooth accessory link not
+        // up yet (folded / asleep glasses report .disconnected). Surfacing
+        // these here beats the SDK's bare "No eligible device available".
+        if let id = wearables.devices.first,
+           let device = wearables.deviceForIdentifier(id) {
+            switch device.compatibility() {
+            case .deviceUpdateRequired:
+                let detail = "Your glasses need a software update. Opening the update screen in Meta AI -- install it, then try again."
+                emitStatus("error", detail: detail)
+                Task { try? await wearables.openFirmwareUpdate() }
+                return .failed(detail)
+            case .sdkUpdateRequired:
+                let detail = "These glasses need a newer version of Pharos. Please update the app."
+                emitStatus("error", detail: detail)
+                return .failed(detail)
+            case .compatible, .undefined:
+                break
+            }
+            if device.linkState != .connected {
+                emitStatus("waitingForDevice", detail: "Waking up the glasses")
+                _ = await waitFor(20, stepMs: 500) { device.linkState == .connected }
+            }
+            guard device.linkState == .connected else {
+                let detail = "\(device.nameOrId()) is paired but not reachable. Make sure the glasses are unfolded, charged, and connected in Meta AI, then try again."
+                emitStatus("error", detail: detail)
+                return .failed(detail)
+            }
+        }
+
+        // 4. Camera permission. The grant UI lives in Meta AI, so the app
+        // backgrounds mid-request; the SDK can time the round-trip out
+        // even though the user granted. Re-check before giving up.
         do {
             var status = try await wearables.checkPermissionStatus(.camera)
             if status != .granted {
-                status = try await wearables.requestPermission(.camera)
+                emitStatus("connecting", detail: "Asking for camera permission in Meta AI")
+                do {
+                    status = try await wearables.requestPermission(.camera)
+                } catch {
+                    guard (error as? PermissionError) == .requestTimeout else { throw error }
+                    // The user likely granted while we were backgrounded and
+                    // the round-trip clock expired. Poll the actual status.
+                    let deadline = CFAbsoluteTimeGetCurrent() + 8
+                    repeat {
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        status = (try? await wearables.checkPermissionStatus(.camera)) ?? status
+                    } while status != .granted && CFAbsoluteTimeGetCurrent() < deadline
+                }
             }
             guard status == .granted else {
                 emitStatus("permissionDenied")
@@ -209,15 +277,41 @@ final class GlassesFrameSource: @unchecked Sendable {
             emitStatus("error", detail: detail)
             return .failed(detail)
         }
+
+        // 5. Session.
         do {
             try await ensureSessionStarted()
             emitStatus("connected")
             return .ok
         } catch {
-            let detail = (error as? LocalizedError)?.errorDescription
-                ?? String(describing: error)
+            let detail = Self.describeSessionError(error)
             emitStatus("error", detail: detail)
+            if (error as? DeviceSessionError) == .datAppOnTheGlassesUpdateRequired {
+                Task { try? await wearables.openDATGlassesAppUpdate() }
+            }
             return .failed(detail)
+        }
+    }
+
+    /// Friendly, speakable text for session bring-up failures.
+    private static func describeSessionError(_ error: Error) -> String {
+        guard let se = error as? DeviceSessionError else {
+            return (error as? LocalizedError)?.errorDescription
+                ?? String(describing: error)
+        }
+        switch se {
+        case .noEligibleDevice:
+            return "The glasses are not ready for a connection. Make sure they are unfolded, worn, and connected in Meta AI, then try again."
+        case .datAppOnTheGlassesUpdateRequired:
+            return "Your glasses need a software update before Pharos can connect. Opening Meta AI."
+        case .thermalCritical, .thermalEmergency:
+            return "The glasses are too hot to stream right now. Let them cool down and try again."
+        case .batteryCritical:
+            return "The glasses battery is too low to stream. Charge them and try again."
+        case .peakPowerShutdown:
+            return "The glasses shut the camera down to save power. Try again in a moment."
+        default:
+            return se.description
         }
     }
 
@@ -244,8 +338,30 @@ final class GlassesFrameSource: @unchecked Sendable {
 
         if let existing = session, existing.state == .started { return }
         if session == nil {
-            let selector = AutoDeviceSelector(wearables: Wearables.shared)
-            let created = try Wearables.shared.createSession(deviceSelector: selector)
+            // Transient failures around session creation: .noEligibleDevice
+            // while the accessory link is still settling, and
+            // .sessionAlreadyExists right after a quick off/on toggle
+            // (the SDK tears the old session down asynchronously). Retry a
+            // few times before surfacing the error.
+            var created: DeviceSession?
+            var lastError: Error = GlassesError.sessionStopped
+            for attempt in 0..<4 {
+                if attempt > 0 {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+                do {
+                    let selector = AutoDeviceSelector(wearables: Wearables.shared)
+                    created = try Wearables.shared.createSession(deviceSelector: selector)
+                    break
+                } catch {
+                    let se = error as? DeviceSessionError
+                    guard se == .noEligibleDevice || se == .sessionAlreadyExists else {
+                        throw error
+                    }
+                    lastError = error
+                }
+            }
+            guard let created else { throw lastError }
             lock.lock()
             self.session = created
             lock.unlock()

@@ -713,16 +713,14 @@
   async function retryGlassesConnect(context: string): Promise<void> {
     glassesAvail = await safeGlassesAvailability();
     if (!glassesAvail.supported) return;
-    if (glassesAvail.registered === false) {
-      glassesStatus = "needsRegistration";
-      announce("Glasses are still not registered. Approve Pharos in the Meta AI app.", {
-        interrupt: true,
-      });
-      return;
-    }
-    announce("Glasses registered. Connecting.", { dedupeMs: 2000 });
+    // Do NOT pre-judge registration here: right after the Meta AI approval
+    // the state lags a few seconds, and the native connect() already waits
+    // it out (and emits needsRegistration only when truly unregistered).
+    announce("Connecting to your glasses.", { dedupeMs: 2000 });
     const conn = await connectGlasses();
     if (!conn.ok) {
+      glassesAvail = await safeGlassesAvailability();
+      if (glassesAvail.registered === false) glassesStatus = "needsRegistration";
       announce(
         conn.error ?? `Could not connect to the glasses ${context}.`,
         { interrupt: true },
