@@ -45,6 +45,9 @@
     safeIsAvailable as pathScoutIsAvailable,
     availableEngines as pathScoutEngines,
     scan as pathScoutScan,
+    deriveGuidanceState,
+    shouldAnnounceGuidance,
+    type GuidanceState,
     startCamera as pathScoutStartCamera,
     stopCamera as pathScoutStopCamera,
     watchPosture,
@@ -282,7 +285,9 @@
   let postureWatcher: PostureWatcher | null = null;
   let pathScoutLoopHandle: ReturnType<typeof setTimeout> | null = null;
   const PATH_SCOUT_FIRST_DELAY_MS = 700;
-  const PATH_SCOUT_INTERVAL_MS = 3000;
+  // 2 s: cheap now that speech is event-driven (unchanged states are
+  // silent), and hazards surface a second sooner.
+  const PATH_SCOUT_INTERVAL_MS = 2000;
   // Debug preview (default off): when on AND path scout is active, the scan
   // loop runs faster and requests an overlaid camera frame to validate the
   // model. Audio guidance stays throttled to PATH_SCOUT_INTERVAL_MS so the
@@ -291,6 +296,10 @@
   let pathScoutPreviewSrc = $state<string | null>(null);
   let lastScoutAnnounceAt = 0;
   let lastScoutGuidance = "";
+  // Event-driven policy state: previous structured guidance state and the
+  // last time anything was voiced/earconed (drives the reassurance tick).
+  let prevGuidanceState: GuidanceState | null = null;
+  let lastScoutSignalAt = 0;
   const PATH_SCOUT_PREVIEW_INTERVAL_MS = 300;
   // Inference engine A/B: same model + downstream, swapped runtime. CoreML
   // (Vision) is default; ONNX runs the native ONNX Runtime. `engineAvail`
@@ -466,6 +475,7 @@
   async function onPathScoutLift(): Promise<void> {
     if (pathScoutActive) return;
     pathScoutActive = true;
+    resetGuidancePolicy();
     // Unified camera session: when VPS is on, the native side keeps the
     // AR session as the sole camera owner and serves PathScout frames
     // from it — lifting the phone IMPROVES localization (best view of
@@ -498,6 +508,12 @@
     await pathScoutStopCamera();
   }
 
+  function resetGuidancePolicy(): void {
+    prevGuidanceState = null;
+    lastScoutGuidance = "";
+    lastScoutSignalAt = Date.now();
+  }
+
   async function runPathScoutLoop(): Promise<void> {
     if (!pathScoutActive) return;
     const wantPreview = pathScoutPreview;
@@ -520,40 +536,39 @@
       pathScoutPreviewSrc = `data:image/jpeg;base64,${result.previewJpeg}`;
     }
     if (result && result.guidance) {
-      // Throttle the spoken guidance to the normal interval even when the
-      // preview loop is polling fast, so it doesn't chatter. `interrupt:
-      // true` so a stale beacon announcement doesn't sit on top of the
-      // safety-relevant scout sentence -- BUT an unchanged sentence never
-      // interrupts its own in-flight speech: longer guidance (side-object
-      // clauses) takes more than one scan interval to say, and restarting
-      // it every scan meant it never finished.
+      // EVENT-DRIVEN announcements: speech happens on WORTHWHILE CHANGE
+      // only (category transitions, hazards approaching a bucket closer,
+      // direction changes -- see shouldAnnounceGuidance). Steady states
+      // are silent so beacon audio and crossing warnings own the channel;
+      // a soft haptic tick every ~20 s says "still scanning, still clear".
       const now = Date.now();
-      if (now - lastScoutAnnounceAt >= PATH_SCOUT_INTERVAL_MS) {
-        // Number-insensitive comparison: distances jitter scan to scan
-        // ("object 5 feet" -> "object 6 feet"), and an exact-text match
-        // let those near-identical sentences interrupt each other
-        // mid-speech. Same sentence SHAPE within 9 s plays out fully.
+      const state = deriveGuidanceState(result);
+      const worthwhile = shouldAnnounceGuidance(prevGuidanceState, state);
+      prevGuidanceState = state;
+      if (worthwhile && now - lastScoutAnnounceAt >= PATH_SCOUT_INTERVAL_MS) {
+        // Last-line defenses kept from the fixed-cadence era: never
+        // restart a same-shaped sentence, never stomp our own in-flight
+        // speech mid-clause (defer one cycle instead).
         const shape = (s: string) => s.replace(/\d+/g, "#");
-        // And even a STRUCTURALLY different sentence (a side object
-        // flickering in/out between scans changes the clause list) must
-        // not stomp our own in-flight guidance mid-clause -- defer one
-        // cycle and let the current sentence complete. Stale non-scout
-        // speech (beacon counts) is still cut by the interrupt below.
         const scoutSpeechInFlight =
           typeof speechSynthesis !== "undefined" &&
           (speechSynthesis.speaking || speechSynthesis.pending) &&
           now - lastScoutAnnounceAt < 12000;
         if (shape(result.guidance) === shape(lastScoutGuidance) &&
             now - lastScoutAnnounceAt < 9000) {
-          // Same guidance category, recently spoken: let it finish.
+          // Same sentence shape, recently spoken: let it finish.
         } else if (scoutSpeechInFlight) {
-          // Different wording, but our previous guidance is still being
-          // spoken: re-evaluate next cycle instead of restarting.
+          prevGuidanceState = null; // re-evaluate the change next cycle
         } else {
           lastScoutAnnounceAt = now;
+          lastScoutSignalAt = now;
           lastScoutGuidance = result.guidance;
           announce(result.guidance, { interrupt: true, dedupeMs: 2500 });
         }
+      } else if (now - lastScoutSignalAt >= 20000) {
+        // Reassurance: silence is a feature, not a crash.
+        lastScoutSignalAt = now;
+        void tickHaptic();
       }
     }
     if (pathScoutActive) {
