@@ -30,7 +30,7 @@
   {#if screen === "plan"}
     <Plan onPlanned={(t) => { trip = t; screen = "navigate"; }} />
   {:else}
-    <Navigate {trip} onExit={() => (screen = "plan")} />
+    <Navigate bind:trip onExit={() => (screen = "plan")} />
   {/if}
 
   <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">

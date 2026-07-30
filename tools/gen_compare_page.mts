@@ -293,17 +293,14 @@ function placeDP(coords, maxDriftFt, anchorsAlongFt) {
   const corner = cornerAnchorIndices(samples, CORNER_ANCHOR_DEG, 3);
   const forkIdx = (anchorsAlongFt ?? []).map(ft =>
     Math.min(last - 1, Math.max(1, Math.round(ft / STEP_FT))));
-  const cornerSet = new Set(corner);
-  const anchors = [];
-  for (const idx of [...corner, ...forkIdx].sort((a, b) => a - b)) {
+  const anchors = corner.filter(i => i >= 2 && i <= last - 2);
+  for (const idx of [...forkIdx].sort((a, b) => a - b)) {
     if (idx < 2 || idx > last - 2) continue;
-    const prev = anchors[anchors.length - 1];
-    if (prev !== undefined && idx - prev <= 5) {
-      if (cornerSet.has(idx) && !cornerSet.has(prev)) anchors[anchors.length - 1] = idx;
-      continue;
-    }
+    if (corner.some(c => Math.abs(c - idx) <= 5)) continue;
+    if (anchors.some(a => Math.abs(a - idx) <= 2)) continue;
     anchors.push(idx);
   }
+  anchors.sort((a, b) => a - b);
   const seeds = [0, ...anchors, last];
   const spans = [];
   for (let s = 0; s < seeds.length - 1; s++) spans.push(measure(seeds[s], seeds[s + 1]));

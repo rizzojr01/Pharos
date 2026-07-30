@@ -31,6 +31,12 @@
     waitForSpeechEnd,
   } from "./lib/a11y";
   import {
+    classifyBeacons,
+    CORNER_ANCHOR_DEG,
+    tuneDP,
+    TURN_GAIN,
+  } from "./lib/beacon";
+  import {
     cumulativePolylineLengthsFt,
     projectPointOntoPolylineFt,
     type CrossingWaypoint,
@@ -45,7 +51,6 @@
     safeDepthAvailability,
     downloadDepthModel,
     setDepthEnabled,
-    shouldRequestDepth,
     type DepthAvailability,
     type DepthVariant,
     type PostureWatcher,
@@ -69,7 +74,7 @@
     type VpsFix,
   } from "./lib/geoFix";
   import type { PluginListenerHandle } from "@capacitor/core";
-  import type { Trip } from "./lib/storage";
+  import { saveCurrentTrip, type Trip } from "./lib/storage";
   import RouteMap from "./RouteMap.svelte";
 
   interface Props {
@@ -77,7 +82,7 @@
     onExit: () => void;
   }
 
-  let { trip, onExit }: Props = $props();
+  let { trip = $bindable(), onExit }: Props = $props();
 
   // Adaptive arrival radius. NYC urban-canyon GPS routinely reports ±15-25 m
   // accuracy, which is 50-80 ft -- *bigger* than any reasonable fixed
@@ -230,10 +235,11 @@
   // earlier beacon when the route doubles back or curves tightly,
   // causing a spurious snap to an idx beyond the no-op guard.
   const beaconAlongFts = $derived.by(() => {
-    if (!trip || !routeCumFt.length) return [];
-    return trip.tune.result.beacons.map(
+    const t = trip;
+    if (!t || !routeCumFt.length) return [];
+    return t.tune.result.beacons.map(
       (b) =>
-        projectPointOntoPolylineFt(b, trip.route.coords, routeCumFt)
+        projectPointOntoPolylineFt(b, t.route.coords, routeCumFt)
           .distanceAlongRouteFt,
     );
   });
@@ -323,6 +329,12 @@
     variant: "",
   });
   let depthChoice = $state<"off" | DepthVariant>("off");
+  // Live beacon-density (drift) retune: re-runs the app's placement on the
+  // STORED route + stored fork/crossing anchors, so the map and audio
+  // update immediately without re-planning. Assigning a fresh trip object
+  // triggers the per-trip reset effect, and the next GPS fix re-syncs the
+  // target beacon to wherever the user actually is.
+  let navDriftFt = $state(5);
   let depthDownloading = $state<DepthVariant | null>(null);
   let depthSource = $state<string>("none");
   let depthLatencyMs = $state<number | null>(null);
@@ -394,6 +406,7 @@
   $effect(() => {
     void trip;
     crossingsAnnounced = new Set();
+    navDriftFt = trip?.driftBudgetFt ?? 5;
     offRouteCount = 0;
     lastOffRouteAnnounceAt = 0;
     backtrackCandidate = null;
@@ -490,13 +503,10 @@
     const result = await pathScoutScan({
       engine: pathScoutEngine,
       ...(wantPreview ? { preview: true } : {}),
-      depth: shouldRequestDepth(
-        depthChoice !== "off",
-        wantPreview,
-        Date.now(),
-        lastScoutAnnounceAt,
-        PATH_SCOUT_INTERVAL_MS,
-      ),
+      // Depth runs on every scan while enabled: guidance scans need it
+      // for spoken distances, preview polls for the live depth inset.
+      // (nano is ~20-50 ms; fine even at the 300 ms preview cadence.)
+      depth: depthChoice !== "off",
     });
     if (result && typeof result.latencyMs === "number") {
       pathScoutLatencyMs = result.latencyMs;
@@ -562,6 +572,29 @@
     if (pathScoutActive && !pathScoutLoopHandle) {
       pathScoutLoopHandle = setTimeout(() => void runPathScoutLoop(), 1000);
     }
+  }
+
+  function retuneDrift(newDrift: number): void {
+    if (!trip) return;
+    navDriftFt = newDrift;
+    const crossingsAlongFt = (trip.crossings ?? []).map(
+      (c) => c.distanceAlongRouteFt,
+    );
+    const tune = tuneDP(trip.route.coords, newDrift, {
+      stepFt: 20,
+      turnGain: TURN_GAIN,
+      cornerThresholdDeg: CORNER_ANCHOR_DEG,
+      anchorsAlongFt: [
+        ...(trip.forks ?? []).map((f) => f.distanceAlongRouteFt),
+        ...crossingsAlongFt,
+      ],
+    });
+    const beaconKinds = classifyBeacons(tune.result.indices, 20, crossingsAlongFt);
+    trip = { ...trip, tune, beaconKinds, driftBudgetFt: newDrift };
+    void saveCurrentTrip(trip);
+    announce(`${tune.beaconCount} beacons at ${newDrift} feet drift.`, {
+      dedupeMs: 1500,
+    });
   }
 
   async function changeDepth(choice: "off" | DepthVariant): Promise<void> {
@@ -1406,6 +1439,18 @@
         {#if mode !== "rhythmic"}
           <p class="rate-hint">Rate applies in Rhythmic mode.</p>
         {/if}
+      </fieldset>
+
+      <fieldset class="mode-switch rate-fieldset">
+        <legend>Beacon density</legend>
+        <label for="navDrift">
+          Maximum drift: <strong>{navDriftFt} ft</strong> &mdash; {trip?.tune.beaconCount ?? 0} beacons
+        </label>
+        <input id="navDrift" type="range" min="1" max="150" step="1"
+               value={navDriftFt}
+               aria-valuemin="1" aria-valuemax="150" aria-valuenow={navDriftFt}
+               aria-valuetext="{navDriftFt} feet"
+               oninput={(e) => retuneDrift(Number((e.target as HTMLInputElement).value))} />
       </fieldset>
 
       <fieldset class="mode-switch">

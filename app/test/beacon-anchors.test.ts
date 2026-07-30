@@ -197,3 +197,41 @@ describe("placeBeaconsDP mandatory anchors", () => {
     expect(r.indices).toEqual([0, r.samples.length - 1]);
   });
 });
+
+describe("corner anchors are never merged into each other", () => {
+  // Regression (field screenshot, zoo S-bend): two genuine 75-80 degree
+  // corners ~100 ft apart lost one beacon to the greedy anchor merge.
+  const FT_LAT = 364_000;
+  const FT_LON = 364_000 * Math.cos((40.77 * Math.PI) / 180);
+  const pt = (x: number, y: number): LonLat => [
+    -73.97 + x / FT_LON,
+    40.77 + y / FT_LAT,
+  ];
+  // East 100 ft, sharp left (north) 100 ft, sharp right (east) 400 ft.
+  const S_BEND: LonLat[] = [pt(0, 0), pt(100, 0), pt(100, 100), pt(500, 100)];
+
+  it("keeps both corners of a tight S-bend", () => {
+    const r = placeBeaconsDP(S_BEND, {
+      maxDriftFt: 200,
+      turnGain: TURN_GAIN,
+      cornerThresholdDeg: 50,
+    });
+    for (const corner of [pt(100, 0), pt(100, 100)]) {
+      const nearest = Math.min(...r.beacons.map((b) => haversineFt(b, corner)));
+      expect(nearest).toBeLessThan(45);
+    }
+  });
+
+  it("still drops a fork within 100 ft of a corner", () => {
+    // Single-corner route so the window contains exactly one apex.
+    const samples = resamplePolyline(L_PATH, 20);
+    const apex = cornerAnchorIndices(samples, 50)[0];
+    const r = placeBeaconsDP(L_PATH, {
+      maxDriftFt: 2000,
+      cornerThresholdDeg: 50,
+      anchorsAlongFt: [(apex + 4) * 20], // fork 80 ft past the apex
+    });
+    const near = r.indices.filter((i) => Math.abs(i - apex) <= 5 && i !== 0);
+    expect(near).toEqual([apex]);
+  });
+});

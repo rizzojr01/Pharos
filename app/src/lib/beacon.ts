@@ -493,20 +493,21 @@ export function placeBeaconsDP(
   const forkIdx = (opts.anchorsAlongFt ?? []).map((ft) =>
     Math.min(last - 1, Math.max(1, Math.round(ft / stepFt))),
   );
-  const cornerSet = new Set(corner);
-  const anchors: number[] = [];
-  for (const idx of [...corner, ...forkIdx].sort((a, b) => a - b)) {
+  // Corners are UNCONDITIONAL: every NMS apex is a geometrically distinct
+  // turn (successive S-bend corners 100 ft apart each need their beacon --
+  // a greedy merge here once swallowed a real 80-degree turn). Only
+  // fork/crossing anchors dedupe: dropped within 5 samples (100 ft) of any
+  // corner (park junctions sit at the bends they create, and GPS accuracy
+  // is +-50-80 ft, so they are the same decision point) or within 2
+  // samples of an already-kept fork.
+  const anchors: number[] = corner.filter((i) => i >= 2 && i <= last - 2);
+  for (const idx of [...forkIdx].sort((a, b) => a - b)) {
     if (idx < 2 || idx > last - 2) continue; // endpoint-adjacent: already covered
-    const prev = anchors[anchors.length - 1];
-    if (prev !== undefined && idx - prev <= 5) {
-      // Within 100 ft of the previous anchor: keep the corner apex.
-      if (cornerSet.has(idx) && !cornerSet.has(prev)) {
-        anchors[anchors.length - 1] = idx;
-      }
-      continue;
-    }
+    if (corner.some((c) => Math.abs(c - idx) <= 5)) continue;
+    if (anchors.some((a) => Math.abs(a - idx) <= 2)) continue;
     anchors.push(idx);
   }
+  anchors.sort((a, b) => a - b);
 
   const seeds = [0, ...anchors, last];
   const spans: DpSpan[] = [];

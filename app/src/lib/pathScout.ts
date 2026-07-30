@@ -133,6 +133,10 @@ export interface ScanResult {
   depthLatencyMs?: number | null;
   /** Loaded NN depth variant ("nano" | "small" | ""). */
   depthModel?: string;
+  /** Ground-conditioned depth detection: nearest solid object breaking
+   *  the observed ground surface (semantics-free). */
+  depthObstacleDistFt?: number | null;
+  depthObstacleDirection?: "left" | "center" | "right" | "";
 }
 
 // The Capacitor proxy works fine even when the native side is absent;
@@ -185,23 +189,6 @@ export async function scan(
 // --------------------------------------------------------------------------- //
 // Depth (YOLO26-depth + LiDAR)                                                //
 // --------------------------------------------------------------------------- //
-
-/**
- * Whether THIS scan should pay for NN depth inference. Guidance scans
- * (the ones that may be announced) always do; 300 ms preview polls skip
- * it so the fast loop stays fast. Pure so it is unit-testable.
- */
-export function shouldRequestDepth(
-  depthOn: boolean,
-  preview: boolean,
-  nowMs: number,
-  lastAnnounceAtMs: number,
-  announceIntervalMs: number,
-): boolean {
-  if (!depthOn) return false;
-  if (!preview) return true;
-  return nowMs - lastAnnounceAtMs >= announceIntervalMs;
-}
 
 export async function safeDepthAvailability(): Promise<DepthAvailability> {
   try {

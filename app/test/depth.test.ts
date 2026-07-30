@@ -1,25 +1,22 @@
 import { describe, expect, it } from "vitest";
 
-import { shouldRequestDepth } from "../src/lib/pathScout";
+import type { ScanResult } from "../src/lib/pathScout";
 
-describe("shouldRequestDepth", () => {
-  it("never requests depth when the feature is off", () => {
-    expect(shouldRequestDepth(false, false, 10_000, 0, 3000)).toBe(false);
-    expect(shouldRequestDepth(false, true, 10_000, 0, 3000)).toBe(false);
-  });
-
-  it("always requests depth on guidance (non-preview) scans", () => {
-    expect(shouldRequestDepth(true, false, 10_000, 9_999, 3000)).toBe(true);
-  });
-
-  it("skips depth on preview polls inside the announce throttle", () => {
-    // Last announce 300 ms ago, interval 3000: this poll cannot speak, so
-    // paying for NN depth would be wasted.
-    expect(shouldRequestDepth(true, true, 10_000, 9_700, 3000)).toBe(false);
-  });
-
-  it("requests depth on the preview poll that can announce", () => {
-    expect(shouldRequestDepth(true, true, 10_000, 6_900, 3000)).toBe(true);
-    expect(shouldRequestDepth(true, true, 10_000, 7_000, 3000)).toBe(true);
+// Depth runs unconditionally while enabled (guidance scans speak the
+// distances; preview polls feed the live depth inset), so the old
+// shouldRequestDepth gating is gone. What remains TS-testable is the
+// result-shape contract the Navigate loop relies on.
+describe("ScanResult depth fields", () => {
+  it("tolerates depth-less scans (legacy / depth off)", () => {
+    const r: ScanResult = {
+      guidance: "Path is clear, continue straight.",
+      direction: "center", intensity: "strong",
+      sidewalkArea: 0.5, roadArea: 0.1,
+      curbDownAhead: false, curbUpAhead: false,
+      curbDownDistFt: null, curbUpDistFt: null,
+      curbDownPresent: false, curbUpPresent: false,
+    };
+    expect(r.depthSource ?? "none").toBe("none");
+    expect(r.depthObstacleDistFt ?? null).toBeNull();
   });
 });
