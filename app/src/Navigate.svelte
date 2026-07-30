@@ -496,6 +496,13 @@
         void changeGlassesMode(true);
       }
     });
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && glassesMode &&
+          glassesStatus !== "streaming" && glassesStatus !== "connecting") {
+        void retryGlassesConnect("after returning to the app");
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
     void watchGlassesStatus((s) => {
       const prev = glassesStatus;
       glassesStatus = s.state;
@@ -688,6 +695,36 @@
     describeBusy = false;
     if (pathScoutActive && !pathScoutLoopHandle) {
       pathScoutLoopHandle = setTimeout(() => void runPathScoutLoop(), 1000);
+    }
+  }
+
+  /** Registration round-trips through the Meta AI app and bounces back
+   *  via the pharos:// link. The old button fired it and IGNORED the
+   *  result -- even successful registration never reconnected. Now:
+   *  register -> re-probe -> announce -> auto-connect. */
+  async function finishGlassesSetup(): Promise<void> {
+    announce("Opening Meta AI to register your glasses.", { interrupt: true });
+    await startGlassesRegistration();
+    await retryGlassesConnect("after registration");
+  }
+
+  async function retryGlassesConnect(context: string): Promise<void> {
+    glassesAvail = await safeGlassesAvailability();
+    if (!glassesAvail.supported) return;
+    if (glassesAvail.registered === false) {
+      glassesStatus = "needsRegistration";
+      announce("Glasses are still not registered. Approve Pharos in the Meta AI app.", {
+        interrupt: true,
+      });
+      return;
+    }
+    announce("Glasses registered. Connecting.", { dedupeMs: 2000 });
+    const conn = await connectGlasses();
+    if (!conn.ok) {
+      announce(
+        conn.error ?? `Could not connect to the glasses ${context}.`,
+        { interrupt: true },
+      );
     }
   }
 
@@ -1723,8 +1760,8 @@
                   onclick={() => void changeGlassesMode(true)}>On</button>
         </fieldset>
         {#if glassesMode}
-          {#if glassesStatus === "needsRegistration"}
-            <button type="button" onclick={() => void startGlassesRegistration()}>
+          {#if glassesStatus === "needsRegistration" || glassesAvail.registered === false}
+            <button type="button" onclick={() => void finishGlassesSetup()}>
               Set up glasses in Meta AI
             </button>
           {/if}
