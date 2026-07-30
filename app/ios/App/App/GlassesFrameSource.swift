@@ -177,7 +177,19 @@ final class GlassesFrameSource: @unchecked Sendable {
                 return .permissionDenied
             }
         } catch {
-            let detail = String(describing: error)
+            // SDK errors carry speakable descriptions; "rawValue: 0" is
+            // useless out loud. .noDevice (the common field case) means the
+            // GLASSES aren't reachable -- a Meta AI / Bluetooth problem,
+            // not a permission one.
+            let detail: String
+            if let pe = error as? PermissionError {
+                detail = pe == .noDevice || pe == .noDeviceWithConnection
+                    ? "No glasses found. Check they are connected in the Meta AI app, then try again."
+                    : (pe.errorDescription ?? pe.description)
+            } else {
+                detail = (error as? LocalizedError)?.errorDescription
+                    ?? String(describing: error)
+            }
             emitStatus("error", detail: detail)
             return .failed(detail)
         }
