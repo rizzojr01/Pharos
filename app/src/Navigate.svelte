@@ -499,6 +499,9 @@
     void watchGlassesStatus((s) => {
       const prev = glassesStatus;
       glassesStatus = s.state;
+      if (s.state === "streaming" && prev !== "streaming") {
+        resetGuidancePolicy();
+      }
       if (s.state !== prev) {
         const spoken: Partial<Record<GlassesState, string>> = {
           streaming: "Glasses connected and streaming.",
@@ -576,6 +579,16 @@
 
   async function runPathScoutLoop(): Promise<void> {
     if (!pathScoutActive) return;
+    // Glasses stream bring-up takes seconds (session + Bluetooth) and
+    // drops during reconnects: idle-wait instead of hammering scan()
+    // into "no camera frame" rejections.
+    if (glassesMode && glassesStatus !== "streaming") {
+      pathScoutLoopHandle = setTimeout(
+        () => void runPathScoutLoop(),
+        PATH_SCOUT_INTERVAL_MS,
+      );
+      return;
+    }
     const wantPreview = pathScoutPreview;
     const result = await pathScoutScan({
       engine: pathScoutEngine,
