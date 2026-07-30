@@ -83,7 +83,7 @@ public class GeoFixPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
-        tracker.stop()
+        tracker.stopVps()
         call.resolve()
     }
 
@@ -143,6 +143,14 @@ final class GeoFixTracker: NSObject, ARSessionDelegate {
     private var garSession: GARSession?
     private var running = false
     private var pausedForCamera = false
+    /// True when the session runs WITHOUT a GARSession -- LiDAR-depth-only
+    /// mode, started by PathScout when Depth is on but VPS is off. No API
+    /// key, no ARCore, no frames leave the device.
+    private var cameraOnly = false
+    /// Set by PathScoutPlugin while its scan loop is the frame consumer;
+    /// gates whether a VPS shutdown downgrades to camera-only (depth still
+    /// needed) or stops the camera entirely.
+    var scanConsumerActive = false
     private var lastFixAt: CFAbsoluteTime = 0
     private let minFixIntervalS: CFAbsoluteTime = 1.0
 
@@ -166,6 +174,9 @@ final class GeoFixTracker: NSObject, ARSessionDelegate {
             runARConfiguration()
         }
     }
+
+    /// LiDAR scene-depth capability (device-level).
+    static var lidarSupported: Bool { sceneDepthSemantics != nil }
 
     private static var sceneDepthSemantics: ARConfiguration.FrameSemantics? {
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.smoothedSceneDepth) {
@@ -261,8 +272,40 @@ final class GeoFixTracker: NSObject, ARSessionDelegate {
         return PortraitDepth(depth: outDepth, confidence: outConf, width: dw, height: dh)
     }
 
-    func start(apiKey: String) throws {
+    /// Depth-only session: ARKit camera + LiDAR sceneDepth, NO GARSession.
+    /// Serves the unified-frame consumers exactly like the full mode.
+    func startCameraOnly() {
         guard !running else { return }
+        let ar = ARSession()
+        ar.delegate = self
+        arSession = ar
+        garSession = nil
+        cameraOnly = true
+        running = true
+        pausedForCamera = false
+        runARConfiguration()
+    }
+
+    /// True when this tracker only exists for depth (safe for PathScout to
+    /// tear down on scan stop).
+    var isCameraOnly: Bool { running && cameraOnly }
+
+    func start(apiKey: String) throws {
+        if running {
+            // Upgrade an existing camera-only session in place: attach the
+            // GARSession without restarting the camera.
+            if garSession == nil {
+                let gar = try GARSession(apiKey: apiKey, bundleIdentifier: nil)
+                let config = GARSessionConfiguration()
+                config.geospatialMode = .enabled
+                var configError: NSError?
+                gar.setConfiguration(config, error: &configError)
+                if let configError { throw configError }
+                garSession = gar
+                cameraOnly = false
+            }
+            return
+        }
         let gar = try GARSession(apiKey: apiKey, bundleIdentifier: nil)
         let config = GARSessionConfiguration()
         config.geospatialMode = .enabled
@@ -279,8 +322,20 @@ final class GeoFixTracker: NSObject, ARSessionDelegate {
         runARConfiguration()
     }
 
+    /// VPS toggle off. If depth still needs the camera (setting on, scan
+    /// loop consuming), downgrade to camera-only instead of stopping.
+    func stopVps() {
+        if wantSceneDepth && scanConsumerActive && Self.lidarSupported {
+            garSession = nil
+            cameraOnly = true
+            return
+        }
+        stop()
+    }
+
     func stop() {
         running = false
+        cameraOnly = false
         arSession?.pause()
         arSession = nil
         garSession = nil

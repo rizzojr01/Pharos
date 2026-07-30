@@ -191,6 +191,16 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     private var usingSharedFrames = false
 
     @objc func start(_ call: CAPPluginCall) {
+        // LiDAR depth decoupled from VPS: if Depth is enabled on a LiDAR
+        // device and no shared AR session is running, start one in
+        // camera-only mode (no ARCore, no key) so depth comes from LiDAR
+        // instead of the NN even with Precise fix off.
+        if !GeoFixTracker.shared.isProvidingFrames,
+           GeoFixTracker.shared.wantSceneDepth,
+           GeoFixTracker.lidarSupported {
+            GeoFixTracker.shared.startCameraOnly()
+        }
+        GeoFixTracker.shared.scanConsumerActive = true
         if GeoFixTracker.shared.isProvidingFrames {
             // Unified session: the AR camera is already running and
             // serving frames — starting AVCapture would steal it and
@@ -207,6 +217,10 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
+        GeoFixTracker.shared.scanConsumerActive = false
+        if GeoFixTracker.shared.isCameraOnly {
+            GeoFixTracker.shared.stop()
+        }
         usingSharedFrames = false
         scanner.stop()
         // Camera lowered: free the VLM weights unless a describe comes
