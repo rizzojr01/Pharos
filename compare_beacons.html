@@ -132,21 +132,49 @@ function turnAnglesDeg(samples, window) {
   return out;
 }
 
-function cornerAnchorIndices(samples, thresholdDeg, window) {
-  const n = samples.length;
+function bearingDeg(p, q) {
+  const lon1 = p[0] * Math.PI / 180, lat1 = p[1] * Math.PI / 180;
+  const lon2 = q[0] * Math.PI / 180, lat2 = q[1] * Math.PI / 180;
+  const dlon = lon2 - lon1;
+  const x = Math.sin(dlon) * Math.cos(lat2);
+  const yy = Math.cos(lat1) * Math.sin(lat2) -
+    Math.sin(lat1) * Math.cos(lat2) * Math.cos(dlon);
+  return (Math.atan2(x, yy) * 180 / Math.PI + 360) % 360;
+}
+
+// Raw-vertex corner clustering -- verbatim port of cornerAnchorsAlongFt.
+function cornerAnchorsAlongFt(coords, thresholdDeg) {
+  const n = coords.length;
   if (n < 3) return [];
-  const angles = turnAnglesDeg(samples, window);
+  const verts = [];
+  let along = 0;
+  for (let i = 1; i < n - 1; i++) {
+    along += haversineFt(coords[i - 1], coords[i]);
+    const b1 = bearingDeg(coords[i - 1], coords[i]);
+    const b2 = bearingDeg(coords[i], coords[i + 1]);
+    const turn = ((b2 - b1 + 540) % 360) - 180;
+    if (Math.abs(turn) >= 15) verts.push({ alongFt: along, turn });
+  }
   const out = [];
-  for (let m = 1; m < n - 1; m++) {
-    if (angles[m] < thresholdDeg) continue;
-    let isMax = true;
-    for (let k = Math.max(1, m - window); k < m && isMax; k++) {
-      if (angles[k] >= angles[m]) isMax = false;
+  let k = 0;
+  while (k < verts.length) {
+    let total = verts[k].turn;
+    let apex = verts[k];
+    const first = verts[k];
+    let last = verts[k];
+    let j = k + 1;
+    while (j < verts.length &&
+           Math.sign(verts[j].turn) === Math.sign(first.turn) &&
+           verts[j].alongFt - last.alongFt <= 40) {
+      total += verts[j].turn;
+      if (Math.abs(verts[j].turn) > Math.abs(apex.turn)) apex = verts[j];
+      last = verts[j];
+      j++;
     }
-    for (let k = m + 1; k <= Math.min(n - 2, m + window) && isMax; k++) {
-      if (angles[k] > angles[m]) isMax = false;
+    if (Math.abs(total) >= thresholdDeg && last.alongFt - first.alongFt <= 80) {
+      out.push(apex.alongFt);
     }
-    if (isMax) out.push(m);
+    k = j;
   }
   return out;
 }
@@ -182,9 +210,9 @@ function placeDP(coords, maxDriftFt, anchorsAlongFt) {
     return { i, j, k, d, dRaw };
   };
   const last = samples.length - 1;
-  const corner = cornerAnchorIndices(samples, CORNER_ANCHOR_DEG, 3);
-  const forkIdx = (anchorsAlongFt ?? []).map(ft =>
-    Math.min(last - 1, Math.max(1, Math.round(ft / STEP_FT))));
+  const toIdx = ft => Math.min(last - 1, Math.max(1, Math.round(ft / STEP_FT)));
+  const corner = [...new Set(cornerAnchorsAlongFt(coords, CORNER_ANCHOR_DEG).map(toIdx))];
+  const forkIdx = (anchorsAlongFt ?? []).map(toIdx);
   const anchors = corner.filter(i => i >= 2 && i <= last - 2);
   for (const idx of [...forkIdx].sort((a, b) => a - b)) {
     if (idx < 2 || idx > last - 2) continue;
