@@ -106,10 +106,8 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
             "supported": true,
             "lidar": GeoFixTracker.shared.lidarDepthAvailable,
             "lidarCapable": GeoFixTracker.lidarSupported,
-            "downloaded": [
-                "nano": DepthEstimator.isDownloaded(.nano),
-                "small": DepthEstimator.isDownloaded(.small),
-            ],
+            "downloaded": Dictionary(uniqueKeysWithValues:
+                DepthModelVariant.allCases.map { ($0.rawValue, DepthEstimator.isDownloaded($0)) }),
             "variant": scanner.depthEstimator.currentVariant?.rawValue ?? "",
         ])
     }

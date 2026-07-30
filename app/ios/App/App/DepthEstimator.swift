@@ -27,18 +27,24 @@ import Vision
 enum DepthModelVariant: String, CaseIterable {
     case nano
     case small
+    case medium
+    case large
 
     var packageName: String {
         switch self {
-        case .nano: return "PharosDepthN"
-        case .small: return "PharosDepthS"
+        case .nano:   return "PharosDepthN"
+        case .small:  return "PharosDepthS"
+        case .medium: return "PharosDepthM"
+        case .large:  return "PharosDepthL"
         }
     }
 
     var sizeLabel: String {
         switch self {
-        case .nano: return "13 MB"
-        case .small: return "27 MB"
+        case .nano:   return "13 MB"
+        case .small:  return "27 MB"
+        case .medium: return "45 MB"
+        case .large:  return "53 MB"
         }
     }
 }

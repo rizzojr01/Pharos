@@ -348,9 +348,18 @@
   let depthAvail = $state<DepthAvailability>({
     supported: false,
     lidar: false,
-    downloaded: { nano: false, small: false },
+    downloaded: { nano: false, small: false, medium: false, large: false },
     variant: "",
   });
+  // Download sizes + button labels for the YOLO26-depth ladder. Medium is
+  // the biggest accuracy jump in the family (delta1 .896 -> .921); large
+  // is the practical ceiling (x adds +0.3 pt for 2x the compute).
+  const DEPTH_VARIANTS: { id: DepthVariant; label: string; mb: string }[] = [
+    { id: "nano", label: "Nano", mb: "13" },
+    { id: "small", label: "Small", mb: "27" },
+    { id: "medium", label: "Medium", mb: "45" },
+    { id: "large", label: "Large", mb: "53" },
+  ];
   let depthChoice = $state<"off" | "lidar" | DepthVariant>("off");
   // Live beacon-density (drift) retune: re-runs the app's placement on the
   // STORED route + stored fork/crossing anchors, so the map and audio
@@ -890,7 +899,7 @@
   async function downloadDepth(variant: DepthVariant): Promise<void> {
     if (depthDownloading) return;
     depthDownloading = variant;
-    const size = variant === "nano" ? "13" : "27";
+    const size = DEPTH_VARIANTS.find((v) => v.id === variant)?.mb ?? "?";
     announce(`Downloading the ${variant} depth model, ${size} megabytes.`, {
       interrupt: true,
     });
@@ -1881,14 +1890,12 @@
                       disabled={glassesMode}
                       onclick={() => void changeDepth("lidar")}>LiDAR</button>
             {/if}
-            <button type="button" class:selected={depthChoice === "nano"}
-                    aria-pressed={depthChoice === "nano"}
-                    disabled={!depthAvail.downloaded.nano}
-                    onclick={() => void changeDepth("nano")}>Nano</button>
-            <button type="button" class:selected={depthChoice === "small"}
-                    aria-pressed={depthChoice === "small"}
-                    disabled={!depthAvail.downloaded.small}
-                    onclick={() => void changeDepth("small")}>Small</button>
+            {#each DEPTH_VARIANTS as v (v.id)}
+              <button type="button" class:selected={depthChoice === v.id}
+                      aria-pressed={depthChoice === v.id}
+                      disabled={!depthAvail.downloaded[v.id]}
+                      onclick={() => void changeDepth(v.id)}>{v.label}</button>
+            {/each}
           </fieldset>
           {#if depthAvail.lidarCapable && depthChoice !== "off"}
             <p class="muted scout-note">
@@ -1897,22 +1904,16 @@
               LiDAR); the legend shows which source is live.
             </p>
           {/if}
-          {#if !depthAvail.downloaded.nano}
-            <button type="button" onclick={() => void downloadDepth("nano")}
-                    disabled={depthDownloading != null}>
-              {depthDownloading === "nano"
-                ? "Downloading nano depth model..."
-                : "Download depth model — nano (13 MB)"}
-            </button>
-          {/if}
-          {#if !depthAvail.downloaded.small}
-            <button type="button" onclick={() => void downloadDepth("small")}
-                    disabled={depthDownloading != null}>
-              {depthDownloading === "small"
-                ? "Downloading small depth model..."
-                : "Download depth model — small (27 MB)"}
-            </button>
-          {/if}
+          {#each DEPTH_VARIANTS as v (v.id)}
+            {#if !depthAvail.downloaded[v.id]}
+              <button type="button" onclick={() => void downloadDepth(v.id)}
+                      disabled={depthDownloading != null}>
+                {depthDownloading === v.id
+                  ? `Downloading ${v.id} depth model...`
+                  : `Download depth model — ${v.id} (${v.mb} MB)`}
+              </button>
+            {/if}
+          {/each}
         {/if}
         {#if describeAvail.available}
           <fieldset class="mode-switch">

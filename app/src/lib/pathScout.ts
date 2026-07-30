@@ -28,7 +28,7 @@ export interface EngineAvailability {
 }
 
 /** Downloadable YOLO26-depth variants (see DepthEstimator.swift). */
-export type DepthVariant = "nano" | "small";
+export type DepthVariant = "nano" | "small" | "medium" | "large";
 
 export interface DepthAvailability {
   supported: boolean;
@@ -36,7 +36,7 @@ export interface DepthAvailability {
   lidar: boolean;
   /** Device has a LiDAR scanner (iPhone 12 Pro+ / Pro Max). */
   lidarCapable?: boolean;
-  downloaded: { nano: boolean; small: boolean };
+  downloaded: Record<DepthVariant, boolean>;
   /** Loaded NN variant, "" when none. */
   variant: DepthVariant | "";
 }
@@ -301,7 +301,7 @@ export async function safeDepthAvailability(): Promise<DepthAvailability> {
     return {
       supported: false,
       lidar: false,
-      downloaded: { nano: false, small: false },
+      downloaded: { nano: false, small: false, medium: false, large: false },
       variant: "",
     };
   }
