@@ -71,6 +71,7 @@
   import {
     chooseHeadingGlasses,
     connectGlasses,
+    reregisterGlasses,
     safeGlassesAvailability,
     setGlassesMode,
     startGlassesRegistration,
@@ -727,6 +728,22 @@
         { interrupt: true },
       );
     }
+  }
+
+  /** Wedged-state recovery: tear down, clear this app's Meta AI
+   *  registration, run the approval hand-off again, then connect. */
+  async function reconnectGlasses(): Promise<void> {
+    announce("Reconnecting. Opening Meta AI to re-approve Pharos.", {
+      interrupt: true,
+    });
+    const rr = await reregisterGlasses();
+    if (!rr.ok) {
+      announce(rr.error ?? "Re-registration failed. Check the glasses are connected in Meta AI.", {
+        interrupt: true,
+      });
+      return;
+    }
+    await retryGlassesConnect("after re-registration");
   }
 
   async function changeGlassesMode(on: boolean): Promise<void> {
@@ -1770,6 +1787,11 @@
           {#if glassesStatus === "needsRegistration" || glassesAvail.registered === false}
             <button type="button" onclick={() => void finishGlassesSetup()}>
               Set up glasses in Meta AI
+            </button>
+          {/if}
+          {#if glassesStatus !== "streaming"}
+            <button type="button" onclick={() => void reconnectGlasses()}>
+              Reconnect glasses (re-approve in Meta AI)
             </button>
           {/if}
           <p class="muted scout-note">

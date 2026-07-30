@@ -44,6 +44,7 @@ export interface MetaGlassesPlugin {
   connect(opts?: { mock?: boolean; mockVideoPath?: string }): Promise<void>;
   disconnect(): Promise<void>;
   setGlassesMode(opts: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  reregister(): Promise<{ registered: boolean }>;
   addListener(
     event: "glassesStatus",
     cb: (data: { state: GlassesState; detail?: string }) => void,
@@ -94,6 +95,18 @@ export async function setGlassesMode(enabled: boolean): Promise<boolean> {
     return r.enabled === enabled;
   } catch {
     return false;
+  }
+}
+
+/** Full Meta AI re-link: unregister this app, run the approval flow
+ *  again, ready for a fresh connect. For wedged states. */
+export async function reregisterGlasses(): Promise<{ ok: boolean; error?: string }> {
+  try {
+    await Native.reregister();
+    return { ok: true };
+  } catch (e) {
+    const msg = e instanceof Error && e.message ? e.message : undefined;
+    return { ok: false, error: msg };
   }
 }
 

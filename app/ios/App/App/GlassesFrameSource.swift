@@ -470,6 +470,7 @@ public class MetaGlassesPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "connect",             returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "disconnect",          returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setGlassesMode",      returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "reregister",          returnType: CAPPluginReturnPromise),
     ]
 
     override public func load() {
@@ -507,6 +508,30 @@ public class MetaGlassesPlugin: CAPPlugin, CAPBridgedPlugin {
                 ])
             } catch {
                 call.reject("Registration failed: \(String(describing: error))")
+            }
+        }
+    }
+
+    /// Nuclear option for a wedged Meta AI link: tear down the session,
+    /// clear this app's registration, and run the Meta AI approval flow
+    /// again from scratch.
+    @objc func reregister(_ call: CAPPluginCall) {
+        Task {
+            GlassesFrameSource.ensureConfigured()
+            GlassesFrameSource.shared.stop()
+            // Best-effort: unregistration can fail if we never were
+            // registered or Meta AI is unreachable -- proceed regardless,
+            // startRegistration is what re-establishes the link.
+            try? await Wearables.shared.startUnregistration()
+            do {
+                try await Wearables.shared.startRegistration()
+                call.resolve([
+                    "registered": Wearables.shared.registrationState == .registered
+                ])
+            } catch {
+                let detail = (error as? LocalizedError)?.errorDescription
+                    ?? String(describing: error)
+                call.reject("Re-registration failed: \(detail)")
             }
         }
     }
@@ -595,6 +620,30 @@ public class MetaGlassesPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func startRegistration(_ call: CAPPluginCall) {
         call.reject("Meta glasses support is not included in this build.")
+    }
+
+    /// Nuclear option for a wedged Meta AI link: tear down the session,
+    /// clear this app's registration, and run the Meta AI approval flow
+    /// again from scratch.
+    @objc func reregister(_ call: CAPPluginCall) {
+        Task {
+            GlassesFrameSource.ensureConfigured()
+            GlassesFrameSource.shared.stop()
+            // Best-effort: unregistration can fail if we never were
+            // registered or Meta AI is unreachable -- proceed regardless,
+            // startRegistration is what re-establishes the link.
+            try? await Wearables.shared.startUnregistration()
+            do {
+                try await Wearables.shared.startRegistration()
+                call.resolve([
+                    "registered": Wearables.shared.registrationState == .registered
+                ])
+            } catch {
+                let detail = (error as? LocalizedError)?.errorDescription
+                    ?? String(describing: error)
+                call.reject("Re-registration failed: \(detail)")
+            }
+        }
     }
 
     @objc func connect(_ call: CAPPluginCall) {
