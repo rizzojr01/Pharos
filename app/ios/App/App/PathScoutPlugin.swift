@@ -921,13 +921,14 @@ final class PathScoutScanner: NSObject {
         // 8c) Ground-conditioned depth obstacle detection: catches solid
         // objects the mask classes are blind to and can veto "Path is
         // clear" (composeGuidance).
-        var depthObstacle: DepthObstacle? = nil
+        var depthObstacles: [DepthObstacle] = []
         var depthObstacleMask: [UInt8]? = nil
         if let sampler {
             let det = detectDepthObstacle(classMaskUnion: classMaskUnion, sampler: sampler)
-            depthObstacle = det.obstacle
+            depthObstacles = det.obstacle
             depthObstacleMask = det.mask
         }
+        let depthObstacle = depthObstacles.min { $0.distFt < $1.distFt }
 
         // 9) Combine everything into a single human sentence.
         let guidance = composeGuidance(direction: openPath.direction,
@@ -939,7 +940,7 @@ final class PathScoutScanner: NSObject {
                                        curbDownDistFt: curbDownDistFt,
                                        curbUpDistFt: curbUpDistFt,
                                        obstacleDistFt: obstacleDistFt,
-                                       depthObstacle: depthObstacle)
+                                       depthObstacles: depthObstacles)
 
         var dict: [String: Any] = [
             "guidance":        guidance,
@@ -1387,7 +1388,7 @@ final class PathScoutScanner: NSObject {
     private func detectDepthObstacle(
         classMaskUnion: [[UInt8]],
         sampler: (Int, Int) -> Float?
-    ) -> (obstacle: DepthObstacle?, mask: [UInt8]) {
+    ) -> (obstacle: [DepthObstacle], mask: [UInt8]) {
         let size = Self.maskProtoSize
         let topY = size / 3
         var mask = [UInt8](repeating: 0, count: size * size)
@@ -1429,28 +1430,35 @@ final class PathScoutScanner: NSObject {
             y += 1
         }
 
-        // Obstacle pixels + per-third depth collections.
+        // Obstacle pixels + per-third depth collections. With NO ground
+        // rows at all (wall/fence/crowd fills the view -- exactly the "No
+        // path detected" scene), fall back to proximity mode: anything
+        // within 4.5 m is a solid object worth reporting even though no
+        // ground reference exists.
+        let anyGround = groundMed[topY..<size].contains { $0 > 0 }
         var thirds: [[Float]] = [[], [], []]
         y = topY
         while y < size {
             let rb = y * size
             let ground = groundMed[y]
-            if ground > 0 {
-                var x = 0
-                while x < size {
-                    if let d = sampler(x, y),
-                       ground - d >= 0.5, d <= ground * 0.82 {
+            var x = 0
+            while x < size {
+                if let d = sampler(x, y) {
+                    let isObstacle = anyGround
+                        ? (ground > 0 && ground - d >= 0.5 && d <= ground * 0.82)
+                        : d <= 4.5
+                    if isObstacle {
                         mask[rb + x] = 1
                         thirds[min(2, x * 3 / size)].append(d)
                     }
-                    x += 2
                 }
+                x += 2
             }
             y += 2
         }
 
         let names = ["left", "center", "right"]
-        var best: DepthObstacle? = nil
+        var found: [DepthObstacle] = []
         for t in 0..<3 where thirds[t].count >= 25 {
             var vals = thirds[t]
             vals.sort()
@@ -1458,11 +1466,9 @@ final class PathScoutScanner: NSObject {
             let d = quartile[quartile.count / 2]
             let horizontal = sqrtf(max(0, d * d - Self.phoneHeightM * Self.phoneHeightM))
             let ft = Double(horizontal) * Self.mToFt
-            if best == nil || ft < best!.distFt {
-                best = DepthObstacle(direction: names[t], distFt: ft, pixelCount: vals.count)
-            }
+            found.append(DepthObstacle(direction: names[t], distFt: ft, pixelCount: vals.count))
         }
-        return (best, mask)
+        return (found, mask)
     }
 
     /// Colorized depth inset for the debug preview: near = red, far =
@@ -1513,10 +1519,32 @@ final class PathScoutScanner: NSObject {
                                  curbDownDistFt: Double?,
                                  curbUpDistFt: Double?,
                                  obstacleDistFt: Double? = nil,
-                                 depthObstacle: DepthObstacle? = nil) -> String {
+                                 depthObstacles: [DepthObstacle] = []) -> String {
+        let depthObstacle = depthObstacles.min { $0.distFt < $1.distFt }
+        // Side objects within 15 ft explain WHY a path is narrow.
+        func sideClause() -> String {
+            let sides = depthObstacles
+                .filter { $0.direction != "center" && $0.distFt <= 15 }
+                .sorted { $0.distFt < $1.distFt }
+                .compactMap { o -> String? in
+                    guard let q = Self.quantizeFeetForSpeech(o.distFt) else { return nil }
+                    return "object \(q) feet to your \(o.direction)"
+                }
+            if sides.isEmpty { return "" }
+            return ", " + sides.joined(separator: " and ")
+        }
 
-        // Nothing recognisable in view at all.
+        // Nothing recognisable in view: still report a depth-detected
+        // solid object -- when the camera faces a wall, fence, or crowd,
+        // "what is blocking me and how far" matters MORE than path talk,
+        // and the old early return silenced it entirely.
         if sidewalkArea < 0.02 && roadArea < 0.02 && !curbDownInFan && !curbUpInFan {
+            if let od = depthObstacle, od.distFt <= 40,
+               let q = Self.quantizeFeetForSpeech(od.distFt) {
+                let dir = od.direction == "center" ? "ahead"
+                    : "to your \(od.direction)"
+                return "No clear path. Object \(dir), about \(q) feet."
+            }
             return "No path detected. Point the phone forward and try again."
         }
 
@@ -1559,7 +1587,7 @@ final class PathScoutScanner: NSObject {
                 parts.append("Path is clear, continue straight.")
             }
         case ("center", "weak"):
-            parts.append("Sidewalk narrow ahead\(about), proceed with caution.")
+            parts.append("Sidewalk narrow ahead\(sideClause()), proceed with caution.")
         case ("left", "strong"):
             parts.append("Sidewalk continues to your left, turn left.")
         case ("left", "weak"):

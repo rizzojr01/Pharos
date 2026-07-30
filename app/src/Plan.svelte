@@ -584,58 +584,121 @@
     max-width: 38rem;
     margin: 0 auto;
   }
-  h1 { font-size: 1.5rem; margin: 0; }
-  .muted { color: #777; }
-  .small { font-size: 0.85rem; }
+  h1 { font-size: 1.5rem; font-weight: 700; margin: 0.25rem 0 0; }
+  .muted { color: var(--text-muted); }
+  .small { font-size: 0.9rem; }
+
+  /* Fieldsets as cards. Floating the legend removes its special
+     "on the border" rendering so it flows as the card's heading. */
   fieldset {
-    border: 1px solid #ccc;
-    border-radius: 0.5rem;
-    padding: 0.75rem;
+    margin: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: var(--surface);
+    box-shadow: var(--shadow-1);
+    padding: 0.9rem;
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: 0.6rem;
   }
-  legend { font-weight: 600; padding: 0 0.25rem; }
+  legend {
+    float: left;
+    width: 100%;
+    padding: 0;
+    margin: 0 0 0.1rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
   label, .label { font-weight: 500; }
+
   input[type="search"], input[type="text"] {
-    padding: 0.65rem;
+    -webkit-appearance: none;
+    appearance: none;
+    padding: 0.65rem 0.75rem;
+    font-family: inherit;
     font-size: 1rem;
-    border: 1px solid #888;
-    border-radius: 0.35rem;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-s);
     min-height: 2.75rem;
   }
+  input[type="search"]::placeholder, input[type="text"]::placeholder {
+    color: var(--text-muted);
+    opacity: 0.8;
+  }
   input[type="range"] { width: 100%; }
+
   button {
     min-height: 2.75rem;
     padding: 0.6rem 1rem;
+    font-family: inherit;
     font-size: 1rem;
-    border: 1px solid #444;
-    background: #fff;
-    border-radius: 0.4rem;
+    font-weight: 500;
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    border-radius: var(--radius-s);
     cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease,
+      border-color 0.15s ease, transform 0.1s ease;
+  }
+  button:active { background: var(--surface-2); transform: scale(0.98); }
+  @media (prefers-reduced-motion: reduce) {
+    button:active { transform: none; }
   }
   button[disabled] { opacity: 0.5; cursor: not-allowed; }
   button.primary {
-    background: #1a6;
-    color: #fff;
-    border-color: #1a6;
+    background: var(--accent);
+    color: var(--on-accent);
+    border-color: transparent;
     font-weight: 600;
     min-height: 4rem;
     font-size: 1.15rem;
   }
-  button.selected, [aria-selected="true"] {
-    background: #ddeeff;
-    border-color: #246;
+  button.primary:active { background: var(--accent-press); }
+  /* Toggle buttons outside tablists (Speak, result rows): accent tint. */
+  button[aria-pressed="true"], button.selected {
+    background: var(--accent-tint);
+    border-color: var(--accent);
+    color: var(--accent-text);
   }
+
   .tabs { display: flex; gap: 0.5rem; }
   .tabs button { flex: 1; }
+  /* Mode switchers as iOS-style segmented controls: inset track,
+     selected segment filled with accent. */
+  .tabs[role="tablist"] {
+    background: var(--surface-2);
+    border-radius: calc(var(--radius-s) + 3px);
+    padding: 3px;
+    gap: 3px;
+  }
+  .tabs[role="tablist"] button {
+    border: none;
+    background: transparent;
+    font-weight: 600;
+    border-radius: var(--radius-s);
+  }
+  .tabs[role="tablist"] button:active { background: var(--border); }
+  .tabs[role="tablist"] [aria-selected="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .tabs[role="tablist"] [aria-selected="true"]:active {
+    background: var(--accent-press);
+  }
+
   .results {
     list-style: none;
     padding: 0;
     margin: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: 0.35rem;
     max-height: 16rem;
     overflow-y: auto;
   }
@@ -645,6 +708,6 @@
     white-space: normal;
   }
   .status { min-height: 1.5rem; margin: 0; }
-  .error { color: #c33; }
-  .ok    { color: #1a6; }
+  .error { color: var(--danger-text); font-weight: 500; }
+  .ok    { color: var(--success-text); font-weight: 500; }
 </style>

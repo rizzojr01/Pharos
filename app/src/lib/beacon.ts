@@ -375,41 +375,88 @@ export function turnAnglesDeg(
   return out;
 }
 
-/** Default sharpness threshold for mandatory corner anchors. The turn-angle
- *  window spans ~120 ft, so a curve of radius R reads roughly 120/R radians;
- *  50 deg only fires for R below ~140 ft -- real corners, not gentle arcs.
- *  Shared by Plan.svelte and the compare-page generator. */
+/** Default sharpness threshold for mandatory corner anchors: total turn
+ *  of a corner cluster at/above this becomes a mandatory beacon. Shared
+ *  by Plan.svelte, Navigate.svelte, and the compare-page generator. */
 export const CORNER_ANCHOR_DEG = 50;
 
+/** Raw-vertex corner clustering guards: only vertices turning at least
+ *  this much can join a corner cluster (a smooth arc's 2-10 degree
+ *  vertices never chain into a false corner)... */
+const CORNER_VERTEX_MIN_DEG = 15;
+/** ...consecutive same-direction vertices within this gap merge into one
+ *  physical corner (routers often draw one bend as 2-3 vertices)... */
+const CORNER_CLUSTER_GAP_FT = 40;
+/** ...and a cluster wider than this is a curve, not a corner. */
+const CORNER_CLUSTER_MAX_SPAN_FT = 80;
+
+/** Signed turn (deg) at vertex i of the raw polyline: + right, - left. */
+function signedTurnDeg(prev: LonLat, at: LonLat, next: LonLat): number {
+  const b1 = bearingDeg(prev, at);
+  const b2 = bearingDeg(at, next);
+  return ((b2 - b1 + 540) % 360) - 180;
+}
+
 /**
- * Indices of turn apexes with turn angle >= thresholdDeg, one per physical
- * corner. A single 90-degree corner smoothed over the +-window reads as a
- * multi-sample ridge of high angles; non-max suppression (windowed local
- * maximum, strict > on the left and >= on the right to break plateau ties
- * deterministically) keeps exactly the apex. Two distinct corners further
- * apart than the window both survive; a tight double-jog inside one window
- * collapses to a single anchor and drift-based splitting recovers the
- * second corner when the budget demands it.
+ * Corner positions (distance along the route, ft) extracted from the RAW
+ * polyline vertices -- where the router put the actual corner points.
+ *
+ * The previous resample-then-window detector was structurally lossy: a
+ * vertex falling between 20 ft samples split its turn across two samples
+ * (a 74-degree corner read as two ~37s), wide windows let adjacent
+ * opposite turns cancel, and window-sized NMS suppressed real corners 60
+ * ft from a sharper neighbor. Field result: beacons bracketing corners
+ * that never got their own anchor. Raw vertices have none of those
+ * failure modes: exact angle at the exact point.
+ *
+ * Consecutive vertices turning the SAME direction within
+ * CORNER_CLUSTER_GAP_FT merge into one physical corner (total angle,
+ * apex = sharpest vertex); opposite-direction neighbors are distinct
+ * corners and BOTH report. Clusters below thresholdDeg total, or wider
+ * than CORNER_CLUSTER_MAX_SPAN_FT (a curve), are dropped.
  */
-export function cornerAnchorIndices(
-  samples: readonly LonLat[],
+export function cornerAnchorsAlongFt(
+  coords: readonly LonLat[],
   thresholdDeg: number,
-  window = 3,
 ): number[] {
-  const n = samples.length;
+  const n = coords.length;
   if (n < 3) return [];
-  const angles = turnAnglesDeg(samples, window);
+  interface V { alongFt: number; turn: number }
+  const verts: V[] = [];
+  let along = 0;
+  for (let i = 1; i < n - 1; i++) {
+    along += haversineFt(coords[i - 1], coords[i]);
+    const turn = signedTurnDeg(coords[i - 1], coords[i], coords[i + 1]);
+    if (Math.abs(turn) >= CORNER_VERTEX_MIN_DEG) {
+      verts.push({ alongFt: along, turn });
+    }
+  }
+
   const out: number[] = [];
-  for (let m = 1; m < n - 1; m++) {
-    if (angles[m] < thresholdDeg) continue;
-    let isMax = true;
-    for (let k = Math.max(1, m - window); k < m && isMax; k++) {
-      if (angles[k] >= angles[m]) isMax = false;
+  let k = 0;
+  while (k < verts.length) {
+    let total = verts[k].turn;
+    let apex = verts[k];
+    const first = verts[k];
+    let last = verts[k];
+    let j = k + 1;
+    while (
+      j < verts.length &&
+      Math.sign(verts[j].turn) === Math.sign(first.turn) &&
+      verts[j].alongFt - last.alongFt <= CORNER_CLUSTER_GAP_FT
+    ) {
+      total += verts[j].turn;
+      if (Math.abs(verts[j].turn) > Math.abs(apex.turn)) apex = verts[j];
+      last = verts[j];
+      j++;
     }
-    for (let k = m + 1; k <= Math.min(n - 2, m + window) && isMax; k++) {
-      if (angles[k] > angles[m]) isMax = false;
+    if (
+      Math.abs(total) >= thresholdDeg &&
+      last.alongFt - first.alongFt <= CORNER_CLUSTER_MAX_SPAN_FT
+    ) {
+      out.push(apex.alongFt);
     }
-    if (isMax) out.push(m);
+    k = j;
   }
   return out;
 }
@@ -487,12 +534,12 @@ export function placeBeaconsDP(
   // (0, n-1) span -- exactly the previous behavior. Note maxCount below
   // the anchor count is not honored: mandatory wins.
   const last = samples.length - 1;
+  const toIdx = (ft: number) =>
+    Math.min(last - 1, Math.max(1, Math.round(ft / stepFt)));
   const corner = opts.cornerThresholdDeg
-    ? cornerAnchorIndices(samples, opts.cornerThresholdDeg)
+    ? [...new Set(cornerAnchorsAlongFt(coords, opts.cornerThresholdDeg).map(toIdx))]
     : [];
-  const forkIdx = (opts.anchorsAlongFt ?? []).map((ft) =>
-    Math.min(last - 1, Math.max(1, Math.round(ft / stepFt))),
-  );
+  const forkIdx = (opts.anchorsAlongFt ?? []).map(toIdx);
   // Corners are UNCONDITIONAL: every NMS apex is a geometrically distinct
   // turn (successive S-bend corners 100 ft apart each need their beacon --
   // a greedy merge here once swallowed a real 80-degree turn). Only

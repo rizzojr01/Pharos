@@ -1,0 +1,177 @@
+/* ------------------------------------------------------------------ */
+/* Pharos design tokens + base styles.                                */
+/*                                                                    */
+/* Accessibility-critical: this app is used by blind (VoiceOver) and  */
+/* low-vision pedestrians. Body-text contrast targets are ABOVE       */
+/* WCAG AA in both schemes; touch targets are >= 44px; motion is      */
+/* suppressed under prefers-reduced-motion.                           */
+/* ------------------------------------------------------------------ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Color -------------------------------------------------------- */
+  --bg: #f2f3f7;               /* iOS grouped-list background        */
+  --surface: #ffffff;          /* cards / fieldsets                  */
+  --surface-2: #e8ebf1;        /* inset tracks, unselected segments  */
+  --border: #d9dde6;
+  --border-strong: #b6bdcb;
+  --text: #14161b;             /* ~16:1 on --surface                 */
+  --text-muted: #4f5665;       /* ~7.4:1 on --surface                */
+
+  --accent: #2455c3;           /* fills; white text = 6.6:1          */
+  --accent-press: #1d47a5;
+  --on-accent: #ffffff;
+  --accent-tint: rgba(36, 85, 195, 0.1);
+  --accent-text: #1d4aae;
+
+  --danger: #c62828;           /* fills; white text = 5.6:1          */
+  --danger-press: #a82222;
+  --danger-text: #b32424;
+  --success-text: #0e6b3e;
+  --warning-text: #9a4d04;     /* amber, ~6:1 on --surface           */
+
+  /* Shape -------------------------------------------------------- */
+  --radius-s: 10px;
+  --radius-m: 14px;
+
+  /* Spacing ------------------------------------------------------ */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+
+  /* Elevation ---------------------------------------------------- */
+  --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.07);
+  --shadow-2: 0 4px 12px rgba(15, 23, 42, 0.1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1420;             /* true dark, not pure black          */
+    --surface: #171e2e;
+    --surface-2: #232c40;
+    --border: #2b3550;
+    --border-strong: #3d4a68;
+    --text: #f1f4fa;           /* ~15:1 on --surface                 */
+    --text-muted: #a6b0c3;     /* ~7.5:1 on --surface                */
+
+    --accent: #3d6fdd;
+    --accent-press: #3563c9;
+    --on-accent: #ffffff;
+    --accent-tint: rgba(122, 158, 240, 0.16);
+    --accent-text: #92b2f5;
+
+    --danger: #cf3d3d;
+    --danger-press: #b93030;
+    --danger-text: #f08c8c;
+    --success-text: #57c98a;
+    --warning-text: #f0a84e;
+
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.4);
+    --shadow-2: 0 6px 16px rgba(0, 0, 0, 0.5);
+  }
+}
+
+/* Typography ----------------------------------------------------- */
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;          /* never below 16px for body text */
+  line-height: 1.55;
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+  height: 100%;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+/* Focus / interaction -------------------------------------------- */
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Range sliders: shared accent track/thumb, 28px thumb for motor
+   accessibility. Component styles only size the input element. */
+
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 44px;             /* full-height touch target */
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  margin-top: -12px;        /* center on the 6px track */
+  border-radius: 50%;
+  background: var(--accent);
+  border: 3px solid var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 3px solid var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+input[type="range"]:disabled::-webkit-slider-thumb {
+  background: var(--border-strong);
+}
+
+input[type="range"]:disabled::-moz-range-thumb {
+  background: var(--border-strong);
+}
+
+/* Motion --------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

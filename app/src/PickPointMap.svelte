@@ -88,8 +88,16 @@
   .picker-map {
     width: 100%;
     height: 16rem;
-    border: 1px solid #ccc;
-    border-radius: 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
     overflow: hidden;
+    box-shadow: var(--shadow-1);
+    background: var(--surface-2);
+  }
+  /* Dark mode: gently dim the OSM tiles (see RouteMap). */
+  @media (prefers-color-scheme: dark) {
+    .picker-map :global(.leaflet-tile) {
+      filter: brightness(0.86) contrast(1.04);
+    }
   }
 </style>

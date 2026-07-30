@@ -3,10 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   chordDriftFt,
   classifyBeacons,
-  cornerAnchorIndices,
+  cornerAnchorsAlongFt,
   haversineFt,
   placeBeaconsDP,
-  resamplePolyline,
   TURN_GAIN,
   type LonLat,
 } from "../src/lib/beacon";
@@ -49,29 +48,54 @@ const GENTLE_ARC: LonLat[] = Array.from({ length: 41 }, (_, i) => {
   ] as LonLat;
 });
 
-describe("cornerAnchorIndices", () => {
-  it("finds exactly one anchor for one physical corner", () => {
-    const samples = resamplePolyline(L_PATH, 20);
-    const anchors = cornerAnchorIndices(samples, 50);
+describe("cornerAnchorsAlongFt (raw-vertex)", () => {
+  it("finds the corner at its exact along-route position", () => {
+    const anchors = cornerAnchorsAlongFt(L_PATH, 50);
     expect(anchors).toHaveLength(1);
-    expect(haversineFt(samples[anchors[0]], CORNER)).toBeLessThan(25);
+    // The L corner is at the end of the first ~1,100 ft leg -- exact.
+    const legFt = haversineFt(L_PATH[0], L_PATH[1]);
+    expect(Math.abs(anchors[0] - legFt)).toBeLessThan(1);
   });
 
-  it("finds no anchors on a gentle arc", () => {
-    const samples = resamplePolyline(GENTLE_ARC, 20);
-    expect(cornerAnchorIndices(samples, 50)).toHaveLength(0);
+  it("finds no corners on a gentle arc", () => {
+    expect(cornerAnchorsAlongFt(GENTLE_ARC, 50)).toHaveLength(0);
   });
 
-  it("finds all four corners of a rectangle loop", () => {
-    const samples = resamplePolyline(LOOP, 20);
-    const anchors = cornerAnchorIndices(samples, 50);
-    expect(anchors).toHaveLength(3 + 1 - 1); // 3 interior corners; the 4th is start/end
-    for (const corner of LOOP.slice(1, 4)) {
-      const nearest = Math.min(
-        ...anchors.map((i) => haversineFt(samples[i], corner)),
-      );
-      expect(nearest).toBeLessThan(30);
-    }
+  it("finds all three interior corners of a rectangle loop", () => {
+    const anchors = cornerAnchorsAlongFt(LOOP, 50);
+    expect(anchors).toHaveLength(3);
+  });
+
+  it("keeps adjacent opposite-direction corners distinct", () => {
+    // Right-left jog 100 ft apart: window-based detection cancelled these;
+    // raw vertices must report both.
+    const FT_LON = 364_000 * Math.cos((40.77 * Math.PI) / 180);
+    const FT_LAT = 364_000;
+    const pt = (x: number, y: number): LonLat => [
+      -73.97 + x / FT_LON,
+      40.77 + y / FT_LAT,
+    ];
+    const JOG: LonLat[] = [pt(0, 0), pt(300, 0), pt(300, 100), pt(600, 100)];
+    const anchors = cornerAnchorsAlongFt(JOG, 50);
+    expect(anchors).toHaveLength(2);
+    expect(Math.abs(anchors[0] - 300)).toBeLessThan(1);
+    expect(Math.abs(anchors[1] - 400)).toBeLessThan(1);
+  });
+
+  it("merges a router-split corner into one cluster", () => {
+    // One physical 80-degree bend drawn as two 40-degree vertices 20 ft
+    // apart: one corner, apex at the sharper vertex.
+    const FT_LON = 364_000 * Math.cos((40.77 * Math.PI) / 180);
+    const FT_LAT = 364_000;
+    const pt = (x: number, y: number): LonLat => [
+      -73.97 + x / FT_LON,
+      40.77 + y / FT_LAT,
+    ];
+    const SPLIT: LonLat[] = [
+      pt(0, 0), pt(200, 0), pt(220, 17), pt(240, 51), pt(240, 400),
+    ];
+    const anchors = cornerAnchorsAlongFt(SPLIT, 50);
+    expect(anchors).toHaveLength(1);
   });
 });
 
@@ -141,8 +165,7 @@ describe("placeBeaconsDP mandatory anchors", () => {
   });
 
   it("dedupes a fork within 40 ft of a corner apex (apex wins)", () => {
-    const samples = resamplePolyline(L_PATH, 20);
-    const apex = cornerAnchorIndices(samples, 50)[0];
+    const apex = Math.round(cornerAnchorsAlongFt(L_PATH, 50)[0] / 20);
     const r = placeBeaconsDP(L_PATH, {
       maxDriftFt: 2000,
       cornerThresholdDeg: 50,
@@ -175,8 +198,7 @@ describe("placeBeaconsDP mandatory anchors", () => {
     // the anchor slot to the apex, but the apex beacon must still be
     // classified as a crossing (the classifier works on along-route
     // distance, not anchor identity).
-    const samples = resamplePolyline(L_PATH, 20);
-    const apex = cornerAnchorIndices(samples, 50)[0];
+    const apex = Math.round(cornerAnchorsAlongFt(L_PATH, 50)[0] / 20);
     const crossingAlongFt = [(apex + 1) * 20];
     const r = placeBeaconsDP(L_PATH, {
       maxDriftFt: 2000,
@@ -224,8 +246,7 @@ describe("corner anchors are never merged into each other", () => {
 
   it("still drops a fork within 100 ft of a corner", () => {
     // Single-corner route so the window contains exactly one apex.
-    const samples = resamplePolyline(L_PATH, 20);
-    const apex = cornerAnchorIndices(samples, 50)[0];
+    const apex = Math.round(cornerAnchorsAlongFt(L_PATH, 50)[0] / 20);
     const r = placeBeaconsDP(L_PATH, {
       maxDriftFt: 2000,
       cornerThresholdDeg: 50,

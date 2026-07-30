@@ -39,45 +39,49 @@
 </main>
 
 <style>
-  :global(html, body) {
-    margin: 0;
-    padding: 0;
-    background: #fff;
-    color: #111;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    -webkit-text-size-adjust: 100%;
-    height: 100%;
-  }
-  :global(*) { box-sizing: border-box; }
-  :global(:focus-visible) { outline: 3px solid #1a6; outline-offset: 2px; }
   main {
     min-height: 100vh;
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-bottom: max(env(safe-area-inset-bottom), 0.5rem);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
   }
+  /* Sticky top switcher: carries the safe-area top inset itself so it
+     stays under the Dynamic Island with its own (translucent) background
+     when the page scrolls. */
   .topbar {
     display: flex;
-    gap: 0.5rem;
-    padding: 0.5rem;
-    border-bottom: 1px solid #eee;
+    gap: 4px;
+    padding: calc(0.5rem + env(safe-area-inset-top)) 0.75rem 0.5rem;
+    border-bottom: 1px solid var(--border);
     position: sticky;
     top: 0;
-    background: #fff;
-    z-index: 10;
+    background: color-mix(in srgb, var(--bg) 86%, transparent);
+    -webkit-backdrop-filter: saturate(180%) blur(14px);
+    backdrop-filter: saturate(180%) blur(14px);
+    z-index: 1100; /* above Leaflet panes/controls (Leaflet uses up to ~1000) */
   }
   .topbar button {
     flex: 1;
     min-height: 2.75rem;
-    border: 1px solid #888;
-    background: #fff;
-    border-radius: 0.4rem;
+    border: none;
+    background: var(--surface-2);
+    color: var(--text);
+    border-radius: var(--radius-s);
+    font-family: inherit;
+    font-size: 1rem;
     font-weight: 600;
     cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  .topbar button:active {
+    background: var(--border);
   }
   .topbar button.active {
-    background: #246;
-    color: #fff;
-    border-color: #246;
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .topbar button.active:active {
+    background: var(--accent-press);
   }
   .sr-only {
     position: absolute;
@@ -87,11 +91,5 @@
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
     border: 0;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    :global(*) {
-      animation-duration: 0.01ms !important;
-      transition-duration: 0.01ms !important;
-    }
   }
 </style>

@@ -290,6 +290,7 @@
   let pathScoutPreview = $state(false);
   let pathScoutPreviewSrc = $state<string | null>(null);
   let lastScoutAnnounceAt = 0;
+  let lastScoutGuidance = "";
   const PATH_SCOUT_PREVIEW_INTERVAL_MS = 300;
   // Inference engine A/B: same model + downstream, swapped runtime. CoreML
   // (Vision) is default; ONNX runs the native ONNX Runtime. `engineAvail`
@@ -522,11 +523,20 @@
       // Throttle the spoken guidance to the normal interval even when the
       // preview loop is polling fast, so it doesn't chatter. `interrupt:
       // true` so a stale beacon announcement doesn't sit on top of the
-      // safety-relevant scout sentence.
+      // safety-relevant scout sentence -- BUT an unchanged sentence never
+      // interrupts its own in-flight speech: longer guidance (side-object
+      // clauses) takes more than one scan interval to say, and restarting
+      // it every scan meant it never finished.
       const now = Date.now();
       if (now - lastScoutAnnounceAt >= PATH_SCOUT_INTERVAL_MS) {
-        lastScoutAnnounceAt = now;
-        announce(result.guidance, { interrupt: true, dedupeMs: 2500 });
+        if (result.guidance === lastScoutGuidance &&
+            now - lastScoutAnnounceAt < 9000) {
+          // Same sentence, recently started/spoken: let it play out.
+        } else {
+          lastScoutAnnounceAt = now;
+          lastScoutGuidance = result.guidance;
+          announce(result.guidance, { interrupt: true, dedupeMs: 2500 });
+        }
       }
     }
     if (pathScoutActive) {
@@ -1666,27 +1676,28 @@
     max-width: 38rem;
     margin: 0 auto;
   }
-  h1 { font-size: 1.5rem; margin: 0; }
-  .route { font-size: 1.05rem; }
-  .muted { color: #777; }
-  .scout-note { font-size: 0.85rem; margin: 0.25rem 0 0; }
+  h1 { font-size: 1.5rem; font-weight: 700; margin: 0.25rem 0 0; }
+  .route { font-size: 1.05rem; margin: 0; color: var(--text-muted); }
+  .muted { color: var(--text-muted); }
+  .scout-note { font-size: 0.9rem; margin: 0.25rem 0 0; }
   .scout-preview {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 0.5rem;
     margin: 0.5rem 0;
-    padding: 0.5rem;
-    border: 1px solid #ccc;
-    border-radius: 8px;
-    background: #000;
+    padding: 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: #000; /* camera-frame viewer stays black in both schemes */
+    box-shadow: var(--shadow-1);
   }
   .scout-preview img {
     width: 100%;
     max-width: 320px;
     aspect-ratio: 1 / 1;
     object-fit: contain;
-    border-radius: 6px;
+    border-radius: var(--radius-s);
     image-rendering: pixelated;
   }
   .scout-legend {
@@ -1697,7 +1708,7 @@
     padding: 0;
     list-style: none;
     font-size: 0.8rem;
-    color: #fff;
+    color: #fff; /* on the black preview card */
   }
   .scout-legend li { display: flex; align-items: center; gap: 0.3rem; }
   .scout-legend .sw {
@@ -1706,18 +1717,19 @@
     border-radius: 3px;
     display: inline-block;
   }
-  .scout-close { font-size: 0.85rem; }
+  .scout-close { font-size: 0.9rem; }
   .scout-meta {
     margin: 0;
     align-self: flex-start;
     font-size: 0.8rem;
     font-weight: 600;
-    color: #fff;
+    color: #fff; /* on the black preview card */
   }
-  .ok { color: #1a6; font-weight: 700; }
+  .ok { color: var(--success-text); font-weight: 700; }
   .big { font-size: 1.15rem; min-height: 4rem; }
-  .error { color: #c33; }
+  .error { color: var(--danger-text); font-weight: 500; }
 
+  /* Stat tiles ---------------------------------------------------- */
   .status-grid {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
@@ -1726,28 +1738,66 @@
   .cell {
     display: flex;
     flex-direction: column;
-    border: 1px solid #ccc;
-    border-radius: 0.5rem;
-    padding: 0.6rem 0.75rem;
-    background: #f8f8f8;
+    gap: 0.15rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    padding: 0.65rem 0.85rem;
+    background: var(--surface);
+    box-shadow: var(--shadow-1);
   }
   .cell.wide { grid-column: 1 / -1; }
-  .cell .label { font-size: 0.8rem; color: #555; text-transform: uppercase; }
-  .cell .value { font-size: 1.4rem; font-weight: 700; }
-
-  .mode-switch {
-    border: 1px solid #ccc;
-    border-radius: 0.5rem;
-    padding: 0.5rem;
-    display: flex;
-    gap: 0.5rem;
+  .cell .label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+    text-transform: uppercase;
   }
-  .mode-switch legend { padding: 0 0.25rem; font-weight: 600; }
-  .mode-switch button { flex: 1; min-height: 3rem; }
+  .cell .value {
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Fieldsets as cards; buttons inside behave like segmented controls.
+     Floating the legend removes its "on the border" rendering so it
+     flows as the card's heading (first wrapped flex row). */
+  .mode-switch {
+    margin: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: var(--surface);
+    box-shadow: var(--shadow-1);
+    padding: 0.7rem 0.75rem 0.75rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .mode-switch legend {
+    float: left;
+    width: 100%;
+    padding: 0;
+    margin: 0 0 0.35rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  .mode-switch button {
+    flex: 1;
+    min-height: 3rem;
+    border: none;
+    background: var(--surface-2);
+    font-weight: 600;
+  }
+  .mode-switch button:active { background: var(--border); }
+  .mode-switch label { font-weight: 500; }
 
   /* Beacon-rate slider: a listenability control, distinct from the
      button-group toggles above. */
-  .rate-fieldset { flex-direction: column; align-items: stretch; }
+  .rate-fieldset { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
   .rate-row {
     display: flex;
     align-items: center;
@@ -1756,26 +1806,54 @@
   }
   .rate-slider { flex: 1; min-height: 2.75rem; }
   .rate-slider:disabled { opacity: 0.45; }
-  .rate-end { font-size: 0.75rem; color: #666; }
-  .rate-value { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 3.2rem; text-align: right; }
-  .rate-hint { margin: 0.35rem 0 0; font-size: 0.75rem; color: #666; }
+  .rate-end { font-size: 0.8rem; color: var(--text-muted); }
+  .rate-value {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    min-width: 3.2rem;
+    text-align: right;
+  }
+  .rate-hint { margin: 0.35rem 0 0; font-size: 0.8rem; color: var(--text-muted); }
 
   button {
     min-height: 2.75rem;
     padding: 0.6rem 1rem;
+    font-family: inherit;
     font-size: 1rem;
-    border: 1px solid #444;
-    background: #fff;
-    border-radius: 0.4rem;
+    font-weight: 500;
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    border-radius: var(--radius-s);
     cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease,
+      border-color 0.15s ease, transform 0.1s ease;
   }
+  button:active { background: var(--surface-2); transform: scale(0.98); }
+  @media (prefers-reduced-motion: reduce) {
+    button:active { transform: none; }
+  }
+  button[disabled] { opacity: 0.5; cursor: not-allowed; }
   button.primary {
-    background: #1a6; color: #fff; border-color: #1a6; font-weight: 700;
+    background: var(--accent);
+    color: var(--on-accent);
+    border-color: transparent;
+    font-weight: 700;
   }
+  button.primary:active { background: var(--accent-press); }
   button.danger {
-    background: #c33; color: #fff; border-color: #c33; font-weight: 700;
+    background: var(--danger);
+    color: var(--on-accent);
+    border-color: transparent;
+    font-weight: 700;
   }
-  button.selected, [aria-pressed="true"] {
-    background: #ddeeff; border-color: #246;
+  button.danger:active { background: var(--danger-press); }
+  button.selected, button[aria-pressed="true"] {
+    background: var(--accent);
+    border-color: transparent;
+    color: var(--on-accent);
+  }
+  button.selected:active, button[aria-pressed="true"]:active {
+    background: var(--accent-press);
   }
 </style>
