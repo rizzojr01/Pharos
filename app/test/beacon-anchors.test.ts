@@ -258,3 +258,33 @@ describe("corner anchors are never merged into each other", () => {
     expect(near).toEqual([apex]);
   });
 });
+
+describe("micro-jog merge and slight-corner snapping", () => {
+  const FT_LON = 364_000 * Math.cos((40.77 * Math.PI) / 180);
+  const FT_LAT = 364_000;
+  const pt = (x: number, y: number): LonLat => [
+    -73.97 + x / FT_LON,
+    40.77 + y / FT_LAT,
+  ];
+
+  it("merges a street-corner curb jog into one anchor", () => {
+    // Two ~34-degree bends 15 ft apart (curb cut): one physical corner.
+    const JOGGY: LonLat[] = [pt(0, 0), pt(200, 0), pt(212, 8), pt(230, 8), pt(500, 8)];
+    const anchors = cornerAnchorsAlongFt(JOGGY, 30);
+    expect(anchors).toHaveLength(1);
+  });
+
+  it("snaps a drift-placed beacon onto a slight (sub-threshold) corner", () => {
+    // A ~23-degree kink: no mandatory anchor, but with a tight budget the
+    // splitter places a beacon nearby -- it must land ON the kink vertex.
+    const KINK = pt(300, 0);
+    const SLIGHT: LonLat[] = [pt(0, 0), KINK, pt(600, 128)]; // ~23 deg bend
+    const r = placeBeaconsDP(SLIGHT, {
+      maxDriftFt: 10,
+      turnGain: TURN_GAIN,
+      cornerThresholdDeg: 30,
+    });
+    const nearest = Math.min(...r.beacons.map((b) => haversineFt(b, KINK)));
+    expect(nearest).toBeLessThan(0.1);
+  });
+});

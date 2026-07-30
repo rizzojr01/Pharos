@@ -391,6 +391,13 @@
       lastCourse = { headingDeg: h.headingDeg, atMs: now };
     }
     if (glassesMode) {
+      // Phone held out with VPS on: a fresh, accurate VPS heading beats
+      // everything. Pocketed (no fresh VPS): course/hold policy.
+      const v = chooseHeading(h, vpsFix, now);
+      if (v.vps) {
+        lastGlassesHeading = v.fix.headingDeg;
+        return v.fix.headingDeg;
+      }
       const g = chooseHeadingGlasses(h, lastCourse, lastGlassesHeading, now);
       if (!g) return null;
       lastGlassesHeading = g.headingDeg;
@@ -672,12 +679,6 @@
   async function changeGlassesMode(on: boolean): Promise<void> {
     if (glassesMode === on) return;
     if (on) {
-      if (preciseFixEnabled) {
-        await changePreciseFix(false);
-        announce("Precise fix needs the phone camera; turned off in glasses mode.", {
-          interrupt: true,
-        });
-      }
       if (depthChoice === "lidar") {
         await changeDepth(depthAvail.downloaded.nano ? "nano" : "off");
       }
@@ -1669,7 +1670,6 @@
                   onclick={() => void changePreciseFix(false)}>Off</button>
           <button type="button" class:selected={preciseFixEnabled}
                   aria-pressed={preciseFixEnabled}
-                  disabled={glassesMode}
                   onclick={() => void changePreciseFix(true)}>On</button>
         </fieldset>
         {#if preciseFixEnabled}
@@ -1702,8 +1702,10 @@
           <p class="muted scout-note">
             Camera and audio come from your glasses; scanning runs
             continuously and only speaks when something changes. Precise
-            fix and LiDAR use the phone camera and are unavailable.
-            Continuous audio mode is recommended over Bluetooth.
+            fix still works when you hold the phone out to look around --
+            pocketed, positioning falls back to GPS. LiDAR depth needs
+            the phone camera and is unavailable. Continuous audio mode is
+            recommended over Bluetooth.
           </p>
         {/if}
       {/if}

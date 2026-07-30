@@ -172,11 +172,20 @@ function cornerAnchorsAlongFt(coords, thresholdDeg) {
       j++;
     }
     if (Math.abs(total) >= thresholdDeg && last.alongFt - first.alongFt <= 110) {
-      out.push({ alongFt: apex.alongFt, pos: apex.pos });
+      out.push({ alongFt: apex.alongFt, pos: apex.pos, totalDeg: Math.abs(total) });
     }
     k = j;
   }
-  return out;
+  const merged = [];
+  for (const a of out) {
+    const prev = merged[merged.length - 1];
+    if (prev && a.alongFt - prev.alongFt <= 25) {
+      if (a.totalDeg > prev.totalDeg) merged[merged.length - 1] = a;
+      continue;
+    }
+    merged.push(a);
+  }
+  return merged;
 }
 
 function placeDP(coords, maxDriftFt, anchorsAlongFt) {
@@ -216,6 +225,14 @@ function placeDP(coords, maxDriftFt, anchorsAlongFt) {
     cornerExact.set(toIdx(c.alongFt), c.pos);
   }
   const corner = [...cornerExact.keys()].sort((a, b) => a - b);
+  for (const c of cornerAnchorsAlongFt(coords, 15)) {
+    const idx = toIdx(c.alongFt);
+    for (const near of [idx - 1, idx, idx + 1]) {
+      if (near < 1 || near > last - 1) continue;
+      if (Math.abs(near * STEP_FT - c.alongFt) > 30) continue;
+      if (!cornerExact.has(near)) cornerExact.set(near, c.pos);
+    }
+  }
   const forkIdx = (anchorsAlongFt ?? []).map(toIdx);
   const anchors = corner.filter(i => i >= 2 && i <= last - 2);
   for (const idx of [...forkIdx].sort((a, b) => a - b)) {

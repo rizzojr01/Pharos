@@ -471,7 +471,20 @@ export function cornerAnchorsAlongFt(
     }
     k = j;
   }
-  return out;
+  // Micro-jog merge: a street-corner curb cut is often drawn as two
+  // opposite (or same) bends 10-25 ft apart -- one physical corner, and
+  // two beacons that close are indistinguishable at GPS accuracy (field
+  // case: doubled beacons after a crossing). Keep the sharper anchor.
+  const merged: CornerAnchor[] = [];
+  for (const a of out) {
+    const prev = merged[merged.length - 1];
+    if (prev && a.alongFt - prev.alongFt <= 25) {
+      if (a.totalDeg > prev.totalDeg) merged[merged.length - 1] = a;
+      continue;
+    }
+    merged.push(a);
+  }
+  return merged;
 }
 
 export function placeBeaconsDP(
@@ -559,6 +572,22 @@ export function placeBeaconsDP(
     }
   }
   const corner = [...cornerExact.keys()].sort((a, b) => a - b);
+  // SLIGHT corners (below the mandatory threshold, >= 15 deg) don't get
+  // their own beacon -- but when the DRIFT budget places a beacon within
+  // a sample of one anyway, snap it onto the bend's exact vertex: the
+  // beacon was going to be there anyway, on-the-corner beats near-the-
+  // corner, and the count doesn't change. Never overrides a mandatory
+  // corner's slot.
+  if (opts.cornerThresholdDeg) {
+    for (const c of cornerAnchorsAlongFt(coords, 15)) {
+      const idx = toIdx(c.alongFt);
+      for (const near of [idx - 1, idx, idx + 1]) {
+        if (near < 1 || near > last - 1) continue;
+        if (Math.abs(near * stepFt - c.alongFt) > 30) continue;
+        if (!cornerExact.has(near)) cornerExact.set(near, c.pos);
+      }
+    }
+  }
   const forkIdx = (opts.anchorsAlongFt ?? []).map(toIdx);
   // Corners are UNCONDITIONAL: every NMS apex is a geometrically distinct
   // turn (successive S-bend corners 100 ft apart each need their beacon --
