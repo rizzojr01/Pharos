@@ -91,8 +91,17 @@ final class GlassesFrameSource: @unchecked Sendable {
     /// Set before an intentional stream/session stop so the state listener
     /// doesn't treat it as a drop and reconnect.
     private var expectingStop = false
-    private var reconnectTask: Task<Void, Never>?
-    private var retryIndex = 0
+    /// Watchdog: while the scan consumer wants glasses frames, this loop
+    /// checks "am I actually streaming?" every 2 s and rebuilds whatever
+    /// layer is broken. Event-chained reconnects proved racy (a .stopped
+    /// arriving mid-restart either killed the healthy new stream or never
+    /// fired recovery); the supervisor heals any drop regardless of which
+    /// event was missed.
+    private var superviseTask: Task<Void, Never>?
+    private var streamStateAt: CFAbsoluteTime = 0
+    /// In-flight connect: concurrent callers (UI button, visibility retry,
+    /// supervisor) join the same attempt instead of racing sessions.
+    private var connectTask: Task<ConnectResult, Never>?
     private static let retryDelaysS: [Double] = [2, 5, 10]
 
     /// Streaming AND the newest frame is fresher than 2 s (host clock).
@@ -133,13 +142,71 @@ final class GlassesFrameSource: @unchecked Sendable {
     func setStreamActive(_ active: Bool) {
         lock.lock()
         scanActive = active
-        if active { retryIndex = 0 }
         lock.unlock()
         if active && glassesModeEnabled {
-            Task { await self.start() }
+            startSupervision()
         } else if !active {
             stop()
         }
+    }
+
+    // MARK: Stream supervision
+
+    /// Streaming (or SDK-paused) with a live stream object, or still inside
+    /// a 30 s bring-up grace window.
+    private var isStreamHealthy: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard stream != nil else { return false }
+        switch streamState {
+        case .streaming, .paused:
+            return true
+        case .stopping, .stopped:
+            return false
+        default:
+            // starting / waitingForDevice: healthy while young.
+            return CFAbsoluteTimeGetCurrent() - streamStateAt < 30
+        }
+    }
+
+    private func startSupervision() {
+        lock.lock()
+        let already = superviseTask != nil
+        lock.unlock()
+        guard !already else { return }
+        let task = Task { [weak self] in
+            var failures = 0
+            while !Task.isCancelled {
+                guard let self else { return }
+                self.lock.lock()
+                let wanted = self.scanActive && self._glassesModeEnabled
+                self.lock.unlock()
+                guard wanted else { break }
+                if self.isStreamHealthy {
+                    failures = 0
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    continue
+                }
+                if failures > 0 {
+                    let delay = Self.retryDelaysS[min(failures - 1, Self.retryDelaysS.count - 1)]
+                    self.emitStatus("reconnecting", detail: "retrying in \(Int(delay)) s")
+                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    if Task.isCancelled { return }
+                }
+                failures += 1
+                self.stop(keepSupervision: true)
+                await self.start()
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            if let self {
+                self.lock.lock()
+                self.superviseTask = nil
+                self.lock.unlock()
+            }
+        }
+        lock.lock()
+        superviseTask = task
+        lock.unlock()
     }
 
     // MARK: Bring-up
@@ -169,27 +236,53 @@ final class GlassesFrameSource: @unchecked Sendable {
         case failed(String)
     }
 
-    /// Poll `cond` until true or `timeout` seconds elapse. Polling (not
+    /// Poll `cond` until true or `timeout` seconds of FOREGROUND time
+    /// elapse. Background time doesn't count: the Meta AI approval flow
+    /// bounces the app to the background mid-connect, and a wall-clock
+    /// deadline would expire while the user reads the approval screen —
+    /// the connect attempt then wakes up already dead. Polling (not
     /// AsyncStream iteration) because SDK streams don't replay the current
     /// value -- subscribe-after-transition would hang forever.
     private func waitFor(
         _ timeout: Double, stepMs: UInt64 = 300, _ cond: () -> Bool
     ) async -> Bool {
-        let deadline = CFAbsoluteTimeGetCurrent() + timeout
+        var remainingMs = timeout * 1000
         while !cond() {
-            if CFAbsoluteTimeGetCurrent() >= deadline { return false }
+            if remainingMs <= 0 { return false }
             try? await Task.sleep(nanoseconds: stepMs * 1_000_000)
+            let active = await MainActor.run {
+                UIApplication.shared.applicationState == .active
+            }
+            if active { remainingMs -= Double(stepMs) }
         }
         return true
     }
 
     /// Registration + permission + device session, but no stream: safe to
-    /// call from the UI "connect" button before any scan runs. One tolerant
-    /// pass -- every stage that races an async Meta AI round-trip (state
-    /// sync, approval return, permission grant, Bluetooth accessory link)
-    /// waits instead of failing.
+    /// call from the UI "connect" button before any scan runs. Concurrent
+    /// callers join the in-flight attempt (dedupe) instead of racing.
     @discardableResult
     func connect() async -> ConnectResult {
+        lock.lock()
+        if let inFlight = connectTask {
+            lock.unlock()
+            return await inFlight.value
+        }
+        let task = Task { await self.connectOnce() }
+        connectTask = task
+        lock.unlock()
+        let result = await task.value
+        lock.lock()
+        connectTask = nil
+        lock.unlock()
+        return result
+    }
+
+    /// One tolerant pass -- every stage that races an async Meta AI
+    /// round-trip (state sync, approval return, permission grant,
+    /// Bluetooth accessory link) waits (in foreground time) instead of
+    /// failing.
+    private func connectOnce() async -> ConnectResult {
         Self.ensureConfigured()
         let wearables = Wearables.shared
 
@@ -275,12 +368,17 @@ final class GlassesFrameSource: @unchecked Sendable {
                 } catch {
                     guard (error as? PermissionError) == .requestTimeout else { throw error }
                     // The user likely granted while we were backgrounded and
-                    // the round-trip clock expired. Poll the actual status.
-                    let deadline = CFAbsoluteTimeGetCurrent() + 8
+                    // the round-trip clock expired. Poll the actual status
+                    // (foreground time only, same reasoning as waitFor).
+                    var remaining = 8.0
                     repeat {
                         try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        let active = await MainActor.run {
+                            UIApplication.shared.applicationState == .active
+                        }
+                        if active { remaining -= 1 }
                         status = (try? await wearables.checkPermissionStatus(.camera)) ?? status
-                    } while status != .granted && CFAbsoluteTimeGetCurrent() < deadline
+                    } while status != .granted && remaining > 0
                 }
             }
             guard status == .granted else {
@@ -452,9 +550,16 @@ final class GlassesFrameSource: @unchecked Sendable {
     }
 
     /// Tear everything down: stream, session, listener tokens, buffer.
-    func stop() {
-        reconnectTask?.cancel()
-        reconnectTask = nil
+    /// `keepSupervision: true` is the supervisor's own teardown-before-
+    /// rebuild -- it must not cancel itself.
+    func stop(keepSupervision: Bool = false) {
+        if !keepSupervision {
+            lock.lock()
+            let task = superviseTask
+            superviseTask = nil
+            lock.unlock()
+            task?.cancel()
+        }
         lock.lock()
         expectingStop = true
         let stream = self.stream
@@ -475,11 +580,13 @@ final class GlassesFrameSource: @unchecked Sendable {
     private func handleStreamState(_ state: StreamState) {
         lock.lock()
         streamState = state
-        if state == .streaming { retryIndex = 0 }
+        streamStateAt = CFAbsoluteTimeGetCurrent()
         let expected = expectingStop
-        let shouldRun = scanActive && _glassesModeEnabled
         lock.unlock()
 
+        // Status reporting only -- RECOVERY is the supervisor's job (it
+        // notices any unhealthy state within 2 s and rebuilds; reacting to
+        // individual events here proved racy).
         switch state {
         case .streaming:
             emitStatus("streaming")
@@ -492,11 +599,9 @@ final class GlassesFrameSource: @unchecked Sendable {
         case .stopping:
             break
         case .stopped:
-            if !expected && shouldRun {
-                scheduleReconnect()
-            } else {
-                emitStatus("stopped")
-            }
+            if expected { emitStatus("stopped") }
+            // Unexpected drop: stay quiet; the supervisor emits
+            // "reconnecting" with its retry cadence.
         }
     }
 
@@ -505,37 +610,6 @@ final class GlassesFrameSource: @unchecked Sendable {
         latestVideoFrame = frame
         lastFrameAt = CFAbsoluteTimeGetCurrent()
         lock.unlock()
-    }
-
-    /// Unexpected stream drop while the consumer still wants frames: retry
-    /// the FULL bring-up (session included - the drop usually means the
-    /// device link died) with 2/5/10 s backoff, then give up loudly.
-    private func scheduleReconnect() {
-        lock.lock()
-        let attempt = retryIndex
-        retryIndex += 1
-        lock.unlock()
-        guard attempt < Self.retryDelaysS.count else {
-            emitStatus("disconnected")
-            return
-        }
-        let delay = Self.retryDelaysS[attempt]
-        emitStatus("reconnecting", detail: "attempt \(attempt + 1) in \(Int(delay)) s")
-        reconnectTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            guard let self, !Task.isCancelled else { return }
-            self.lock.lock()
-            let stillWanted = self.scanActive && self._glassesModeEnabled
-            let savedRetry = self.retryIndex
-            self.lock.unlock()
-            guard stillWanted else { return }
-            self.stop()   // clears expectingStop debris + old session
-            self.lock.lock()
-            self.expectingStop = false
-            self.retryIndex = savedRetry   // stop() must not reset backoff
-            self.lock.unlock()
-            await self.start()
-        }
     }
 
     // MARK: Frame conversion

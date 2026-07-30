@@ -533,7 +533,10 @@
           permissionDenied: "Camera permission for the glasses was denied in Meta AI.",
         };
         const msg = spoken[s.state];
-        if (msg && glassesMode) announce(msg, { dedupeMs: 3000 });
+        // Reconnect attempts cycle states every few seconds during an
+        // outage; say "Reconnecting" once, not once per attempt.
+        const dedupeMs = s.state === "reconnecting" ? 20000 : 3000;
+        if (msg && glassesMode) announce(msg, { dedupeMs });
       }
     });
     void safeGeoFixAvailable().then((ok) => {
@@ -747,7 +750,14 @@
         conn.error ?? `Could not connect to the glasses ${context}.`,
         { interrupt: true },
       );
+      return;
     }
+    // Connected via a recovery path (setup return, visibility retry,
+    // reconnect button): the stream only starts once a scan consumer
+    // exists, so start scanning here too — otherwise the status sticks
+    // at "connected" and never reaches "streaming" until the user
+    // toggles glasses mode off and on.
+    if (glassesMode && running) void startGlassesScanning();
   }
 
   /** Wedged-state recovery: tear down, clear this app's Meta AI
