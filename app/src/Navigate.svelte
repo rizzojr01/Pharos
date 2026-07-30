@@ -329,7 +329,7 @@
     downloaded: { nano: false, small: false },
     variant: "",
   });
-  let depthChoice = $state<"off" | DepthVariant>("off");
+  let depthChoice = $state<"off" | "lidar" | DepthVariant>("off");
   // Live beacon-density (drift) retune: re-runs the app's placement on the
   // STORED route + stored fork/crossing anchors, so the map and audio
   // update immediately without re-planning. Assigning a fresh trip object
@@ -612,7 +612,9 @@
     });
   }
 
-  async function changeDepth(choice: "off" | DepthVariant): Promise<void> {
+  async function changeDepth(
+    choice: "off" | "lidar" | DepthVariant,
+  ): Promise<void> {
     if (depthChoice === choice) return;
     if (choice === "off") {
       depthChoice = "off";
@@ -622,8 +624,19 @@
       announce("Depth off.", { dedupeMs: 1000 });
       return;
     }
+    if (choice === "lidar") {
+      const ok = await setDepthEnabled(true, undefined, "lidar");
+      if (ok) {
+        depthChoice = "lidar";
+        depthLatencyMs = null;
+        announce("Depth on, LiDAR.", { dedupeMs: 1000 });
+      }
+      return;
+    }
     if (!depthAvail.downloaded[choice]) return; // button should be disabled
-    const ok = await setDepthEnabled(true, choice);
+    // Explicit variant choice FORCES the NN even on LiDAR phones -- the
+    // point is comparing the models against LiDAR in the field.
+    const ok = await setDepthEnabled(true, choice, "nn");
     if (ok) {
       depthChoice = choice;
       depthLatencyMs = null;
@@ -1581,6 +1594,11 @@
             <button type="button" class:selected={depthChoice === "off"}
                     aria-pressed={depthChoice === "off"}
                     onclick={() => void changeDepth("off")}>Off</button>
+            {#if depthAvail.lidarCapable}
+              <button type="button" class:selected={depthChoice === "lidar"}
+                      aria-pressed={depthChoice === "lidar"}
+                      onclick={() => void changeDepth("lidar")}>LiDAR</button>
+            {/if}
             <button type="button" class:selected={depthChoice === "nano"}
                     aria-pressed={depthChoice === "nano"}
                     disabled={!depthAvail.downloaded.nano}
@@ -1590,6 +1608,13 @@
                     disabled={!depthAvail.downloaded.small}
                     onclick={() => void changeDepth("small")}>Small</button>
           </fieldset>
+          {#if depthAvail.lidarCapable && depthChoice !== "off"}
+            <p class="muted scout-note">
+              LiDAR needs no download and no Precise fix. Picking Nano or
+              Small forces that model instead (for comparing against
+              LiDAR); the legend shows which source is live.
+            </p>
+          {/if}
           {#if !depthAvail.downloaded.nano}
             <button type="button" onclick={() => void downloadDepth("nano")}
                     disabled={depthDownloading != null}>

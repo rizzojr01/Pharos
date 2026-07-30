@@ -34,6 +34,8 @@ export interface DepthAvailability {
   supported: boolean;
   /** LiDAR depth currently riding the shared AR session. */
   lidar: boolean;
+  /** Device has a LiDAR scanner (iPhone 12 Pro+ / Pro Max). */
+  lidarCapable?: boolean;
   downloaded: { nano: boolean; small: boolean };
   /** Loaded NN variant, "" when none. */
   variant: DepthVariant | "";
@@ -82,7 +84,10 @@ export interface PathScoutPlugin {
   setDepthEnabled(opts: {
     enabled: boolean;
     variant?: DepthVariant;
-  }): Promise<{ enabled: boolean; variant?: DepthVariant }>;
+    /** "lidar" forces scene depth (LiDAR phones); "nn" forces the CoreML
+     *  variant and suppresses LiDAR -- the A/B comparison hook. */
+    source?: "lidar" | "nn";
+  }): Promise<{ enabled: boolean; source?: string; variant?: DepthVariant }>;
   deleteDepthModel(opts: { variant: DepthVariant }): Promise<void>;
   addListener(
     event: "describerDownloadProgress",
@@ -226,9 +231,10 @@ export async function downloadDepthModel(
 export async function setDepthEnabled(
   enabled: boolean,
   variant?: DepthVariant,
+  source?: "lidar" | "nn",
 ): Promise<boolean> {
   try {
-    const r = await Native.setDepthEnabled({ enabled, variant });
+    const r = await Native.setDepthEnabled({ enabled, variant, source });
     return r.enabled === enabled;
   } catch {
     return false;

@@ -102,6 +102,7 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve([
             "supported": true,
             "lidar": GeoFixTracker.shared.lidarDepthAvailable,
+            "lidarCapable": GeoFixTracker.lidarSupported,
             "downloaded": [
                 "nano": DepthEstimator.isDownloaded(.nano),
                 "small": DepthEstimator.isDownloaded(.small),
@@ -144,18 +145,69 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         if !enabled {
             estimator.unload()
             GeoFixTracker.shared.wantSceneDepth = false
+            // If a camera-only LiDAR session exists purely for depth, hand
+            // the camera back to the scanner's own capture session.
+            if GeoFixTracker.shared.isCameraOnly {
+                GeoFixTracker.shared.stop()
+                if GeoFixTracker.shared.scanConsumerActive {
+                    usingSharedFrames = false
+                    scanner.start { _ in }
+                }
+            }
             call.resolve(["enabled": false])
             return
         }
+        // Source selection, so LiDAR phones can force the NN models for
+        // A/B comparison: "lidar" uses scene depth (no NN loaded); "nn"
+        // forces the chosen CoreML variant and SUPPRESSES LiDAR even when
+        // a session could provide it. Default: lidar when capable.
+        let source = call.getString("source")
+            ?? (GeoFixTracker.lidarSupported ? "lidar" : "nn")
+
+        if source == "lidar" {
+            guard GeoFixTracker.lidarSupported else {
+                call.reject("This device has no LiDAR scanner.")
+                return
+            }
+            estimator.unload()
+            GeoFixTracker.shared.wantSceneDepth = true
+            // LIVE HANDOFF (field bug: enabling Depth after the scan camera
+            // was already running never engaged LiDAR): swap the camera to
+            // a camera-only AR session right now if the scan loop is active
+            // on the scanner's own capture session.
+            if GeoFixTracker.shared.scanConsumerActive,
+               !GeoFixTracker.shared.isProvidingFrames {
+                scanner.stop()
+                GeoFixTracker.shared.startCameraOnly()
+                usingSharedFrames = true
+            }
+            call.resolve(["enabled": true, "source": "lidar"])
+            return
+        }
+
         guard let variant = DepthModelVariant(rawValue: call.getString("variant") ?? "") else {
             call.reject("variant must be \"nano\" or \"small\"")
             return
         }
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
                 try estimator.load(variant)
-                GeoFixTracker.shared.wantSceneDepth = true
-                call.resolve(["enabled": true, "variant": variant.rawValue])
+                // Forced-NN: turn LiDAR semantics off so buildGuidance's
+                // source priority falls through to the NN, and hand the
+                // camera back to the scanner if a session existed only
+                // for depth.
+                GeoFixTracker.shared.wantSceneDepth = false
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if GeoFixTracker.shared.isCameraOnly {
+                        GeoFixTracker.shared.stop()
+                        if GeoFixTracker.shared.scanConsumerActive {
+                            self.usingSharedFrames = false
+                            self.scanner.start { _ in }
+                        }
+                    }
+                }
+                call.resolve(["enabled": true, "source": "nn", "variant": variant.rawValue])
             } catch {
                 call.reject(error.localizedDescription)
             }
