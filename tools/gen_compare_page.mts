@@ -298,7 +298,7 @@ function placeDP(coords, maxDriftFt, anchorsAlongFt) {
   for (const idx of [...corner, ...forkIdx].sort((a, b) => a - b)) {
     if (idx < 2 || idx > last - 2) continue;
     const prev = anchors[anchors.length - 1];
-    if (prev !== undefined && idx - prev <= 3) {
+    if (prev !== undefined && idx - prev <= 5) {
       if (cornerSet.has(idx) && !cornerSet.has(prev)) anchors[anchors.length - 1] = idx;
       continue;
     }
@@ -327,7 +327,7 @@ function placeDP(coords, maxDriftFt, anchorsAlongFt) {
 // mirror the app's classifyBeacons.
 function classifyClient(indices, crossingsAlongFt) {
   return indices.map(idx =>
-    crossingsAlongFt.some(c => Math.abs(c - idx * STEP_FT) <= 60) ? "crossing" : "normal");
+    crossingsAlongFt.some(c => Math.abs(c - idx * STEP_FT) <= 100) ? "crossing" : "normal");
 }
 `;
 
@@ -381,16 +381,21 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  *  ever. Sequential with polite gaps (public instance, ~2 slots). A route
  *  where BOTH lists come back empty is not cached — indistinguishable from
  *  a rate-limited failure (fetchers swallow errors as []). */
+/** Generation-time Overpass mirror: overpass-api.de connection-blocks
+ *  bulk generation runs (60 routes x 2 queries); the app itself keeps the
+ *  default endpoint (per-user volume is tiny). */
+const GEN_OVERPASS = "https://maps.mail.ru/osm/tools/overpass/api/interpreter";
+
 async function routeAnchors(
   cache: Record<string, RouteAnchors>,
   key: string,
   coords: LonLat[],
 ): Promise<RouteAnchors> {
   if (cache[key]) return cache[key];
-  const forks = await fetchForks(coords);
-  await sleep(4000);
-  const crossings = await fetchCrossings(coords);
-  await sleep(4000);
+  const forks = await fetchForks(coords, { overpassUrl: GEN_OVERPASS });
+  await sleep(2000);
+  const crossings = await fetchCrossings(coords, { overpassUrl: GEN_OVERPASS });
+  await sleep(2000);
   const entry: RouteAnchors = {
     forksAlongFt: forks.map((f) => f.distanceAlongRouteFt),
     crossingsAlongFt: crossings.map((c) => c.distanceAlongRouteFt),
