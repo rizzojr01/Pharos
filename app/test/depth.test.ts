@@ -104,3 +104,38 @@ describe("event-driven guidance policy", () => {
     expect(shouldAnnounceGuidance(side, side)).toBe(false);
   });
 });
+
+import { chooseHeadingGlasses, GLASSES_COURSE_MAX_AGE_MS } from "../src/lib/metaGlasses";
+
+describe("chooseHeadingGlasses (pocketed-phone heading)", () => {
+  const t = 100_000;
+  it("passes GPS-course headings through", () => {
+    const r = chooseHeadingGlasses(
+      { headingDeg: 42, source: "gps-course" } as any, null, null, t,
+    );
+    expect(r).toEqual({ headingDeg: 42, source: "gps-course" });
+  });
+
+  it("rejects compass in favor of a recent course", () => {
+    const r = chooseHeadingGlasses(
+      { headingDeg: 275, source: "compass" } as any,
+      { headingDeg: 90, atMs: t - 3000 }, 10, t,
+    );
+    expect(r).toEqual({ headingDeg: 90, source: "gps-course" });
+  });
+
+  it("holds the last accepted heading when the course is stale", () => {
+    const r = chooseHeadingGlasses(
+      { headingDeg: 275, source: "compass" } as any,
+      { headingDeg: 90, atMs: t - GLASSES_COURSE_MAX_AGE_MS - 1 }, 118, t,
+    );
+    expect(r).toEqual({ headingDeg: 118, source: "last" });
+  });
+
+  it("returns null when nothing trustworthy exists yet", () => {
+    const r = chooseHeadingGlasses(
+      { headingDeg: 275, source: "compass" } as any, null, null, t,
+    );
+    expect(r).toBeNull();
+  });
+});

@@ -56,6 +56,7 @@ class MainViewController: CAPBridgeViewController {
         NSLog("[PathScout] registering plugin instance")
         bridge?.registerPluginInstance(PathScoutPlugin())
         bridge?.registerPluginInstance(GeoFixPlugin())
+        bridge?.registerPluginInstance(MetaGlassesPlugin())
     }
 }
 
@@ -242,7 +243,25 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     /// mid-scan VPS toggle can't strand the scan without a frame source.
     private var usingSharedFrames = false
 
+    /// True when Meta glasses supply the frames (glasses mode on at
+    /// start() time). Decided BEFORE any phone camera bootstrap so no
+    /// AVCapture/AR session ever starts while the glasses stream owns the
+    /// scan; mode changes mid-scan take effect on the next start() (the
+    /// JS side restarts the scan camera when the toggle flips).
+    private var usingGlassesFrames = false
+
     @objc func start(_ call: CAPPluginCall) {
+        // Glasses mode: frames arrive from the Meta glasses stream, so no
+        // phone camera at all — skip the camera-only AR bootstrap AND the
+        // scanner's own AVCaptureSession.
+        if GlassesFrameSource.shared.glassesModeEnabled {
+            usingGlassesFrames = true
+            usingSharedFrames = false
+            GlassesFrameSource.shared.setStreamActive(true)
+            call.resolve()
+            return
+        }
+        usingGlassesFrames = false
         // LiDAR depth decoupled from VPS: if Depth is enabled on a LiDAR
         // device and no shared AR session is running, start one in
         // camera-only mode (no ARCore, no key) so depth comes from LiDAR
@@ -269,6 +288,8 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
+        GlassesFrameSource.shared.setStreamActive(false)
+        usingGlassesFrames = false
         GeoFixTracker.shared.scanConsumerActive = false
         if GeoFixTracker.shared.isCameraOnly {
             GeoFixTracker.shared.stop()
@@ -282,10 +303,14 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve()
     }
 
-    /// Frame for the current scan/describe: the shared AR frame when the
+    /// Frame for the current scan/describe: the glasses stream when
+    /// glasses mode owns the scan, else the shared AR frame when the
     /// unified session owns the camera, else PathScout's own capture.
     private func currentFrame() -> CVPixelBuffer? {
-        usingSharedFrames
+        if usingGlassesFrames {
+            return GlassesFrameSource.shared.latestPortraitBGRAFrame()
+        }
+        return usingSharedFrames
             ? GeoFixTracker.shared.latestPortraitBGRAFrame()
             : scanner.latestFrame()
     }
@@ -372,7 +397,7 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         // exact same post-processing, so only inference + the latency differ.
         let engine = PathScoutEngine(rawValue: call.getString("engine") ?? "coreml") ?? .coreml
         var external: CVPixelBuffer? = nil
-        if usingSharedFrames {
+        if usingSharedFrames || usingGlassesFrames {
             guard let frame = currentFrame() else {
                 call.reject(PathScoutError.noFrameAvailable.localizedDescription)
                 return

@@ -1,5 +1,8 @@
 import UIKit
 import Capacitor
+#if canImport(MWDATCore)
+import MWDATCore
+#endif
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -7,7 +10,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        #if canImport(MWDATCore)
+        // Meta Wearables toolkit must be configured once before any other
+        // SDK call (idempotent wrapper around `try Wearables.configure()`).
+        GlassesFrameSource.ensureConfigured()
+        #endif
         return true
     }
 
@@ -34,6 +41,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        #if canImport(MWDATCore)
+        // Meta AI app link-flow callbacks (registration / permission
+        // grants) come back through the `pharos` URL scheme; hand every
+        // URL to the toolkit first — it ignores ones it doesn't own.
+        Task { _ = try? await Wearables.shared.handleUrl(url) }
+        #endif
         // Called when the app was launched with a url. Feel free to add additional processing here,
         // but if you want the App API to support tracking app url opens, make sure to keep this call
         return ApplicationDelegateProxy.shared.application(app, open: url, options: options)

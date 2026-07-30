@@ -69,6 +69,16 @@
     type DescriberModelId,
   } from "./lib/sceneDescribe";
   import {
+    chooseHeadingGlasses,
+    connectGlasses,
+    safeGlassesAvailability,
+    setGlassesMode,
+    startGlassesRegistration,
+    watchGlassesStatus,
+    type GlassesAvailability,
+    type GlassesState,
+  } from "./lib/metaGlasses";
+  import {
     choosePosition,
     chooseHeading,
     safeGeoFixAvailable,
@@ -345,6 +355,17 @@
   // triggers the per-trip reset effect, and the next GPS fix re-syncs the
   // target beacon to wherever the user actually is.
   let navDriftFt = $state(5);
+
+  // Meta glasses: camera comes from the glasses (audio is plain Bluetooth
+  // and needs no code). Continuous scanning while navigating; the
+  // event-driven announcement policy keeps it quiet unless something
+  // changes. Compass is useless with the phone pocketed, so heading
+  // falls back to GPS course / hold-last (chooseHeadingGlasses).
+  let glassesAvail = $state<GlassesAvailability>({ supported: false });
+  let glassesMode = $state(false);
+  let glassesStatus = $state<GlassesState>("idle");
+  let lastCourse: { headingDeg: number; atMs: number } | null = null;
+  let lastGlassesHeading: number | null = null;
   let depthDownloading = $state<DepthVariant | null>(null);
   let depthSource = $state<string>("none");
   let depthLatencyMs = $state<number | null>(null);
@@ -364,8 +385,18 @@
   let vpsFix: VpsFix | null = null;
   let geoFixHandle: PluginListenerHandle | null = null;
 
-  function effectiveHeadingDeg(h: HeadingFix): number {
-    return chooseHeading(h, vpsFix, Date.now()).fix.headingDeg;
+  function effectiveHeadingDeg(h: HeadingFix): number | null {
+    const now = Date.now();
+    if (h.source === "gps-course") {
+      lastCourse = { headingDeg: h.headingDeg, atMs: now };
+    }
+    if (glassesMode) {
+      const g = chooseHeadingGlasses(h, lastCourse, lastGlassesHeading, now);
+      if (!g) return null;
+      lastGlassesHeading = g.headingDeg;
+      return g.headingDeg;
+    }
+    return chooseHeading(h, vpsFix, now).fix.headingDeg;
   }
 
   async function startPreciseFix(): Promise<void> {
@@ -452,6 +483,27 @@
     void safeDepthAvailability().then((a) => {
       depthAvail = a;
     });
+    void safeGlassesAvailability().then((a) => {
+      glassesAvail = a;
+      if (a.supported && localStorage.getItem("pharos.glassesMode") === "1") {
+        void changeGlassesMode(true);
+      }
+    });
+    void watchGlassesStatus((s) => {
+      const prev = glassesStatus;
+      glassesStatus = s.state;
+      if (s.state !== prev) {
+        const spoken: Partial<Record<GlassesState, string>> = {
+          streaming: "Glasses connected and streaming.",
+          reconnecting: "Glasses connection lost. Reconnecting.",
+          disconnected: "Glasses disconnected.",
+          paused: "Glasses paused.",
+          needsRegistration: "Glasses need setup in the Meta AI app.",
+        };
+        const msg = spoken[s.state];
+        if (msg && glassesMode) announce(msg, { dedupeMs: 3000 });
+      }
+    });
     void safeGeoFixAvailable().then((ok) => {
       geoFixAvailable = ok;
     });
@@ -465,6 +517,7 @@
       teardownPathScout();
       return;
     }
+    if (glassesMode) return; // head-mounted camera: no lift gesture
     if (postureWatcher) return;
     postureWatcher = watchPosture({
       onLift: () => { void onPathScoutLift(); },
@@ -613,6 +666,63 @@
     describeBusy = false;
     if (pathScoutActive && !pathScoutLoopHandle) {
       pathScoutLoopHandle = setTimeout(() => void runPathScoutLoop(), 1000);
+    }
+  }
+
+  async function changeGlassesMode(on: boolean): Promise<void> {
+    if (glassesMode === on) return;
+    if (on) {
+      if (preciseFixEnabled) {
+        await changePreciseFix(false);
+        announce("Precise fix needs the phone camera; turned off in glasses mode.", {
+          interrupt: true,
+        });
+      }
+      if (depthChoice === "lidar") {
+        await changeDepth(depthAvail.downloaded.nano ? "nano" : "off");
+      }
+      const ok = await setGlassesMode(true);
+      if (!ok) {
+        announce("Could not enable glasses mode.", { interrupt: true });
+        return;
+      }
+      glassesMode = true;
+      localStorage.setItem("pharos.glassesMode", "1");
+      void connectGlasses();
+      announce("Glasses mode on. Camera and audio come from your glasses.", {
+        dedupeMs: 1000,
+      });
+    } else {
+      glassesMode = false;
+      localStorage.setItem("pharos.glassesMode", "0");
+      await setGlassesMode(false);
+      announce("Glasses mode off.", { dedupeMs: 1000 });
+    }
+    // Rebind the scan camera to the new source if a scan session is live.
+    if (pathScoutActive) {
+      await pathScoutStopCamera();
+      pathScoutActive = false;
+      if (pathScoutLoopHandle) { clearTimeout(pathScoutLoopHandle); pathScoutLoopHandle = null; }
+      if (glassesMode && running) void startGlassesScanning();
+    } else if (glassesMode && running) {
+      void startGlassesScanning();
+    }
+  }
+
+  /** Continuous scanning in glasses mode: no lift gesture -- the glasses
+   *  face where the walker faces. */
+  async function startGlassesScanning(): Promise<void> {
+    if (pathScoutActive || !pathScoutEnabled) return;
+    pathScoutActive = true;
+    resetGuidancePolicy();
+    try {
+      await pathScoutStartCamera();
+      pathScoutLoopHandle = setTimeout(
+        () => void runPathScoutLoop(),
+        PATH_SCOUT_FIRST_DELAY_MS,
+      );
+    } catch {
+      pathScoutActive = false;
     }
   }
 
@@ -1218,6 +1328,7 @@
     if (running || !trip) return;
     error = null;
     try {
+      if (glassesMode) void connectGlasses();
       // 1. Permissions (must be from this user-gesture handler).
       await requestOrientationPermission();
 
@@ -1237,12 +1348,18 @@
         usingVpsPosition = chosen.vps;
         const p = chosen.fix;
         position = p;
-        if (heading) update(p.position, effectiveHeadingDeg(heading), true);
+        if (heading) {
+          const hd = effectiveHeadingDeg(heading);
+          if (hd != null) update(p.position, hd, true);
+        }
       });
       unsubHeading = handle.heading.subscribe((h) => {
         if (!h) return;
         heading = h;
-        if (position) update(position.position, effectiveHeadingDeg(h), false);
+        if (position) {
+          const hd = effectiveHeadingDeg(h);
+          if (hd != null) update(position.position, hd, false);
+        }
       });
 
       // 4. Optional VPS session (time-shares the camera with PathScout).
@@ -1255,6 +1372,7 @@
       await acquireWakeLock();
 
       running = true;
+      if (glassesMode) void startGlassesScanning();
       // Fold the crossings count into the start announcement. Plan.svelte
       // also speaks a "Route ready... N street crossings..." summary, but
       // that one races with this announcement and gets cancelled by the
@@ -1551,6 +1669,7 @@
                   onclick={() => void changePreciseFix(false)}>Off</button>
           <button type="button" class:selected={preciseFixEnabled}
                   aria-pressed={preciseFixEnabled}
+                  disabled={glassesMode}
                   onclick={() => void changePreciseFix(true)}>On</button>
         </fieldset>
         {#if preciseFixEnabled}
@@ -1558,6 +1677,33 @@
             Uses the camera and Google's Street View features to refine
             position and heading where coverage exists. Camera frames are
             processed by Google's ARCore service.
+          </p>
+        {/if}
+      {/if}
+
+      {#if glassesAvail.supported}
+        <fieldset class="mode-switch">
+          <legend>
+            Meta glasses{#if glassesMode}&nbsp;({glassesStatus}){/if}
+          </legend>
+          <button type="button" class:selected={!glassesMode}
+                  aria-pressed={!glassesMode}
+                  onclick={() => void changeGlassesMode(false)}>Off</button>
+          <button type="button" class:selected={glassesMode}
+                  aria-pressed={glassesMode}
+                  onclick={() => void changeGlassesMode(true)}>On</button>
+        </fieldset>
+        {#if glassesMode}
+          {#if glassesStatus === "needsRegistration"}
+            <button type="button" onclick={() => void startGlassesRegistration()}>
+              Set up glasses in Meta AI
+            </button>
+          {/if}
+          <p class="muted scout-note">
+            Camera and audio come from your glasses; scanning runs
+            continuously and only speaks when something changes. Precise
+            fix and LiDAR use the phone camera and are unavailable.
+            Continuous audio mode is recommended over Bluetooth.
           </p>
         {/if}
       {/if}
@@ -1624,6 +1770,7 @@
             {#if depthAvail.lidarCapable}
               <button type="button" class:selected={depthChoice === "lidar"}
                       aria-pressed={depthChoice === "lidar"}
+                      disabled={glassesMode}
                       onclick={() => void changeDepth("lidar")}>LiDAR</button>
             {/if}
             <button type="button" class:selected={depthChoice === "nano"}

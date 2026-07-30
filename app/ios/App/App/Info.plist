@@ -59,5 +59,37 @@
 	<string>Pharos uses the microphone so you can speak the walk you want to plan.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Pharos converts your spoken route request into text on this device.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>org.pharos.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>pharos</string>
+			</array>
+		</dict>
+	</array>
+	<key>MWDAT</key>
+	<dict>
+		<key>AppLinkURLScheme</key>
+		<string>pharos://</string>
+		<key>MetaAppID</key>
+		<string>0</string>
+	</dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Pharos connects to Meta glasses over Bluetooth to stream the glasses camera and play guidance audio.</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>fb-viewapp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Pharos uses the local network to receive the camera stream from your Meta glasses.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_bonjour._tcp</string>
+	</array>
 </dict>
 </plist>

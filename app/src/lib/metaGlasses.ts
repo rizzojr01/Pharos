@@ -1,0 +1,135 @@
+/**
+ * Meta smart-glasses wrappers (Wearables Device Access Toolkit).
+ *
+ * The native `MetaGlasses` plugin (GlassesFrameSource.swift) owns the DAT
+ * session and streams the glasses camera into the shared frame path that
+ * OpenPath / depth / the describer already consume. Audio needs no code:
+ * the glasses are a standard Bluetooth headset, so TTS and beacon tones
+ * follow the system route once paired.
+ *
+ * Same degrade-gracefully contract as the other plugin wrappers: on web,
+ * Android, or builds compiled without the (developer-preview) Meta SDK,
+ * every probe resolves to unsupported and callers hide the UI.
+ */
+
+import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+
+import type { HeadingFix } from "./sensors";
+
+export type GlassesState =
+  | "idle"
+  | "needsRegistration"
+  | "connecting"
+  | "waitingForDevice"
+  | "streaming"
+  | "paused"
+  | "reconnecting"
+  | "disconnected"
+  | "stopped";
+
+export interface GlassesAvailability {
+  supported: boolean;
+  registered?: boolean;
+  permission?: string;
+  state?: GlassesState;
+}
+
+export interface MetaGlassesPlugin {
+  glassesAvailability(): Promise<GlassesAvailability>;
+  startRegistration(): Promise<void>;
+  connect(opts?: { mock?: boolean; mockVideoPath?: string }): Promise<void>;
+  disconnect(): Promise<void>;
+  setGlassesMode(opts: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  addListener(
+    event: "glassesStatus",
+    cb: (data: { state: GlassesState; detail?: string }) => void,
+  ): Promise<PluginListenerHandle>;
+}
+
+const Native = registerPlugin<MetaGlassesPlugin>("MetaGlasses");
+
+export async function safeGlassesAvailability(): Promise<GlassesAvailability> {
+  try {
+    return await Native.glassesAvailability();
+  } catch {
+    return { supported: false };
+  }
+}
+
+export async function startGlassesRegistration(): Promise<boolean> {
+  try {
+    await Native.startRegistration();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function connectGlasses(opts?: {
+  mock?: boolean;
+  mockVideoPath?: string;
+}): Promise<boolean> {
+  try {
+    await Native.connect(opts);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function disconnectGlasses(): Promise<void> {
+  try { await Native.disconnect(); } catch { /* ok */ }
+}
+
+export async function setGlassesMode(enabled: boolean): Promise<boolean> {
+  try {
+    const r = await Native.setGlassesMode({ enabled });
+    return r.enabled === enabled;
+  } catch {
+    return false;
+  }
+}
+
+export async function watchGlassesStatus(
+  cb: (data: { state: GlassesState; detail?: string }) => void,
+): Promise<PluginListenerHandle | null> {
+  try {
+    return await Native.addListener("glassesStatus", cb);
+  } catch {
+    return null;
+  }
+}
+
+// --------------------------------------------------------------------------- //
+// Heading policy for glasses mode (phone pocketed)                            //
+// --------------------------------------------------------------------------- //
+
+/** A course fix older than this no longer says anything about where the
+ *  walker faces now. */
+export const GLASSES_COURSE_MAX_AGE_MS = 8_000;
+
+/**
+ * Heading selection while the phone is pocketed (glasses mode): the
+ * compass reports the PHONE's orientation, which is body-random in a
+ * pocket, so compass fixes are rejected outright. Prefer a recent
+ * GPS-course heading (direction of travel); when stationary/slow, HOLD
+ * the last accepted heading rather than jitter. Pure and unit-tested.
+ */
+export function chooseHeadingGlasses(
+  incoming: HeadingFix,
+  lastCourse: { headingDeg: number; atMs: number } | null,
+  lastAccepted: number | null,
+  nowMs: number,
+): { headingDeg: number; source: HeadingFix["source"] } | null {
+  if (incoming.source === "gps-course") {
+    return { headingDeg: incoming.headingDeg, source: "gps-course" };
+  }
+  // Compass while pocketed: meaningless. Substitute.
+  if (lastCourse && nowMs - lastCourse.atMs <= GLASSES_COURSE_MAX_AGE_MS) {
+    return { headingDeg: lastCourse.headingDeg, source: "gps-course" };
+  }
+  if (lastAccepted != null) {
+    return { headingDeg: lastAccepted, source: "last" };
+  }
+  return null; // nothing trustworthy yet: caller skips this heading tick
+}
