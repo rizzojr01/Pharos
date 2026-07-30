@@ -49,12 +49,13 @@ const GENTLE_ARC: LonLat[] = Array.from({ length: 41 }, (_, i) => {
 });
 
 describe("cornerAnchorsAlongFt (raw-vertex)", () => {
-  it("finds the corner at its exact along-route position", () => {
+  it("finds the corner at its exact along-route position and vertex", () => {
     const anchors = cornerAnchorsAlongFt(L_PATH, 50);
     expect(anchors).toHaveLength(1);
     // The L corner is at the end of the first ~1,100 ft leg -- exact.
     const legFt = haversineFt(L_PATH[0], L_PATH[1]);
-    expect(Math.abs(anchors[0] - legFt)).toBeLessThan(1);
+    expect(Math.abs(anchors[0].alongFt - legFt)).toBeLessThan(1);
+    expect(anchors[0].pos).toEqual(CORNER);
   });
 
   it("finds no corners on a gentle arc", () => {
@@ -78,8 +79,8 @@ describe("cornerAnchorsAlongFt (raw-vertex)", () => {
     const JOG: LonLat[] = [pt(0, 0), pt(300, 0), pt(300, 100), pt(600, 100)];
     const anchors = cornerAnchorsAlongFt(JOG, 50);
     expect(anchors).toHaveLength(2);
-    expect(Math.abs(anchors[0] - 300)).toBeLessThan(1);
-    expect(Math.abs(anchors[1] - 400)).toBeLessThan(1);
+    expect(Math.abs(anchors[0].alongFt - 300)).toBeLessThan(1);
+    expect(Math.abs(anchors[1].alongFt - 400)).toBeLessThan(1);
   });
 
   it("merges a router-split corner into one cluster", () => {
@@ -116,7 +117,8 @@ describe("placeBeaconsDP mandatory anchors", () => {
     const nearestWith = Math.min(
       ...withAnchors.beacons.map((b) => haversineFt(b, CORNER)),
     );
-    expect(nearestWith).toBeLessThan(25);
+    // EXACTLY at the corner vertex, not the nearest resample position.
+    expect(nearestWith).toBeLessThan(0.1);
   });
 
   it("is a no-op on corner-free geometry", () => {
@@ -165,7 +167,7 @@ describe("placeBeaconsDP mandatory anchors", () => {
   });
 
   it("dedupes a fork within 40 ft of a corner apex (apex wins)", () => {
-    const apex = Math.round(cornerAnchorsAlongFt(L_PATH, 50)[0] / 20);
+    const apex = Math.round(cornerAnchorsAlongFt(L_PATH, 50)[0].alongFt / 20);
     const r = placeBeaconsDP(L_PATH, {
       maxDriftFt: 2000,
       cornerThresholdDeg: 50,
@@ -198,7 +200,7 @@ describe("placeBeaconsDP mandatory anchors", () => {
     // the anchor slot to the apex, but the apex beacon must still be
     // classified as a crossing (the classifier works on along-route
     // distance, not anchor identity).
-    const apex = Math.round(cornerAnchorsAlongFt(L_PATH, 50)[0] / 20);
+    const apex = Math.round(cornerAnchorsAlongFt(L_PATH, 50)[0].alongFt / 20);
     const crossingAlongFt = [(apex + 1) * 20];
     const r = placeBeaconsDP(L_PATH, {
       maxDriftFt: 2000,
@@ -246,7 +248,7 @@ describe("corner anchors are never merged into each other", () => {
 
   it("still drops a fork within 100 ft of a corner", () => {
     // Single-corner route so the window contains exactly one apex.
-    const apex = Math.round(cornerAnchorsAlongFt(L_PATH, 50)[0] / 20);
+    const apex = Math.round(cornerAnchorsAlongFt(L_PATH, 50)[0].alongFt / 20);
     const r = placeBeaconsDP(L_PATH, {
       maxDriftFt: 2000,
       cornerThresholdDeg: 50,

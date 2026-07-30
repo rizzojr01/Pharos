@@ -376,19 +376,23 @@ export function turnAnglesDeg(
 }
 
 /** Default sharpness threshold for mandatory corner anchors: total turn
- *  of a corner cluster at/above this becomes a mandatory beacon. Shared
- *  by Plan.svelte, Navigate.svelte, and the compare-page generator. */
-export const CORNER_ANCHOR_DEG = 50;
+ *  of a corner cluster at/above this becomes a mandatory beacon. 30: a
+ *  heading change you would notice and could mis-walk without a cue
+ *  (field feedback flagged unmarked 39-46 degree bends). Shared by
+ *  Plan.svelte, Navigate.svelte, and the compare-page generator. */
+export const CORNER_ANCHOR_DEG = 30;
 
 /** Raw-vertex corner clustering guards: only vertices turning at least
  *  this much can join a corner cluster (a smooth arc's 2-10 degree
  *  vertices never chain into a false corner)... */
 const CORNER_VERTEX_MIN_DEG = 15;
 /** ...consecutive same-direction vertices within this gap merge into one
- *  physical corner (routers often draw one bend as 2-3 vertices)... */
-const CORNER_CLUSTER_GAP_FT = 40;
+ *  physical corner (routers often draw one bend as 2-3 vertices -- field
+ *  case: a visually-single 100 degree hook drawn as 39+61 degree vertices
+ *  41 ft apart)... */
+const CORNER_CLUSTER_GAP_FT = 55;
 /** ...and a cluster wider than this is a curve, not a corner. */
-const CORNER_CLUSTER_MAX_SPAN_FT = 80;
+const CORNER_CLUSTER_MAX_SPAN_FT = 110;
 
 /** Signed turn (deg) at vertex i of the raw polyline: + right, - left. */
 function signedTurnDeg(prev: LonLat, at: LonLat, next: LonLat): number {
@@ -415,24 +419,33 @@ function signedTurnDeg(prev: LonLat, at: LonLat, next: LonLat): number {
  * corners and BOTH report. Clusters below thresholdDeg total, or wider
  * than CORNER_CLUSTER_MAX_SPAN_FT (a curve), are dropped.
  */
+export interface CornerAnchor {
+  alongFt: number;
+  /** The exact raw-polyline vertex of the cluster apex -- beacons for
+   *  corner anchors are placed AT this point, not at the nearest 20 ft
+   *  resample position. */
+  pos: LonLat;
+  totalDeg: number;
+}
+
 export function cornerAnchorsAlongFt(
   coords: readonly LonLat[],
   thresholdDeg: number,
-): number[] {
+): CornerAnchor[] {
   const n = coords.length;
   if (n < 3) return [];
-  interface V { alongFt: number; turn: number }
+  interface V { alongFt: number; turn: number; pos: LonLat }
   const verts: V[] = [];
   let along = 0;
   for (let i = 1; i < n - 1; i++) {
     along += haversineFt(coords[i - 1], coords[i]);
     const turn = signedTurnDeg(coords[i - 1], coords[i], coords[i + 1]);
     if (Math.abs(turn) >= CORNER_VERTEX_MIN_DEG) {
-      verts.push({ alongFt: along, turn });
+      verts.push({ alongFt: along, turn, pos: coords[i] });
     }
   }
 
-  const out: number[] = [];
+  const out: CornerAnchor[] = [];
   let k = 0;
   while (k < verts.length) {
     let total = verts[k].turn;
@@ -454,7 +467,7 @@ export function cornerAnchorsAlongFt(
       Math.abs(total) >= thresholdDeg &&
       last.alongFt - first.alongFt <= CORNER_CLUSTER_MAX_SPAN_FT
     ) {
-      out.push(apex.alongFt);
+      out.push({ alongFt: apex.alongFt, pos: apex.pos, totalDeg: Math.abs(total) });
     }
     k = j;
   }
@@ -536,9 +549,16 @@ export function placeBeaconsDP(
   const last = samples.length - 1;
   const toIdx = (ft: number) =>
     Math.min(last - 1, Math.max(1, Math.round(ft / stepFt)));
-  const corner = opts.cornerThresholdDeg
-    ? [...new Set(cornerAnchorsAlongFt(coords, opts.cornerThresholdDeg).map(toIdx))]
-    : [];
+  // Corner beacons render/announce at the EXACT raw vertex, not the
+  // nearest resample position ("exactly on the corner" is the product
+  // ask; the sample grid is internal bookkeeping).
+  const cornerExact = new Map<number, LonLat>();
+  if (opts.cornerThresholdDeg) {
+    for (const c of cornerAnchorsAlongFt(coords, opts.cornerThresholdDeg)) {
+      cornerExact.set(toIdx(c.alongFt), c.pos);
+    }
+  }
+  const corner = [...cornerExact.keys()].sort((a, b) => a - b);
   const forkIdx = (opts.anchorsAlongFt ?? []).map(toIdx);
   // Corners are UNCONDITIONAL: every NMS apex is a geometrically distinct
   // turn (successive S-bend corners 100 ft apart each need their beacon --
@@ -586,7 +606,9 @@ export function placeBeaconsDP(
     .concat(samples.length - 1)
     .sort((a, b) => a - b);
   return {
-    beacons: indices.map((i) => [samples[i][0], samples[i][1]] as LonLat),
+    beacons: indices.map(
+      (i) => cornerExact.get(i) ?? ([samples[i][0], samples[i][1]] as LonLat),
+    ),
     samples,
     indices,
   };

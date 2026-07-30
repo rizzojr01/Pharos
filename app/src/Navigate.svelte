@@ -529,9 +529,14 @@
       // it every scan meant it never finished.
       const now = Date.now();
       if (now - lastScoutAnnounceAt >= PATH_SCOUT_INTERVAL_MS) {
-        if (result.guidance === lastScoutGuidance &&
+        // Number-insensitive comparison: distances jitter scan to scan
+        // ("object 5 feet" -> "object 6 feet"), and an exact-text match
+        // let those near-identical sentences interrupt each other
+        // mid-speech. Same sentence SHAPE within 9 s plays out fully.
+        const shape = (s: string) => s.replace(/\d+/g, "#");
+        if (shape(result.guidance) === shape(lastScoutGuidance) &&
             now - lastScoutAnnounceAt < 9000) {
-          // Same sentence, recently started/spoken: let it play out.
+          // Same guidance category, recently spoken: let it finish.
         } else {
           lastScoutAnnounceAt = now;
           lastScoutGuidance = result.guidance;
