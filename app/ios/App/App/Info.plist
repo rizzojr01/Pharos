@@ -51,6 +51,8 @@
 	<string>Pharos uses the compass to pan audio toward the next beacon.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Pharos uses the camera only while Path Scout is on, to detect sidewalks and curbs in front of you.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Pharos uses your precise location during navigation to keep audio beacons, crossing warnings, and safety guidance accurate along your route.</string>
 	<key>ARCoreAPIKey</key>
 	<string></string>
 	<key>NSMicrophoneUsageDescription</key>

@@ -31,6 +31,12 @@
     waitForSpeechEnd,
   } from "./lib/a11y";
   import {
+    classifyBeacons,
+    CORNER_ANCHOR_DEG,
+    tuneDP,
+    TURN_GAIN,
+  } from "./lib/beacon";
+  import {
     cumulativePolylineLengthsFt,
     projectPointOntoPolylineFt,
     type CrossingWaypoint,
@@ -45,7 +51,6 @@
     safeDepthAvailability,
     downloadDepthModel,
     setDepthEnabled,
-    shouldRequestDepth,
     type DepthAvailability,
     type DepthVariant,
     type PostureWatcher,
@@ -69,7 +74,7 @@
     type VpsFix,
   } from "./lib/geoFix";
   import type { PluginListenerHandle } from "@capacitor/core";
-  import type { Trip } from "./lib/storage";
+  import { saveCurrentTrip, type Trip } from "./lib/storage";
   import RouteMap from "./RouteMap.svelte";
 
   interface Props {
@@ -77,7 +82,7 @@
     onExit: () => void;
   }
 
-  let { trip, onExit }: Props = $props();
+  let { trip = $bindable(), onExit }: Props = $props();
 
   // Adaptive arrival radius. NYC urban-canyon GPS routinely reports ±15-25 m
   // accuracy, which is 50-80 ft -- *bigger* than any reasonable fixed
@@ -230,10 +235,11 @@
   // earlier beacon when the route doubles back or curves tightly,
   // causing a spurious snap to an idx beyond the no-op guard.
   const beaconAlongFts = $derived.by(() => {
-    if (!trip || !routeCumFt.length) return [];
-    return trip.tune.result.beacons.map(
+    const t = trip;
+    if (!t || !routeCumFt.length) return [];
+    return t.tune.result.beacons.map(
       (b) =>
-        projectPointOntoPolylineFt(b, trip.route.coords, routeCumFt)
+        projectPointOntoPolylineFt(b, t.route.coords, routeCumFt)
           .distanceAlongRouteFt,
     );
   });
@@ -284,6 +290,7 @@
   let pathScoutPreview = $state(false);
   let pathScoutPreviewSrc = $state<string | null>(null);
   let lastScoutAnnounceAt = 0;
+  let lastScoutGuidance = "";
   const PATH_SCOUT_PREVIEW_INTERVAL_MS = 300;
   // Inference engine A/B: same model + downstream, swapped runtime. CoreML
   // (Vision) is default; ONNX runs the native ONNX Runtime. `engineAvail`
@@ -322,7 +329,13 @@
     downloaded: { nano: false, small: false },
     variant: "",
   });
-  let depthChoice = $state<"off" | DepthVariant>("off");
+  let depthChoice = $state<"off" | "lidar" | DepthVariant>("off");
+  // Live beacon-density (drift) retune: re-runs the app's placement on the
+  // STORED route + stored fork/crossing anchors, so the map and audio
+  // update immediately without re-planning. Assigning a fresh trip object
+  // triggers the per-trip reset effect, and the next GPS fix re-syncs the
+  // target beacon to wherever the user actually is.
+  let navDriftFt = $state(5);
   let depthDownloading = $state<DepthVariant | null>(null);
   let depthSource = $state<string>("none");
   let depthLatencyMs = $state<number | null>(null);
@@ -394,6 +407,7 @@
   $effect(() => {
     void trip;
     crossingsAnnounced = new Set();
+    navDriftFt = trip?.driftBudgetFt ?? 5;
     offRouteCount = 0;
     lastOffRouteAnnounceAt = 0;
     backtrackCandidate = null;
@@ -490,13 +504,10 @@
     const result = await pathScoutScan({
       engine: pathScoutEngine,
       ...(wantPreview ? { preview: true } : {}),
-      depth: shouldRequestDepth(
-        depthChoice !== "off",
-        wantPreview,
-        Date.now(),
-        lastScoutAnnounceAt,
-        PATH_SCOUT_INTERVAL_MS,
-      ),
+      // Depth runs on every scan while enabled: guidance scans need it
+      // for spoken distances, preview polls for the live depth inset.
+      // (nano is ~20-50 ms; fine even at the 300 ms preview cadence.)
+      depth: depthChoice !== "off",
     });
     if (result && typeof result.latencyMs === "number") {
       pathScoutLatencyMs = result.latencyMs;
@@ -512,11 +523,37 @@
       // Throttle the spoken guidance to the normal interval even when the
       // preview loop is polling fast, so it doesn't chatter. `interrupt:
       // true` so a stale beacon announcement doesn't sit on top of the
-      // safety-relevant scout sentence.
+      // safety-relevant scout sentence -- BUT an unchanged sentence never
+      // interrupts its own in-flight speech: longer guidance (side-object
+      // clauses) takes more than one scan interval to say, and restarting
+      // it every scan meant it never finished.
       const now = Date.now();
       if (now - lastScoutAnnounceAt >= PATH_SCOUT_INTERVAL_MS) {
-        lastScoutAnnounceAt = now;
-        announce(result.guidance, { interrupt: true, dedupeMs: 2500 });
+        // Number-insensitive comparison: distances jitter scan to scan
+        // ("object 5 feet" -> "object 6 feet"), and an exact-text match
+        // let those near-identical sentences interrupt each other
+        // mid-speech. Same sentence SHAPE within 9 s plays out fully.
+        const shape = (s: string) => s.replace(/\d+/g, "#");
+        // And even a STRUCTURALLY different sentence (a side object
+        // flickering in/out between scans changes the clause list) must
+        // not stomp our own in-flight guidance mid-clause -- defer one
+        // cycle and let the current sentence complete. Stale non-scout
+        // speech (beacon counts) is still cut by the interrupt below.
+        const scoutSpeechInFlight =
+          typeof speechSynthesis !== "undefined" &&
+          (speechSynthesis.speaking || speechSynthesis.pending) &&
+          now - lastScoutAnnounceAt < 12000;
+        if (shape(result.guidance) === shape(lastScoutGuidance) &&
+            now - lastScoutAnnounceAt < 9000) {
+          // Same guidance category, recently spoken: let it finish.
+        } else if (scoutSpeechInFlight) {
+          // Different wording, but our previous guidance is still being
+          // spoken: re-evaluate next cycle instead of restarting.
+        } else {
+          lastScoutAnnounceAt = now;
+          lastScoutGuidance = result.guidance;
+          announce(result.guidance, { interrupt: true, dedupeMs: 2500 });
+        }
       }
     }
     if (pathScoutActive) {
@@ -564,7 +601,32 @@
     }
   }
 
-  async function changeDepth(choice: "off" | DepthVariant): Promise<void> {
+  function retuneDrift(newDrift: number): void {
+    if (!trip) return;
+    navDriftFt = newDrift;
+    const crossingsAlongFt = (trip.crossings ?? []).map(
+      (c) => c.distanceAlongRouteFt,
+    );
+    const tune = tuneDP(trip.route.coords, newDrift, {
+      stepFt: 20,
+      turnGain: TURN_GAIN,
+      cornerThresholdDeg: CORNER_ANCHOR_DEG,
+      anchorsAlongFt: [
+        ...(trip.forks ?? []).map((f) => f.distanceAlongRouteFt),
+        ...crossingsAlongFt,
+      ],
+    });
+    const beaconKinds = classifyBeacons(tune.result.indices, 20, crossingsAlongFt);
+    trip = { ...trip, tune, beaconKinds, driftBudgetFt: newDrift };
+    void saveCurrentTrip(trip);
+    announce(`${tune.beaconCount} beacons at ${newDrift} feet drift.`, {
+      dedupeMs: 1500,
+    });
+  }
+
+  async function changeDepth(
+    choice: "off" | "lidar" | DepthVariant,
+  ): Promise<void> {
     if (depthChoice === choice) return;
     if (choice === "off") {
       depthChoice = "off";
@@ -574,8 +636,19 @@
       announce("Depth off.", { dedupeMs: 1000 });
       return;
     }
+    if (choice === "lidar") {
+      const ok = await setDepthEnabled(true, undefined, "lidar");
+      if (ok) {
+        depthChoice = "lidar";
+        depthLatencyMs = null;
+        announce("Depth on, LiDAR.", { dedupeMs: 1000 });
+      }
+      return;
+    }
     if (!depthAvail.downloaded[choice]) return; // button should be disabled
-    const ok = await setDepthEnabled(true, choice);
+    // Explicit variant choice FORCES the NN even on LiDAR phones -- the
+    // point is comparing the models against LiDAR in the field.
+    const ok = await setDepthEnabled(true, choice, "nn");
     if (ok) {
       depthChoice = choice;
       depthLatencyMs = null;
@@ -1408,6 +1481,18 @@
         {/if}
       </fieldset>
 
+      <fieldset class="mode-switch rate-fieldset">
+        <legend>Beacon density</legend>
+        <label for="navDrift">
+          Maximum drift: <strong>{navDriftFt} ft</strong> &mdash; {trip?.tune.beaconCount ?? 0} beacons
+        </label>
+        <input id="navDrift" type="range" min="1" max="150" step="1"
+               value={navDriftFt}
+               aria-valuemin="1" aria-valuemax="150" aria-valuenow={navDriftFt}
+               aria-valuetext="{navDriftFt} feet"
+               oninput={(e) => retuneDrift(Number((e.target as HTMLInputElement).value))} />
+      </fieldset>
+
       <fieldset class="mode-switch">
         <legend>Beacon</legend>
         <button type="button" class:selected={beaconSound === "tone"}
@@ -1521,6 +1606,11 @@
             <button type="button" class:selected={depthChoice === "off"}
                     aria-pressed={depthChoice === "off"}
                     onclick={() => void changeDepth("off")}>Off</button>
+            {#if depthAvail.lidarCapable}
+              <button type="button" class:selected={depthChoice === "lidar"}
+                      aria-pressed={depthChoice === "lidar"}
+                      onclick={() => void changeDepth("lidar")}>LiDAR</button>
+            {/if}
             <button type="button" class:selected={depthChoice === "nano"}
                     aria-pressed={depthChoice === "nano"}
                     disabled={!depthAvail.downloaded.nano}
@@ -1530,6 +1620,13 @@
                     disabled={!depthAvail.downloaded.small}
                     onclick={() => void changeDepth("small")}>Small</button>
           </fieldset>
+          {#if depthAvail.lidarCapable && depthChoice !== "off"}
+            <p class="muted scout-note">
+              LiDAR needs no download and no Precise fix. Picking Nano or
+              Small forces that model instead (for comparing against
+              LiDAR); the legend shows which source is live.
+            </p>
+          {/if}
           {#if !depthAvail.downloaded.nano}
             <button type="button" onclick={() => void downloadDepth("nano")}
                     disabled={depthDownloading != null}>
@@ -1621,27 +1718,28 @@
     max-width: 38rem;
     margin: 0 auto;
   }
-  h1 { font-size: 1.5rem; margin: 0; }
-  .route { font-size: 1.05rem; }
-  .muted { color: #777; }
-  .scout-note { font-size: 0.85rem; margin: 0.25rem 0 0; }
+  h1 { font-size: 1.5rem; font-weight: 700; margin: 0.25rem 0 0; }
+  .route { font-size: 1.05rem; margin: 0; color: var(--text-muted); }
+  .muted { color: var(--text-muted); }
+  .scout-note { font-size: 0.9rem; margin: 0.25rem 0 0; }
   .scout-preview {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 0.5rem;
     margin: 0.5rem 0;
-    padding: 0.5rem;
-    border: 1px solid #ccc;
-    border-radius: 8px;
-    background: #000;
+    padding: 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: #000; /* camera-frame viewer stays black in both schemes */
+    box-shadow: var(--shadow-1);
   }
   .scout-preview img {
     width: 100%;
     max-width: 320px;
     aspect-ratio: 1 / 1;
     object-fit: contain;
-    border-radius: 6px;
+    border-radius: var(--radius-s);
     image-rendering: pixelated;
   }
   .scout-legend {
@@ -1652,7 +1750,7 @@
     padding: 0;
     list-style: none;
     font-size: 0.8rem;
-    color: #fff;
+    color: #fff; /* on the black preview card */
   }
   .scout-legend li { display: flex; align-items: center; gap: 0.3rem; }
   .scout-legend .sw {
@@ -1661,18 +1759,19 @@
     border-radius: 3px;
     display: inline-block;
   }
-  .scout-close { font-size: 0.85rem; }
+  .scout-close { font-size: 0.9rem; }
   .scout-meta {
     margin: 0;
     align-self: flex-start;
     font-size: 0.8rem;
     font-weight: 600;
-    color: #fff;
+    color: #fff; /* on the black preview card */
   }
-  .ok { color: #1a6; font-weight: 700; }
+  .ok { color: var(--success-text); font-weight: 700; }
   .big { font-size: 1.15rem; min-height: 4rem; }
-  .error { color: #c33; }
+  .error { color: var(--danger-text); font-weight: 500; }
 
+  /* Stat tiles ---------------------------------------------------- */
   .status-grid {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
@@ -1681,28 +1780,66 @@
   .cell {
     display: flex;
     flex-direction: column;
-    border: 1px solid #ccc;
-    border-radius: 0.5rem;
-    padding: 0.6rem 0.75rem;
-    background: #f8f8f8;
+    gap: 0.15rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    padding: 0.65rem 0.85rem;
+    background: var(--surface);
+    box-shadow: var(--shadow-1);
   }
   .cell.wide { grid-column: 1 / -1; }
-  .cell .label { font-size: 0.8rem; color: #555; text-transform: uppercase; }
-  .cell .value { font-size: 1.4rem; font-weight: 700; }
-
-  .mode-switch {
-    border: 1px solid #ccc;
-    border-radius: 0.5rem;
-    padding: 0.5rem;
-    display: flex;
-    gap: 0.5rem;
+  .cell .label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+    text-transform: uppercase;
   }
-  .mode-switch legend { padding: 0 0.25rem; font-weight: 600; }
-  .mode-switch button { flex: 1; min-height: 3rem; }
+  .cell .value {
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Fieldsets as cards; buttons inside behave like segmented controls.
+     Floating the legend removes its "on the border" rendering so it
+     flows as the card's heading (first wrapped flex row). */
+  .mode-switch {
+    margin: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: var(--surface);
+    box-shadow: var(--shadow-1);
+    padding: 0.7rem 0.75rem 0.75rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .mode-switch legend {
+    float: left;
+    width: 100%;
+    padding: 0;
+    margin: 0 0 0.35rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  .mode-switch button {
+    flex: 1;
+    min-height: 3rem;
+    border: none;
+    background: var(--surface-2);
+    font-weight: 600;
+  }
+  .mode-switch button:active { background: var(--border); }
+  .mode-switch label { font-weight: 500; }
 
   /* Beacon-rate slider: a listenability control, distinct from the
      button-group toggles above. */
-  .rate-fieldset { flex-direction: column; align-items: stretch; }
+  .rate-fieldset { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
   .rate-row {
     display: flex;
     align-items: center;
@@ -1711,26 +1848,54 @@
   }
   .rate-slider { flex: 1; min-height: 2.75rem; }
   .rate-slider:disabled { opacity: 0.45; }
-  .rate-end { font-size: 0.75rem; color: #666; }
-  .rate-value { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 3.2rem; text-align: right; }
-  .rate-hint { margin: 0.35rem 0 0; font-size: 0.75rem; color: #666; }
+  .rate-end { font-size: 0.8rem; color: var(--text-muted); }
+  .rate-value {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    min-width: 3.2rem;
+    text-align: right;
+  }
+  .rate-hint { margin: 0.35rem 0 0; font-size: 0.8rem; color: var(--text-muted); }
 
   button {
     min-height: 2.75rem;
     padding: 0.6rem 1rem;
+    font-family: inherit;
     font-size: 1rem;
-    border: 1px solid #444;
-    background: #fff;
-    border-radius: 0.4rem;
+    font-weight: 500;
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    border-radius: var(--radius-s);
     cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease,
+      border-color 0.15s ease, transform 0.1s ease;
   }
+  button:active { background: var(--surface-2); transform: scale(0.98); }
+  @media (prefers-reduced-motion: reduce) {
+    button:active { transform: none; }
+  }
+  button[disabled] { opacity: 0.5; cursor: not-allowed; }
   button.primary {
-    background: #1a6; color: #fff; border-color: #1a6; font-weight: 700;
+    background: var(--accent);
+    color: var(--on-accent);
+    border-color: transparent;
+    font-weight: 700;
   }
+  button.primary:active { background: var(--accent-press); }
   button.danger {
-    background: #c33; color: #fff; border-color: #c33; font-weight: 700;
+    background: var(--danger);
+    color: var(--on-accent);
+    border-color: transparent;
+    font-weight: 700;
   }
-  button.selected, [aria-pressed="true"] {
-    background: #ddeeff; border-color: #246;
+  button.danger:active { background: var(--danger-press); }
+  button.selected, button[aria-pressed="true"] {
+    background: var(--accent);
+    border-color: transparent;
+    color: var(--on-accent);
+  }
+  button.selected:active, button[aria-pressed="true"]:active {
+    background: var(--accent-press);
   }
 </style>

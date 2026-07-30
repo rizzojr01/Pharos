@@ -338,9 +338,19 @@
   .map {
     width: 100%;
     height: 16rem;
-    border: 1px solid #ccc;
-    border-radius: 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
     overflow: hidden;
+    box-shadow: var(--shadow-1);
+    background: var(--surface-2);
+  }
+  /* Dark mode: gently dim the OSM tiles so the map doesn't glare next
+     to dark surfaces. Deliberately subtle -- no invert/hue-rotate --
+     so the route/beacon/crossing colors stay exactly as coded. */
+  @media (prefers-color-scheme: dark) {
+    .map :global(.leaflet-tile) {
+      filter: brightness(0.86) contrast(1.04);
+    }
   }
   /* Leaflet beacon labels: small bold black-on-white pills. */
   :global(.beacon-label) {
@@ -389,8 +399,8 @@
     gap: 0.35rem;
     flex-wrap: wrap;
     margin-top: 0.4rem;
-    font-size: 0.75rem;
-    color: #333;
+    font-size: 0.8rem;
+    color: var(--text-muted);
   }
   .surface-legend .swatch {
     display: inline-block;

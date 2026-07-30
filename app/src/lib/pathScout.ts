@@ -34,6 +34,8 @@ export interface DepthAvailability {
   supported: boolean;
   /** LiDAR depth currently riding the shared AR session. */
   lidar: boolean;
+  /** Device has a LiDAR scanner (iPhone 12 Pro+ / Pro Max). */
+  lidarCapable?: boolean;
   downloaded: { nano: boolean; small: boolean };
   /** Loaded NN variant, "" when none. */
   variant: DepthVariant | "";
@@ -82,7 +84,10 @@ export interface PathScoutPlugin {
   setDepthEnabled(opts: {
     enabled: boolean;
     variant?: DepthVariant;
-  }): Promise<{ enabled: boolean; variant?: DepthVariant }>;
+    /** "lidar" forces scene depth (LiDAR phones); "nn" forces the CoreML
+     *  variant and suppresses LiDAR -- the A/B comparison hook. */
+    source?: "lidar" | "nn";
+  }): Promise<{ enabled: boolean; source?: string; variant?: DepthVariant }>;
   deleteDepthModel(opts: { variant: DepthVariant }): Promise<void>;
   addListener(
     event: "describerDownloadProgress",
@@ -133,6 +138,10 @@ export interface ScanResult {
   depthLatencyMs?: number | null;
   /** Loaded NN depth variant ("nano" | "small" | ""). */
   depthModel?: string;
+  /** Ground-conditioned depth detection: nearest solid object breaking
+   *  the observed ground surface (semantics-free). */
+  depthObstacleDistFt?: number | null;
+  depthObstacleDirection?: "left" | "center" | "right" | "";
 }
 
 // The Capacitor proxy works fine even when the native side is absent;
@@ -186,23 +195,6 @@ export async function scan(
 // Depth (YOLO26-depth + LiDAR)                                                //
 // --------------------------------------------------------------------------- //
 
-/**
- * Whether THIS scan should pay for NN depth inference. Guidance scans
- * (the ones that may be announced) always do; 300 ms preview polls skip
- * it so the fast loop stays fast. Pure so it is unit-testable.
- */
-export function shouldRequestDepth(
-  depthOn: boolean,
-  preview: boolean,
-  nowMs: number,
-  lastAnnounceAtMs: number,
-  announceIntervalMs: number,
-): boolean {
-  if (!depthOn) return false;
-  if (!preview) return true;
-  return nowMs - lastAnnounceAtMs >= announceIntervalMs;
-}
-
 export async function safeDepthAvailability(): Promise<DepthAvailability> {
   try {
     return await Native.depthAvailability();
@@ -239,9 +231,10 @@ export async function downloadDepthModel(
 export async function setDepthEnabled(
   enabled: boolean,
   variant?: DepthVariant,
+  source?: "lidar" | "nn",
 ): Promise<boolean> {
   try {
-    const r = await Native.setDepthEnabled({ enabled, variant });
+    const r = await Native.setDepthEnabled({ enabled, variant, source });
     return r.enabled === enabled;
   } catch {
     return false;

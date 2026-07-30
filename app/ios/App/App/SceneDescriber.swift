@@ -277,9 +277,13 @@ actor SceneDescriber {
             ])
             if let resize { input.processing.resize = resize }
             let prepared = try await context.processor.prepare(input: input)
+            // 140 is a safety net, not a style control: the prompt keeps
+            // descriptions to three short sentences, but a 90-token cap
+            // truncated longer ones MID-sentence (field report). The
+            // trailing-fragment trim below handles the rare overrun.
             let stream = try MLXLMCommon.generate(
                 input: prepared,
-                parameters: GenerateParameters(maxTokens: 90, temperature: 0.0),
+                parameters: GenerateParameters(maxTokens: 140, temperature: 0.0),
                 context: context
             )
             var out = ""
@@ -290,11 +294,15 @@ actor SceneDescriber {
         }
         let latencyMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000
         NSLog("[SceneDescriber] model=%@ latency=%.0fms", kind.rawValue, latencyMs)
-        return (
-            text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines),
-            latencyMs,
-            kind.rawValue
-        )
+        var out = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
+        // If the token cap still truncated mid-sentence, speak only the
+        // complete sentences -- a clean stop beats a dangling fragment.
+        if let lastEnd = out.rangeOfCharacter(from: CharacterSet(charactersIn: ".!?"), options: .backwards) {
+            if lastEnd.upperBound < out.endIndex {
+                out = String(out[..<lastEnd.upperBound])
+            }
+        }
+        return (out, latencyMs, kind.rawValue)
     }
 
     func unload() {

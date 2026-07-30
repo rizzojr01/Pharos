@@ -375,41 +375,101 @@ export function turnAnglesDeg(
   return out;
 }
 
-/** Default sharpness threshold for mandatory corner anchors. The turn-angle
- *  window spans ~120 ft, so a curve of radius R reads roughly 120/R radians;
- *  50 deg only fires for R below ~140 ft -- real corners, not gentle arcs.
- *  Shared by Plan.svelte and the compare-page generator. */
-export const CORNER_ANCHOR_DEG = 50;
+/** Default sharpness threshold for mandatory corner anchors: total turn
+ *  of a corner cluster at/above this becomes a mandatory beacon. 30: a
+ *  heading change you would notice and could mis-walk without a cue
+ *  (field feedback flagged unmarked 39-46 degree bends). Shared by
+ *  Plan.svelte, Navigate.svelte, and the compare-page generator. */
+export const CORNER_ANCHOR_DEG = 30;
+
+/** Raw-vertex corner clustering guards: only vertices turning at least
+ *  this much can join a corner cluster (a smooth arc's 2-10 degree
+ *  vertices never chain into a false corner)... */
+const CORNER_VERTEX_MIN_DEG = 15;
+/** ...consecutive same-direction vertices within this gap merge into one
+ *  physical corner (routers often draw one bend as 2-3 vertices -- field
+ *  case: a visually-single 100 degree hook drawn as 39+61 degree vertices
+ *  41 ft apart)... */
+const CORNER_CLUSTER_GAP_FT = 55;
+/** ...and a cluster wider than this is a curve, not a corner. */
+const CORNER_CLUSTER_MAX_SPAN_FT = 110;
+
+/** Signed turn (deg) at vertex i of the raw polyline: + right, - left. */
+function signedTurnDeg(prev: LonLat, at: LonLat, next: LonLat): number {
+  const b1 = bearingDeg(prev, at);
+  const b2 = bearingDeg(at, next);
+  return ((b2 - b1 + 540) % 360) - 180;
+}
 
 /**
- * Indices of turn apexes with turn angle >= thresholdDeg, one per physical
- * corner. A single 90-degree corner smoothed over the +-window reads as a
- * multi-sample ridge of high angles; non-max suppression (windowed local
- * maximum, strict > on the left and >= on the right to break plateau ties
- * deterministically) keeps exactly the apex. Two distinct corners further
- * apart than the window both survive; a tight double-jog inside one window
- * collapses to a single anchor and drift-based splitting recovers the
- * second corner when the budget demands it.
+ * Corner positions (distance along the route, ft) extracted from the RAW
+ * polyline vertices -- where the router put the actual corner points.
+ *
+ * The previous resample-then-window detector was structurally lossy: a
+ * vertex falling between 20 ft samples split its turn across two samples
+ * (a 74-degree corner read as two ~37s), wide windows let adjacent
+ * opposite turns cancel, and window-sized NMS suppressed real corners 60
+ * ft from a sharper neighbor. Field result: beacons bracketing corners
+ * that never got their own anchor. Raw vertices have none of those
+ * failure modes: exact angle at the exact point.
+ *
+ * Consecutive vertices turning the SAME direction within
+ * CORNER_CLUSTER_GAP_FT merge into one physical corner (total angle,
+ * apex = sharpest vertex); opposite-direction neighbors are distinct
+ * corners and BOTH report. Clusters below thresholdDeg total, or wider
+ * than CORNER_CLUSTER_MAX_SPAN_FT (a curve), are dropped.
  */
-export function cornerAnchorIndices(
-  samples: readonly LonLat[],
+export interface CornerAnchor {
+  alongFt: number;
+  /** The exact raw-polyline vertex of the cluster apex -- beacons for
+   *  corner anchors are placed AT this point, not at the nearest 20 ft
+   *  resample position. */
+  pos: LonLat;
+  totalDeg: number;
+}
+
+export function cornerAnchorsAlongFt(
+  coords: readonly LonLat[],
   thresholdDeg: number,
-  window = 3,
-): number[] {
-  const n = samples.length;
+): CornerAnchor[] {
+  const n = coords.length;
   if (n < 3) return [];
-  const angles = turnAnglesDeg(samples, window);
-  const out: number[] = [];
-  for (let m = 1; m < n - 1; m++) {
-    if (angles[m] < thresholdDeg) continue;
-    let isMax = true;
-    for (let k = Math.max(1, m - window); k < m && isMax; k++) {
-      if (angles[k] >= angles[m]) isMax = false;
+  interface V { alongFt: number; turn: number; pos: LonLat }
+  const verts: V[] = [];
+  let along = 0;
+  for (let i = 1; i < n - 1; i++) {
+    along += haversineFt(coords[i - 1], coords[i]);
+    const turn = signedTurnDeg(coords[i - 1], coords[i], coords[i + 1]);
+    if (Math.abs(turn) >= CORNER_VERTEX_MIN_DEG) {
+      verts.push({ alongFt: along, turn, pos: coords[i] });
     }
-    for (let k = m + 1; k <= Math.min(n - 2, m + window) && isMax; k++) {
-      if (angles[k] > angles[m]) isMax = false;
+  }
+
+  const out: CornerAnchor[] = [];
+  let k = 0;
+  while (k < verts.length) {
+    let total = verts[k].turn;
+    let apex = verts[k];
+    const first = verts[k];
+    let last = verts[k];
+    let j = k + 1;
+    while (
+      j < verts.length &&
+      Math.sign(verts[j].turn) === Math.sign(first.turn) &&
+      verts[j].alongFt - last.alongFt <= CORNER_CLUSTER_GAP_FT
+    ) {
+      total += verts[j].turn;
+      if (Math.abs(verts[j].turn) > Math.abs(apex.turn)) apex = verts[j];
+      last = verts[j];
+      j++;
     }
-    if (isMax) out.push(m);
+    if (
+      Math.abs(total) >= thresholdDeg &&
+      last.alongFt - first.alongFt <= CORNER_CLUSTER_MAX_SPAN_FT
+    ) {
+      out.push({ alongFt: apex.alongFt, pos: apex.pos, totalDeg: Math.abs(total) });
+    }
+    k = j;
   }
   return out;
 }
@@ -476,34 +536,45 @@ export function placeBeaconsDP(
   };
 
   // Mandatory anchors: corner apexes + caller-supplied along-route points
-  // (walkway forks). Merged, deduped to one per 40 ft (corner apex wins --
-  // its index is geometrically exact; a fork within 2 samples of a corner
-  // is the same physical junction), endpoints excluded. Spans are then
-  // seeded BETWEEN consecutive anchors, so every anchor is a beacon no
-  // matter what the drift budget says. With no anchors this reduces to the
-  // single (0, n-1) span -- exactly the previous behavior. Note maxCount
-  // below the anchor count is not honored: mandatory wins.
+  // (walkway forks / crossings). Merged, deduped to one per 100 ft (corner
+  // apex wins -- its index is geometrically exact). Field data (zoo ->
+  // Wollman): junctions cluster 10-90 ft around the bends they create, and
+  // GPS accuracy is +-50-80 ft, so anchors within 5 samples are the same
+  // physical decision point; narrower windows left a beacon on either
+  // side of every corner. Endpoints excluded. Spans are then seeded BETWEEN
+  // consecutive anchors, so every anchor is a beacon no matter what the
+  // drift budget says. With no anchors this reduces to the single
+  // (0, n-1) span -- exactly the previous behavior. Note maxCount below
+  // the anchor count is not honored: mandatory wins.
   const last = samples.length - 1;
-  const corner = opts.cornerThresholdDeg
-    ? cornerAnchorIndices(samples, opts.cornerThresholdDeg)
-    : [];
-  const forkIdx = (opts.anchorsAlongFt ?? []).map((ft) =>
-    Math.min(last - 1, Math.max(1, Math.round(ft / stepFt))),
-  );
-  const cornerSet = new Set(corner);
-  const anchors: number[] = [];
-  for (const idx of [...corner, ...forkIdx].sort((a, b) => a - b)) {
-    if (idx < 2 || idx > last - 2) continue; // endpoint-adjacent: already covered
-    const prev = anchors[anchors.length - 1];
-    if (prev !== undefined && idx - prev <= 2) {
-      // Within 40 ft of the previous anchor: keep the corner apex.
-      if (cornerSet.has(idx) && !cornerSet.has(prev)) {
-        anchors[anchors.length - 1] = idx;
-      }
-      continue;
+  const toIdx = (ft: number) =>
+    Math.min(last - 1, Math.max(1, Math.round(ft / stepFt)));
+  // Corner beacons render/announce at the EXACT raw vertex, not the
+  // nearest resample position ("exactly on the corner" is the product
+  // ask; the sample grid is internal bookkeeping).
+  const cornerExact = new Map<number, LonLat>();
+  if (opts.cornerThresholdDeg) {
+    for (const c of cornerAnchorsAlongFt(coords, opts.cornerThresholdDeg)) {
+      cornerExact.set(toIdx(c.alongFt), c.pos);
     }
+  }
+  const corner = [...cornerExact.keys()].sort((a, b) => a - b);
+  const forkIdx = (opts.anchorsAlongFt ?? []).map(toIdx);
+  // Corners are UNCONDITIONAL: every NMS apex is a geometrically distinct
+  // turn (successive S-bend corners 100 ft apart each need their beacon --
+  // a greedy merge here once swallowed a real 80-degree turn). Only
+  // fork/crossing anchors dedupe: dropped within 5 samples (100 ft) of any
+  // corner (park junctions sit at the bends they create, and GPS accuracy
+  // is +-50-80 ft, so they are the same decision point) or within 2
+  // samples of an already-kept fork.
+  const anchors: number[] = corner.filter((i) => i >= 2 && i <= last - 2);
+  for (const idx of [...forkIdx].sort((a, b) => a - b)) {
+    if (idx < 2 || idx > last - 2) continue; // endpoint-adjacent: already covered
+    if (corner.some((c) => Math.abs(c - idx) <= 5)) continue;
+    if (anchors.some((a) => Math.abs(a - idx) <= 2)) continue;
     anchors.push(idx);
   }
+  anchors.sort((a, b) => a - b);
 
   const seeds = [0, ...anchors, last];
   const spans: DpSpan[] = [];
@@ -535,7 +606,9 @@ export function placeBeaconsDP(
     .concat(samples.length - 1)
     .sort((a, b) => a - b);
   return {
-    beacons: indices.map((i) => [samples[i][0], samples[i][1]] as LonLat),
+    beacons: indices.map(
+      (i) => cornerExact.get(i) ?? ([samples[i][0], samples[i][1]] as LonLat),
+    ),
     samples,
     indices,
   };
@@ -548,15 +621,15 @@ export type BeaconKind = "normal" | "crossing";
  * Classify placed beacons: a beacon whose along-route position (sample
  * index x stepFt — resampling places sample m at exactly m x stepFt) lies
  * within toleranceFt of a street-crossing's along-route position is a
- * "crossing" beacon. Tolerance matches the anchor dedupe window, so a
- * crossing anchor that was merged into a nearby corner apex still gets
- * classified as a crossing.
+ * "crossing" beacon. Tolerance matches the anchor dedupe window (5
+ * samples = 100 ft), so a crossing anchor that was merged into a nearby
+ * corner apex still gets classified as a crossing.
  */
 export function classifyBeacons(
   indices: readonly number[],
   stepFt: number,
   crossingAlongsFt: readonly number[],
-  toleranceFt = 40,
+  toleranceFt = 100,
 ): BeaconKind[] {
   return indices.map((idx) => {
     const alongFt = idx * stepFt;

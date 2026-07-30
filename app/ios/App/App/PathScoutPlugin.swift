@@ -102,6 +102,7 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve([
             "supported": true,
             "lidar": GeoFixTracker.shared.lidarDepthAvailable,
+            "lidarCapable": GeoFixTracker.lidarSupported,
             "downloaded": [
                 "nano": DepthEstimator.isDownloaded(.nano),
                 "small": DepthEstimator.isDownloaded(.small),
@@ -144,18 +145,69 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         if !enabled {
             estimator.unload()
             GeoFixTracker.shared.wantSceneDepth = false
+            // If a camera-only LiDAR session exists purely for depth, hand
+            // the camera back to the scanner's own capture session.
+            if GeoFixTracker.shared.isCameraOnly {
+                GeoFixTracker.shared.stop()
+                if GeoFixTracker.shared.scanConsumerActive {
+                    usingSharedFrames = false
+                    scanner.start { _ in }
+                }
+            }
             call.resolve(["enabled": false])
             return
         }
+        // Source selection, so LiDAR phones can force the NN models for
+        // A/B comparison: "lidar" uses scene depth (no NN loaded); "nn"
+        // forces the chosen CoreML variant and SUPPRESSES LiDAR even when
+        // a session could provide it. Default: lidar when capable.
+        let source = call.getString("source")
+            ?? (GeoFixTracker.lidarSupported ? "lidar" : "nn")
+
+        if source == "lidar" {
+            guard GeoFixTracker.lidarSupported else {
+                call.reject("This device has no LiDAR scanner.")
+                return
+            }
+            estimator.unload()
+            GeoFixTracker.shared.wantSceneDepth = true
+            // LIVE HANDOFF (field bug: enabling Depth after the scan camera
+            // was already running never engaged LiDAR): swap the camera to
+            // a camera-only AR session right now if the scan loop is active
+            // on the scanner's own capture session.
+            if GeoFixTracker.shared.scanConsumerActive,
+               !GeoFixTracker.shared.isProvidingFrames {
+                scanner.stop()
+                GeoFixTracker.shared.startCameraOnly()
+                usingSharedFrames = true
+            }
+            call.resolve(["enabled": true, "source": "lidar"])
+            return
+        }
+
         guard let variant = DepthModelVariant(rawValue: call.getString("variant") ?? "") else {
             call.reject("variant must be \"nano\" or \"small\"")
             return
         }
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
                 try estimator.load(variant)
-                GeoFixTracker.shared.wantSceneDepth = true
-                call.resolve(["enabled": true, "variant": variant.rawValue])
+                // Forced-NN: turn LiDAR semantics off so buildGuidance's
+                // source priority falls through to the NN, and hand the
+                // camera back to the scanner if a session existed only
+                // for depth.
+                GeoFixTracker.shared.wantSceneDepth = false
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if GeoFixTracker.shared.isCameraOnly {
+                        GeoFixTracker.shared.stop()
+                        if GeoFixTracker.shared.scanConsumerActive {
+                            self.usingSharedFrames = false
+                            self.scanner.start { _ in }
+                        }
+                    }
+                }
+                call.resolve(["enabled": true, "source": "nn", "variant": variant.rawValue])
             } catch {
                 call.reject(error.localizedDescription)
             }
@@ -191,6 +243,16 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     private var usingSharedFrames = false
 
     @objc func start(_ call: CAPPluginCall) {
+        // LiDAR depth decoupled from VPS: if Depth is enabled on a LiDAR
+        // device and no shared AR session is running, start one in
+        // camera-only mode (no ARCore, no key) so depth comes from LiDAR
+        // instead of the NN even with Precise fix off.
+        if !GeoFixTracker.shared.isProvidingFrames,
+           GeoFixTracker.shared.wantSceneDepth,
+           GeoFixTracker.lidarSupported {
+            GeoFixTracker.shared.startCameraOnly()
+        }
+        GeoFixTracker.shared.scanConsumerActive = true
         if GeoFixTracker.shared.isProvidingFrames {
             // Unified session: the AR camera is already running and
             // serving frames — starting AVCapture would steal it and
@@ -207,6 +269,10 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
+        GeoFixTracker.shared.scanConsumerActive = false
+        if GeoFixTracker.shared.isCameraOnly {
+            GeoFixTracker.shared.stop()
+        }
         usingSharedFrames = false
         scanner.stop()
         // Camera lowered: free the VLM weights unless a describe comes
@@ -893,9 +959,42 @@ final class PathScoutScanner: NSObject {
             ? (maskDepthFt(mask: classMaskUnion[1], sampler: sampler, invert: false)
                 ?? estimateForwardDistanceFt(of: classMaskUnion[1], size: Self.maskProtoSize))
             : nil
-        let obstacleDistFt: Double? = openPath.intensity == "weak"
-            ? maskDepthFt(mask: classMaskUnion[3], sampler: sampler, invert: true)
-            : nil
+        var obstacleDistFt: Double? = nil
+        if openPath.intensity == "weak" {
+            obstacleDistFt = maskDepthFt(
+                mask: classMaskUnion[3], sampler: sampler, invert: true)
+            if obstacleDistFt == nil {
+                // No depth source (or too few valid samples): fall back to
+                // the pinhole estimate on the non-sidewalk region of the
+                // fan, so obstacle/narrow phrases ALWAYS carry a distance.
+                // Crude (2-30 ft, lowest-pixel mapping) but honest enough,
+                // and depth sources take precedence whenever available.
+                let size = Self.maskProtoSize
+                var inverted = [UInt8](repeating: 0, count: size * size)
+                let topY = size / 3
+                let xLo = (2 * size) / 7
+                let xHi = (5 * size) / 7
+                for y in topY..<size {
+                    let rb = y * size
+                    for x in xLo..<xHi where classMaskUnion[3][rb + x] == 0 {
+                        inverted[rb + x] = 1
+                    }
+                }
+                obstacleDistFt = estimateForwardDistanceFt(of: inverted, size: size)
+            }
+        }
+
+        // 8c) Ground-conditioned depth obstacle detection: catches solid
+        // objects the mask classes are blind to and can veto "Path is
+        // clear" (composeGuidance).
+        var depthObstacles: [DepthObstacle] = []
+        var depthObstacleMask: [UInt8]? = nil
+        if let sampler {
+            let det = detectDepthObstacle(classMaskUnion: classMaskUnion, sampler: sampler)
+            depthObstacles = det.obstacle
+            depthObstacleMask = det.mask
+        }
+        let depthObstacle = depthObstacles.min { $0.distFt < $1.distFt }
 
         // 9) Combine everything into a single human sentence.
         let guidance = composeGuidance(direction: openPath.direction,
@@ -906,7 +1005,8 @@ final class PathScoutScanner: NSObject {
                                        curbUpInFan: curbUpInFan,
                                        curbDownDistFt: curbDownDistFt,
                                        curbUpDistFt: curbUpDistFt,
-                                       obstacleDistFt: obstacleDistFt)
+                                       obstacleDistFt: obstacleDistFt,
+                                       depthObstacles: depthObstacles)
 
         var dict: [String: Any] = [
             "guidance":        guidance,
@@ -921,6 +1021,8 @@ final class PathScoutScanner: NSObject {
             "curbDownPresent": curbDownPresent,
             "curbUpPresent":   curbUpPresent,
             "obstacleDistFt":  obstacleDistFt as Any,
+            "depthObstacleDistFt": depthObstacle.map { $0.distFt } as Any,
+            "depthObstacleDirection": depthObstacle?.direction ?? "",
             "depthSource":     depthSource,            // "lidar" | "nn" | "none"
             "depthLatencyMs":  depthLatencyMs as Any,
             "depthModel":      depthEstimator.currentVariant?.rawValue ?? "",
@@ -929,7 +1031,11 @@ final class PathScoutScanner: NSObject {
         // Debug overlay: only composited when explicitly requested, since it
         // costs an extra image encode per frame.
         if wantPreview,
-           let jpeg = composePreview(pixelBuffer: pixelBuffer, classMaskUnion: classMaskUnion) {
+           let jpeg = composePreview(
+               pixelBuffer: pixelBuffer, classMaskUnion: classMaskUnion,
+               depthSampler: sampler, depthObstacleMask: depthObstacleMask,
+               depthBanner: depthSource == "none" ? nil
+                   : "\(depthSource)\(depthObstacle.map { String(format: " · obj %.0f ft %@", $0.distFt, $0.direction) } ?? "")") {
             dict["previewJpeg"] = jpeg
         }
 
@@ -943,7 +1049,10 @@ final class PathScoutScanner: NSObject {
     /// frame is letterboxed into a square exactly like the model's `.scaleFit`
     /// input so the 160x160 masks line up with what the model actually saw.
     private func composePreview(pixelBuffer: CVPixelBuffer,
-                                classMaskUnion: [[UInt8]]) -> String? {
+                                classMaskUnion: [[UInt8]],
+                                depthSampler: ((Int, Int) -> Float?)? = nil,
+                                depthObstacleMask: [UInt8]? = nil,
+                                depthBanner: String? = nil) -> String? {
         let target: CGFloat = 320
         let maskSize = Self.maskProtoSize
 
@@ -994,6 +1103,11 @@ final class PathScoutScanner: NSObject {
         let drawW = imgW * scale, drawH = imgH * scale
         let ox = (target - drawW) / 2, oy = (target - drawH) / 2
 
+        // Optional depth inset (bottom-right, 40%) + text banner.
+        let inset: CGImage? = depthSampler.flatMap {
+            depthInsetImage(sampler: $0, obstacleMask: depthObstacleMask)
+        }
+
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: target, height: target))
         let out = renderer.image { rctx in
             UIColor.black.setFill()
@@ -1001,6 +1115,21 @@ final class PathScoutScanner: NSObject {
             UIImage(cgImage: baseCG).draw(in: CGRect(x: ox, y: oy, width: drawW, height: drawH))
             rctx.cgContext.interpolationQuality = .none
             UIImage(cgImage: overlayCG).draw(in: CGRect(x: 0, y: 0, width: target, height: target))
+            if let inset {
+                let s = target * 0.4
+                let rect = CGRect(x: target - s - 4, y: target - s - 4, width: s, height: s)
+                UIImage(cgImage: inset).draw(in: rect, blendMode: .normal, alpha: 0.9)
+                UIColor.white.setStroke()
+                rctx.cgContext.stroke(rect, width: 1)
+            }
+            if let depthBanner {
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.monospacedSystemFont(ofSize: 11, weight: .semibold),
+                    .foregroundColor: UIColor.white,
+                    .backgroundColor: UIColor.black.withAlphaComponent(0.6),
+                ]
+                (" " + depthBanner + " " as NSString).draw(at: CGPoint(x: 4, y: 4), withAttributes: attrs)
+            }
         }
         return out.jpegData(compressionQuality: 0.5)?.base64EncodedString()
     }
@@ -1278,7 +1407,11 @@ final class PathScoutScanner: NSObject {
             }
             y += 2
         }
-        let minSamples = invert ? 30 : 5
+        // Obstacle sampling was 30 minimum, which dropped the distance for
+        // small/partial obstacles more often than it protected against
+        // noise; 12 keeps the nearest-quartile median meaningful while
+        // letting most real obstacles report.
+        let minSamples = invert ? 12 : 5
         guard samples.count >= minSamples else { return nil }
         samples.sort()
         let d: Float
@@ -1301,6 +1434,146 @@ final class PathScoutScanner: NSObject {
         return Int((ft / 5).rounded()) * 5
     }
 
+    // ---- Depth-only obstacle detection (ground-conditioned) --------------
+
+    struct DepthObstacle {
+        let direction: String   // "left" | "center" | "right"
+        let distFt: Double
+        let pixelCount: Int
+    }
+
+    /// Semantics-free solid-object detection: the per-row ground depth is
+    /// the median depth of GROUND-class pixels (sidewalk/road) in that row
+    /// -- observed, not assumed, so slopes and ramps self-calibrate. Any
+    /// sampled pixel meaningfully closer than its row's ground (>= 0.5 m
+    /// and >= 18% nearer) is part of a solid object, regardless of what
+    /// the segmentation labels it -- benches, bollards, scooters, and
+    /// overhangs the mask classes are blind to. Returns the nearest
+    /// qualifying cluster by screen third, plus the obstacle-pixel bitmap
+    /// for the debug preview.
+    private func detectDepthObstacle(
+        classMaskUnion: [[UInt8]],
+        sampler: (Int, Int) -> Float?
+    ) -> (obstacle: [DepthObstacle], mask: [UInt8]) {
+        let size = Self.maskProtoSize
+        let topY = size / 3
+        var mask = [UInt8](repeating: 0, count: size * size)
+
+        // Row ground model from ground-class pixels.
+        var groundMed = [Float](repeating: -1, count: size)
+        var y = topY
+        while y < size {
+            var vals: [Float] = []
+            let rb = y * size
+            var x = 0
+            while x < size {
+                if classMaskUnion[3][rb + x] != 0 || classMaskUnion[2][rb + x] != 0,
+                   let d = sampler(x, y) {
+                    vals.append(d)
+                }
+                x += 2
+            }
+            if vals.count >= 6 {
+                vals.sort()
+                groundMed[y] = vals[vals.count / 2]
+            }
+            y += 2
+        }
+        // Fill unmeasured rows from the nearest measured neighbor below
+        // (nearer ground is the conservative choice), then above.
+        var lastKnown: Float = -1
+        y = size - 1
+        while y >= topY {
+            if groundMed[y] > 0 { lastKnown = groundMed[y] }
+            else if lastKnown > 0 { groundMed[y] = lastKnown }
+            y -= 1
+        }
+        lastKnown = -1
+        y = topY
+        while y < size {
+            if groundMed[y] > 0 { lastKnown = groundMed[y] }
+            else if lastKnown > 0 { groundMed[y] = lastKnown }
+            y += 1
+        }
+
+        // Obstacle pixels + per-third depth collections. With NO ground
+        // rows at all (wall/fence/crowd fills the view -- exactly the "No
+        // path detected" scene), fall back to proximity mode: anything
+        // within 4.5 m is a solid object worth reporting even though no
+        // ground reference exists.
+        let anyGround = groundMed[topY..<size].contains { $0 > 0 }
+        var thirds: [[Float]] = [[], [], []]
+        y = topY
+        while y < size {
+            let rb = y * size
+            let ground = groundMed[y]
+            var x = 0
+            while x < size {
+                if let d = sampler(x, y) {
+                    let isObstacle = anyGround
+                        ? (ground > 0 && ground - d >= 0.5 && d <= ground * 0.82)
+                        : d <= 4.5
+                    if isObstacle {
+                        mask[rb + x] = 1
+                        thirds[min(2, x * 3 / size)].append(d)
+                    }
+                }
+                x += 2
+            }
+            y += 2
+        }
+
+        let names = ["left", "center", "right"]
+        var found: [DepthObstacle] = []
+        for t in 0..<3 where thirds[t].count >= 25 {
+            var vals = thirds[t]
+            vals.sort()
+            let quartile = vals.prefix(max(1, vals.count / 4))
+            let d = quartile[quartile.count / 2]
+            let horizontal = sqrtf(max(0, d * d - Self.phoneHeightM * Self.phoneHeightM))
+            let ft = Double(horizontal) * Self.mToFt
+            found.append(DepthObstacle(direction: names[t], distFt: ft, pixelCount: vals.count))
+        }
+        return (found, mask)
+    }
+
+    /// Colorized depth inset for the debug preview: near = red, far =
+    /// blue (0.5-12 m ramp), depth-detected obstacle pixels magenta,
+    /// letterbox/invalid transparent. Mask-space resolution -- it reuses
+    /// the exact sampler the guidance used, so what you see is what the
+    /// fusion saw.
+    private func depthInsetImage(
+        sampler: (Int, Int) -> Float?,
+        obstacleMask: [UInt8]?
+    ) -> CGImage? {
+        let size = Self.maskProtoSize
+        var rgba = [UInt8](repeating: 0, count: size * size * 4)
+        for y in 0..<size {
+            for x in 0..<size {
+                let o = (y * size + x) * 4
+                if let m = obstacleMask, m[y * size + x] != 0 {
+                    rgba[o] = 255; rgba[o + 1] = 0; rgba[o + 2] = 255; rgba[o + 3] = 255
+                    continue
+                }
+                guard let d = sampler(x, y) else { continue }
+                let t = min(1, max(0, (d - 0.5) / 11.5))
+                // Simple near-red -> far-blue ramp through green.
+                let r = UInt8(max(0, 1 - 2 * t) * 255)
+                let g = UInt8((1 - abs(2 * t - 1)) * 255)
+                let b = UInt8(max(0, 2 * t - 1) * 255)
+                rgba[o] = r; rgba[o + 1] = g; rgba[o + 2] = b; rgba[o + 3] = 255
+            }
+        }
+        let space = CGColorSpaceCreateDeviceRGB()
+        guard let provider = CGDataProvider(data: Data(rgba) as CFData) else { return nil }
+        return CGImage(
+            width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: size * 4, space: space,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false,
+            intent: .defaultIntent)
+    }
+
     // ---- Guidance composition -------------------------------------------
 
     private func composeGuidance(direction: String,
@@ -1311,10 +1584,33 @@ final class PathScoutScanner: NSObject {
                                  curbUpInFan: Bool,
                                  curbDownDistFt: Double?,
                                  curbUpDistFt: Double?,
-                                 obstacleDistFt: Double? = nil) -> String {
+                                 obstacleDistFt: Double? = nil,
+                                 depthObstacles: [DepthObstacle] = []) -> String {
+        let depthObstacle = depthObstacles.min { $0.distFt < $1.distFt }
+        // Side objects within 15 ft explain WHY a path is narrow.
+        func sideClause() -> String {
+            let sides = depthObstacles
+                .filter { $0.direction != "center" && $0.distFt <= 15 }
+                .sorted { $0.distFt < $1.distFt }
+                .compactMap { o -> String? in
+                    guard let q = Self.quantizeFeetForSpeech(o.distFt) else { return nil }
+                    return "object \(q) feet to your \(o.direction)"
+                }
+            if sides.isEmpty { return "" }
+            return ", " + sides.joined(separator: " and ")
+        }
 
-        // Nothing recognisable in view at all.
+        // Nothing recognisable in view: still report a depth-detected
+        // solid object -- when the camera faces a wall, fence, or crowd,
+        // "what is blocking me and how far" matters MORE than path talk,
+        // and the old early return silenced it entirely.
         if sidewalkArea < 0.02 && roadArea < 0.02 && !curbDownInFan && !curbUpInFan {
+            if let od = depthObstacle, od.distFt <= 40,
+               let q = Self.quantizeFeetForSpeech(od.distFt) {
+                let dir = od.direction == "center" ? "ahead"
+                    : "to your \(od.direction)"
+                return "No clear path. Object \(dir), about \(q) feet."
+            }
             return "No path detected. Point the phone forward and try again."
         }
 
@@ -1342,12 +1638,22 @@ final class PathScoutScanner: NSObject {
             .flatMap(Self.quantizeFeetForSpeech)
             .map { ", about \($0) feet" } ?? ""
 
-        // Path direction.
+        // Path direction. A depth-detected solid object in the center
+        // corridor within 30 ft VETOES "Path is clear" -- segmentation
+        // says the sidewalk is open, but geometry says something solid is
+        // standing on it (bench, bollard, scooter, overhang).
+        let centerObject: Int? = (depthObstacle?.direction == "center")
+            ? depthObstacle.flatMap { $0.distFt <= 30 ? Self.quantizeFeetForSpeech($0.distFt) : nil }
+            : nil
         switch (direction, intensity) {
         case ("center", "strong"):
-            parts.append("Path is clear, continue straight.")
+            if let q = centerObject {
+                parts.append("Object ahead, about \(q) feet, path otherwise clear.")
+            } else {
+                parts.append("Path is clear, continue straight.")
+            }
         case ("center", "weak"):
-            parts.append("Sidewalk narrow ahead\(about), proceed with caution.")
+            parts.append("Sidewalk narrow ahead\(sideClause()), proceed with caution.")
         case ("left", "strong"):
             parts.append("Sidewalk continues to your left, turn left.")
         case ("left", "weak"):
