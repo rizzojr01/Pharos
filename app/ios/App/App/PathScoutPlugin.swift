@@ -893,9 +893,30 @@ final class PathScoutScanner: NSObject {
             ? (maskDepthFt(mask: classMaskUnion[1], sampler: sampler, invert: false)
                 ?? estimateForwardDistanceFt(of: classMaskUnion[1], size: Self.maskProtoSize))
             : nil
-        let obstacleDistFt: Double? = openPath.intensity == "weak"
-            ? maskDepthFt(mask: classMaskUnion[3], sampler: sampler, invert: true)
-            : nil
+        var obstacleDistFt: Double? = nil
+        if openPath.intensity == "weak" {
+            obstacleDistFt = maskDepthFt(
+                mask: classMaskUnion[3], sampler: sampler, invert: true)
+            if obstacleDistFt == nil {
+                // No depth source (or too few valid samples): fall back to
+                // the pinhole estimate on the non-sidewalk region of the
+                // fan, so obstacle/narrow phrases ALWAYS carry a distance.
+                // Crude (2-30 ft, lowest-pixel mapping) but honest enough,
+                // and depth sources take precedence whenever available.
+                let size = Self.maskProtoSize
+                var inverted = [UInt8](repeating: 0, count: size * size)
+                let topY = size / 3
+                let xLo = (2 * size) / 7
+                let xHi = (5 * size) / 7
+                for y in topY..<size {
+                    let rb = y * size
+                    for x in xLo..<xHi where classMaskUnion[3][rb + x] == 0 {
+                        inverted[rb + x] = 1
+                    }
+                }
+                obstacleDistFt = estimateForwardDistanceFt(of: inverted, size: size)
+            }
+        }
 
         // 9) Combine everything into a single human sentence.
         let guidance = composeGuidance(direction: openPath.direction,
@@ -1278,7 +1299,11 @@ final class PathScoutScanner: NSObject {
             }
             y += 2
         }
-        let minSamples = invert ? 30 : 5
+        // Obstacle sampling was 30 minimum, which dropped the distance for
+        // small/partial obstacles more often than it protected against
+        // noise; 12 keeps the nearest-quartile median meaningful while
+        // letting most real obstacles report.
+        let minSamples = invert ? 12 : 5
         guard samples.count >= minSamples else { return nil }
         samples.sort()
         let d: Float

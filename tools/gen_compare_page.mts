@@ -27,12 +27,15 @@
  * refuses to write the page on any mismatch, so the page stays bit-identical
  * to the app.
  *
- * KNOWN DIVERGENCE (2026-07): the app now additionally forces MANDATORY
- * beacons at sharp-turn apexes (cornerThresholdDeg = CORNER_ANCHOR_DEG) and
- * at OSM walkway forks (anchorsAlongFt from lib/forks.ts) regardless of
- * drift budget. This page still shows pure drift-budget placement; porting
- * the anchor seeding into CLIENT_ALGO (and re-publishing) is pending. The
- * self-test below intentionally compares WITHOUT those options.
+ * MANDATORY ANCHORS (2026-07, matches the app): sharp-turn apexes
+ * (cornerThresholdDeg = CORNER_ANCHOR_DEG), OSM walkway forks, and street
+ * crossings are mandatory beacons regardless of drift budget, exactly as
+ * in Plan.svelte. Fork/crossing along-route positions are fetched from
+ * Overpass at GENERATION time (cached in tools/segment_anchors.json so
+ * re-runs are offline) and embedded per segment x route; the client
+ * placeDP seeds them plus corner anchors before drift splitting. Crossing
+ * beacons render amber like the app. The match-N benchmark mode stays
+ * pure constrained placement (mandatory anchors could exceed Russ's N).
  *
  * Russ's hand-placed waypoints stay as the reference layer, with
  * nearest-beacon stats for the selected combination (plus ordered i-th vs
@@ -57,12 +60,26 @@ import { dirname, join } from "node:path";
 
 import {
   chordDriftFt,
+  CORNER_ANCHOR_DEG,
   placeBeaconsDP,
   polylineLengthFt,
   EARTH_RADIUS_FT,
   TURN_GAIN,
   type LonLat,
 } from "../app/src/lib/beacon.ts";
+import { fetchCrossings } from "../app/src/lib/crossings.ts";
+import { fetchForks } from "../app/src/lib/forks.ts";
+
+// Node's default User-Agent is rejected by overpass-api.de (Apache 406);
+// the app runs in a browser which sets its own. Inject one for the
+// generation-time fetches without touching app code.
+{
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((input: RequestInfo | URL, init: RequestInit = {}) => {
+    init.headers = { "User-Agent": "pharos-compare-gen/1.0", ...(init.headers ?? {}) };
+    return realFetch(input, init);
+  }) as typeof fetch;
+}
 
 const DRIFT_FT = 5; // Plan.svelte default ("Maximum drift")
 const DRIFT_MAX_FT = 150; // Plan.svelte slider max
@@ -163,6 +180,7 @@ const EARTH_RADIUS_FT = ${EARTH_RADIUS_FT};
 const DEG_TO_FT = Math.PI / 180 * EARTH_RADIUS_FT;
 const STEP_FT = ${STEP_FT};
 const TURN_GAIN = ${TURN_GAIN};
+const CORNER_ANCHOR_DEG = ${CORNER_ANCHOR_DEG};
 
 function haversineFt(p, q) {
   const lon1 = p[0] * Math.PI / 180;
@@ -222,7 +240,26 @@ function turnAnglesDeg(samples, window) {
   return out;
 }
 
-function placeDP(coords, maxDriftFt) {
+function cornerAnchorIndices(samples, thresholdDeg, window) {
+  const n = samples.length;
+  if (n < 3) return [];
+  const angles = turnAnglesDeg(samples, window);
+  const out = [];
+  for (let m = 1; m < n - 1; m++) {
+    if (angles[m] < thresholdDeg) continue;
+    let isMax = true;
+    for (let k = Math.max(1, m - window); k < m && isMax; k++) {
+      if (angles[k] >= angles[m]) isMax = false;
+    }
+    for (let k = m + 1; k <= Math.min(n - 2, m + window) && isMax; k++) {
+      if (angles[k] > angles[m]) isMax = false;
+    }
+    if (isMax) out.push(m);
+  }
+  return out;
+}
+
+function placeDP(coords, maxDriftFt, anchorsAlongFt) {
   const samples = resamplePolyline(coords, STEP_FT);
   if (samples.length < 2) {
     return { samples, indices: samples.map((_, i) => i),
@@ -238,20 +275,38 @@ function placeDP(coords, maxDriftFt) {
     const sy = DEG_TO_FT;
     const bx = (b[0] - a[0]) * sx;
     const by = (b[1] - a[1]) * sy;
-    const L = Math.hypot(bx, by) || 1.0;
+    const L = Math.hypot(bx, by);
+    const degenerate = L < 1.0;
     let k = -1, d = 0, dRaw = 0;
     for (let m = i + 1; m < j; m++) {
       const p = samples[m];
       const px = (p[0] - a[0]) * sx;
       const py = (p[1] - a[1]) * sy;
-      const dev = Math.abs(px * by - py * bx) / L;
+      const dev = degenerate ? Math.hypot(px, py) : Math.abs(px * by - py * bx) / L;
       if (dev > dRaw) dRaw = dev;
       const score = dev * factor(m);
       if (score > d) { d = score; k = m; }
     }
     return { i, j, k, d, dRaw };
   };
-  const spans = [measure(0, samples.length - 1)];
+  const last = samples.length - 1;
+  const corner = cornerAnchorIndices(samples, CORNER_ANCHOR_DEG, 3);
+  const forkIdx = (anchorsAlongFt ?? []).map(ft =>
+    Math.min(last - 1, Math.max(1, Math.round(ft / STEP_FT))));
+  const cornerSet = new Set(corner);
+  const anchors = [];
+  for (const idx of [...corner, ...forkIdx].sort((a, b) => a - b)) {
+    if (idx < 2 || idx > last - 2) continue;
+    const prev = anchors[anchors.length - 1];
+    if (prev !== undefined && idx - prev <= 3) {
+      if (cornerSet.has(idx) && !cornerSet.has(prev)) anchors[anchors.length - 1] = idx;
+      continue;
+    }
+    anchors.push(idx);
+  }
+  const seeds = [0, ...anchors, last];
+  const spans = [];
+  for (let s = 0; s < seeds.length - 1; s++) spans.push(measure(seeds[s], seeds[s + 1]));
   for (;;) {
     let wi = 0;
     for (let s = 1; s < spans.length; s++) if (spans[s].d > spans[wi].d) wi = s;
@@ -267,27 +322,36 @@ function placeDP(coords, maxDriftFt) {
   for (const s of spans) if (s.dRaw > driftFt) driftFt = s.dRaw;
   return { samples, indices, beacons: indices.map(i => [samples[i][0], samples[i][1]]), driftFt };
 }
+
+// Beacons within 40 ft along-route of a street crossing render amber and
+// mirror the app's classifyBeacons.
+function classifyClient(indices, crossingsAlongFt) {
+  return indices.map(idx =>
+    crossingsAlongFt.some(c => Math.abs(c - idx * STEP_FT) <= 60) ? "crossing" : "normal");
+}
 `;
 
 /** Refuse to publish a page whose embedded algorithm disagrees with the app. */
 function selfTestClientAlgo(
-  routes: { name: string; coords: LonLat[] }[],
+  routes: { name: string; coords: LonLat[]; anchorsAlongFt: number[] }[],
 ): void {
   const ns: {
-    placeDP?: (coords: LonLat[], maxDriftFt: number) =>
+    placeDP?: (coords: LonLat[], maxDriftFt: number, anchors: number[]) =>
       { indices: number[]; driftFt: number };
   } = {};
   new Function("ns", `${CLIENT_ALGO}\nns.placeDP = placeDP;`)(ns);
   const budgets = [0, 1, 3, 5, 10, 25, 50, 95, DRIFT_MAX_FT];
-  for (const { name, coords } of routes) {
+  for (const { name, coords, anchorsAlongFt } of routes) {
     for (const D of budgets) {
       const ref = placeBeaconsDP(coords, {
         stepFt: STEP_FT,
         maxDriftFt: D,
         turnGain: TURN_GAIN,
+        cornerThresholdDeg: CORNER_ANCHOR_DEG,
+        anchorsAlongFt,
       });
       const refDrift = chordDriftFt(ref.samples, ref.indices);
-      const got = ns.placeDP!(coords, D);
+      const got = ns.placeDP!(coords, D, anchorsAlongFt);
       const same =
         got.indices.length === ref.indices.length &&
         got.indices.every((v, i) => v === ref.indices[i]) &&
@@ -303,6 +367,42 @@ function selfTestClientAlgo(
   }
 }
 
+const ANCHOR_CACHE_PATH = join(here, "segment_anchors.json");
+
+interface RouteAnchors {
+  forksAlongFt: number[];
+  crossingsAlongFt: number[];
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Fetch fork + crossing along-route positions for a route, with a JSON
+ *  cache so re-generation is offline and Overpass is hit once per route
+ *  ever. Sequential with polite gaps (public instance, ~2 slots). A route
+ *  where BOTH lists come back empty is not cached — indistinguishable from
+ *  a rate-limited failure (fetchers swallow errors as []). */
+async function routeAnchors(
+  cache: Record<string, RouteAnchors>,
+  key: string,
+  coords: LonLat[],
+): Promise<RouteAnchors> {
+  if (cache[key]) return cache[key];
+  const forks = await fetchForks(coords);
+  await sleep(4000);
+  const crossings = await fetchCrossings(coords);
+  await sleep(4000);
+  const entry: RouteAnchors = {
+    forksAlongFt: forks.map((f) => f.distanceAlongRouteFt),
+    crossingsAlongFt: crossings.map((c) => c.distanceAlongRouteFt),
+  };
+  if (entry.forksAlongFt.length || entry.crossingsAlongFt.length) {
+    cache[key] = entry;
+  } else {
+    process.stderr.write(`  WARN ${key}: no forks AND no crossings (rate limit? not cached)\n`);
+  }
+  return entry;
+}
+
 async function main() {
   const russAll: Array<{ name: string; park: string; waypoints: RussWaypoint[] }> =
     JSON.parse(
@@ -312,8 +412,13 @@ async function main() {
       ),
     );
 
+  let anchorCache: Record<string, RouteAnchors> = {};
+  try {
+    anchorCache = JSON.parse(await readFile(ANCHOR_CACHE_PATH, "utf8"));
+  } catch { /* cold cache */ }
+
   const data = [];
-  const allRoutes: { name: string; coords: LonLat[] }[] = [];
+  const allRoutes: { name: string; coords: LonLat[]; anchorsAlongFt: number[] }[] = [];
   for (const seg of russAll) {
     const out = JSON.parse(
       await readFile(join(here, "segments", `${seg.name}_app_output.json`), "utf8"),
@@ -321,8 +426,19 @@ async function main() {
     const shortest: LonLat[] = out.routeCoords;
     const smooth: LonLat[] | null = out.smoothRouteCoords ?? null;
     const russPts: LonLat[] = seg.waypoints.map((w) => [w.lon, w.lat] as LonLat);
-    allRoutes.push({ name: `${seg.name}/shortest`, coords: shortest });
-    if (smooth) allRoutes.push({ name: `${seg.name}/smoothest`, coords: smooth });
+    const aShort = await routeAnchors(anchorCache, `${seg.name}/shortest`, shortest);
+    const aSmooth = smooth
+      ? await routeAnchors(anchorCache, `${seg.name}/smoothest`, smooth)
+      : null;
+    const anchorsOf = (a: RouteAnchors) => [...a.forksAlongFt, ...a.crossingsAlongFt];
+    allRoutes.push({
+      name: `${seg.name}/shortest`, coords: shortest, anchorsAlongFt: anchorsOf(aShort),
+    });
+    if (smooth && aSmooth) {
+      allRoutes.push({
+        name: `${seg.name}/smoothest`, coords: smooth, anchorsAlongFt: anchorsOf(aSmooth),
+      });
+    }
 
     data.push({
       name: seg.name,
@@ -335,8 +451,10 @@ async function main() {
             Math.max(...russPts.map((p) => distToPolylineFt(p, shortest))),
           ),
           dpN: placeMatchN(shortest, russPts),
+          forksAlongFt: aShort.forksAlongFt,
+          crossingsAlongFt: aShort.crossingsAlongFt,
         },
-        smoothest: smooth
+        smoothest: smooth && aSmooth
           ? {
               coords: smooth,
               lenFt: Math.round(polylineLengthFt(smooth)),
@@ -344,12 +462,18 @@ async function main() {
                 Math.max(...russPts.map((p) => distToPolylineFt(p, smooth))),
               ),
               dpN: placeMatchN(smooth, russPts),
+              forksAlongFt: aSmooth.forksAlongFt,
+              crossingsAlongFt: aSmooth.crossingsAlongFt,
             }
           : null,
       },
     });
-    process.stderr.write(`  ok ${seg.name}\n`);
+    process.stderr.write(
+      `  ok ${seg.name} (forks ${aShort.forksAlongFt.length}, crossings ${aShort.crossingsAlongFt.length})\n`,
+    );
   }
+
+  await writeFile(ANCHOR_CACHE_PATH, JSON.stringify(anchorCache, null, 1));
 
   selfTestClientAlgo(allRoutes);
   process.stderr.write(
@@ -411,10 +535,14 @@ async function main() {
   segments (means ± SD, ANOVAs, t-tests) &rarr;</a></p>
   <p class="muted">Placement is corner-first, the app's only mode (drift
   ${DRIFT_FT} ft, step ${STEP_FT} ft defaults), turn-weighted so sparse
-  high-drift budgets favor sharp corners over gentle arcs. The slider runs
+  high-drift budgets favor sharp corners over gentle arcs. Matching the app,
+  sharp turns (&ge;${CORNER_ANCHOR_DEG}&deg;), walkway forks, and street
+  crossings are MANDATORY beacons at any budget; crossing beacons render
+  <span style="color:#b45309;font-weight:bold">amber</span>. The slider runs
   the app's real algorithm live; ~90 ft lands near Russ's beacon count on
   average. "Match Russ's N" is the benchmark mode: placement constrained to
-  exactly Russ's beacon count for a 1:1 comparison. Nearest = each Russ
+  exactly Russ's beacon count for a 1:1 comparison (no mandatory anchors, or
+  the count could exceed N). Nearest = each Russ
   waypoint to its closest Pharos beacon; Ordered = i-th beacon vs i-th Russ
   waypoint (match-N only). "Russ off-route" = how far his waypoints stray
   from the selected route (large = he walked a different path).</p>
@@ -423,7 +551,7 @@ async function main() {
 <script>
 ${CLIENT_ALGO}
 const DATA = ${JSON.stringify(data)};
-const COLORS = { route: "#555", beacons: "#2455c3" };
+const COLORS = { route: "#555", beacons: "#2455c3", crossing: "#f59e0b" };
 const map = L.map("map");
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 19, attribution: "&copy; OpenStreetMap contributors",
@@ -455,8 +583,8 @@ function distFt(a, b) {
 
 // Live run of the app's placement (placeDP above is a self-tested port of
 // placeBeaconsDP) at the slider's drift budget, plus nearest-to-Russ stats.
-function placeAtDrift(coords, D, russPts) {
-  const r = placeDP(coords, D);
+function placeAtDrift(coords, D, russPts, anchorsAlongFt, crossingsAlongFt) {
+  const r = placeDP(coords, D, anchorsAlongFt);
   let nnSum = 0, nnMax = 0;
   for (const p of russPts) {
     let best = Infinity;
@@ -465,6 +593,7 @@ function placeAtDrift(coords, D, russPts) {
   }
   return {
     beacons: r.beacons,
+    kinds: classifyClient(r.indices, crossingsAlongFt),
     count: r.beacons.length,
     driftFt: Math.round(r.driftFt * 10) / 10,
     nnMeanFt: Math.round(nnSum / russPts.length),
@@ -482,17 +611,26 @@ function show() {
   document.getElementById("driftRow").style.opacity = countMode === "matchN" ? 0.4 : 1;
   document.getElementById("drift").disabled = countMode === "matchN";
   const russPts = d.russ.map(w => [w.lon, w.lat]);
-  const p = countMode === "matchN" ? r.dpN : placeAtDrift(r.coords, drift, russPts);
+  const anchors = (r.forksAlongFt ?? []).concat(r.crossingsAlongFt ?? []);
+  const p = countMode === "matchN"
+    ? r.dpN
+    : placeAtDrift(r.coords, drift, russPts, anchors, r.crossingsAlongFt ?? []);
   Object.values(layers).forEach(l => l && map.removeLayer(l));
   const latlngs = r.coords.map(c => [c[1], c[0]]);
   layers.route = L.polyline(latlngs, { color: COLORS.route, weight: 3, opacity: 0.85 }).addTo(map);
   // few beacons (match-N / high drift): numbered like Russ's; many: dots
-  layers.beacons = L.layerGroup(p.beacons.map((b, n) =>
-    p.count <= 12
-      ? L.marker([b[1], b[0]], { icon: numIcon(n + 1, COLORS.beacons), zIndexOffset: 500 })
-          .bindTooltip("Pharos #" + (n + 1))
-      : L.circleMarker([b[1], b[0]], { radius: 4, color: COLORS.beacons, fillColor: COLORS.beacons, fillOpacity: 0.9, weight: 1 })
-          .bindTooltip("Beacon " + (n + 1) + " of " + p.count))).addTo(map);
+  layers.beacons = L.layerGroup(p.beacons.map((b, n) => {
+    const crossing = p.kinds && p.kinds[n] === "crossing";
+    const color = crossing ? COLORS.crossing : COLORS.beacons;
+    const tip = crossing
+      ? "Beacon " + (n + 1) + " of " + p.count + " — street crossing"
+      : (p.count <= 12 ? "Pharos #" + (n + 1) : "Beacon " + (n + 1) + " of " + p.count);
+    return p.count <= 12
+      ? L.marker([b[1], b[0]], { icon: numIcon(n + 1, color), zIndexOffset: 500 })
+          .bindTooltip(tip)
+      : L.circleMarker([b[1], b[0]], { radius: crossing ? 5 : 4, color, fillColor: color, fillOpacity: 0.9, weight: 1 })
+          .bindTooltip(tip);
+  })).addTo(map);
   layers.russ = L.layerGroup(d.russ.map((w, n) =>
     L.marker([w.lat, w.lon], { icon: numIcon(n + 1, "#d33"), zIndexOffset: 1000 })
       .bindTooltip("Russ #" + (n + 1) + (w.name ? ": " + w.name : ""))));

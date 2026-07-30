@@ -476,13 +476,16 @@ export function placeBeaconsDP(
   };
 
   // Mandatory anchors: corner apexes + caller-supplied along-route points
-  // (walkway forks). Merged, deduped to one per 40 ft (corner apex wins --
-  // its index is geometrically exact; a fork within 2 samples of a corner
-  // is the same physical junction), endpoints excluded. Spans are then
-  // seeded BETWEEN consecutive anchors, so every anchor is a beacon no
-  // matter what the drift budget says. With no anchors this reduces to the
-  // single (0, n-1) span -- exactly the previous behavior. Note maxCount
-  // below the anchor count is not honored: mandatory wins.
+  // (walkway forks / crossings). Merged, deduped to one per 60 ft (corner
+  // apex wins -- its index is geometrically exact, and park junctions
+  // typically sit right at the bends they create, so a fork within 3
+  // samples of a corner is the same physical junction; without the wider
+  // window a corner flanked by joining paths grew a beacon on either
+  // side of the apex). Endpoints excluded. Spans are then seeded BETWEEN
+  // consecutive anchors, so every anchor is a beacon no matter what the
+  // drift budget says. With no anchors this reduces to the single
+  // (0, n-1) span -- exactly the previous behavior. Note maxCount below
+  // the anchor count is not honored: mandatory wins.
   const last = samples.length - 1;
   const corner = opts.cornerThresholdDeg
     ? cornerAnchorIndices(samples, opts.cornerThresholdDeg)
@@ -495,8 +498,8 @@ export function placeBeaconsDP(
   for (const idx of [...corner, ...forkIdx].sort((a, b) => a - b)) {
     if (idx < 2 || idx > last - 2) continue; // endpoint-adjacent: already covered
     const prev = anchors[anchors.length - 1];
-    if (prev !== undefined && idx - prev <= 2) {
-      // Within 40 ft of the previous anchor: keep the corner apex.
+    if (prev !== undefined && idx - prev <= 3) {
+      // Within 60 ft of the previous anchor: keep the corner apex.
       if (cornerSet.has(idx) && !cornerSet.has(prev)) {
         anchors[anchors.length - 1] = idx;
       }
@@ -548,15 +551,15 @@ export type BeaconKind = "normal" | "crossing";
  * Classify placed beacons: a beacon whose along-route position (sample
  * index x stepFt — resampling places sample m at exactly m x stepFt) lies
  * within toleranceFt of a street-crossing's along-route position is a
- * "crossing" beacon. Tolerance matches the anchor dedupe window, so a
- * crossing anchor that was merged into a nearby corner apex still gets
- * classified as a crossing.
+ * "crossing" beacon. Tolerance matches the anchor dedupe window (3
+ * samples = 60 ft), so a crossing anchor that was merged into a nearby
+ * corner apex still gets classified as a crossing.
  */
 export function classifyBeacons(
   indices: readonly number[],
   stepFt: number,
   crossingAlongsFt: readonly number[],
-  toleranceFt = 40,
+  toleranceFt = 60,
 ): BeaconKind[] {
   return indices.map((idx) => {
     const alongFt = idx * stepFt;

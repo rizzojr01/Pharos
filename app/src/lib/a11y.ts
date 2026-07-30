@@ -104,12 +104,24 @@ export function waitForSpeechEnd(maxMs = 30_000): Promise<void> {
   }
   return new Promise((resolve) => {
     const t0 = Date.now();
+    // iOS TTS can take well over 300 ms to actually BEGIN speaking a
+    // queued utterance. A single "is it speaking?" check that early sees
+    // silence, concludes the speech already ended, and lets guidance
+    // resume mid-description. So: wait for speech to START (speaking or
+    // pending) within a startup grace window, and only then wait for it
+    // to end. If nothing ever starts (speech muted), the grace expires.
+    const STARTUP_GRACE_MS = 2_500;
+    let started = false;
     const poll = () => {
-      if (!speechSynthesis.speaking || Date.now() - t0 > maxMs) resolve();
-      else setTimeout(poll, 200);
+      const active = speechSynthesis.speaking || speechSynthesis.pending;
+      if (active) started = true;
+      const elapsed = Date.now() - t0;
+      if (elapsed > maxMs) return resolve();
+      if (started && !active) return resolve();
+      if (!started && elapsed > STARTUP_GRACE_MS) return resolve();
+      setTimeout(poll, 200);
     };
-    // Give the utterance a beat to actually start before first check.
-    setTimeout(poll, 300);
+    setTimeout(poll, 100);
   });
 }
 
