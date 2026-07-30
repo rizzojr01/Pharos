@@ -167,6 +167,22 @@ final class GlassesFrameSource: @unchecked Sendable {
             emitStatus("needsRegistration")
             return .needsRegistration
         }
+        // The device list syncs from Meta AI asynchronously -- right after
+        // launch or a fresh approval it is EMPTY for a few seconds, and
+        // permission calls throw .noDevice against an empty registry. Wait
+        // for the sync before concluding the glasses are unreachable.
+        if wearables.devices.isEmpty {
+            emitStatus("waitingForDevice")
+            let deadline = CFAbsoluteTimeGetCurrent() + 12
+            while wearables.devices.isEmpty, CFAbsoluteTimeGetCurrent() < deadline {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+        guard !wearables.devices.isEmpty else {
+            let detail = "No glasses found. Open Meta AI and make sure your glasses show as connected, then try again."
+            emitStatus("error", detail: detail)
+            return .failed(detail)
+        }
         do {
             var status = try await wearables.checkPermissionStatus(.camera)
             if status != .granted {
