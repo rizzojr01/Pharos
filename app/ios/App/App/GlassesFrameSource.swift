@@ -72,6 +72,19 @@ final class GlassesFrameSource: @unchecked Sendable {
     private var session: DeviceSession?
     private var stream: MWDATCamera.Stream?
     private var tokens: [any AnyListenerToken] = []
+    /// ONE long-lived selector (Vantage/Aloud pattern): AutoDeviceSelector
+    /// elects its active device asynchronously, so it must outlive
+    /// individual connect attempts — a freshly created selector always has
+    /// activeDevice == nil and createSession throws noEligibleDevice.
+    private var _deviceSelector: AutoDeviceSelector?
+    private var deviceSelector: AutoDeviceSelector {
+        lock.lock()
+        defer { lock.unlock() }
+        if let s = _deviceSelector { return s }
+        let s = AutoDeviceSelector(wearables: Wearables.shared)
+        _deviceSelector = s
+        return s
+    }
 
     /// True while PathScout's scan loop is the consumer (start()..stop()).
     private var scanActive = false
@@ -236,6 +249,20 @@ final class GlassesFrameSource: @unchecked Sendable {
             }
         }
 
+        // 3b. Selector election. createSession is only legal once the
+        // (long-lived) AutoDeviceSelector has picked its active device,
+        // which happens asynchronously after the link comes up.
+        let selector = deviceSelector
+        if selector.activeDevice == nil {
+            emitStatus("waitingForDevice", detail: "Choosing the glasses")
+            _ = await waitFor(15, stepMs: 250) { selector.activeDevice != nil }
+        }
+        guard selector.activeDevice != nil else {
+            let detail = "The glasses are not ready for a connection. Make sure they are unfolded, worn, and connected in Meta AI, then try again."
+            emitStatus("error", detail: detail)
+            return .failed(detail)
+        }
+
         // 4. Camera permission. The grant UI lives in Meta AI, so the app
         // backgrounds mid-request; the SDK can time the round-trip out
         // even though the user granted. Re-check before giving up.
@@ -350,8 +377,7 @@ final class GlassesFrameSource: @unchecked Sendable {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
                 }
                 do {
-                    let selector = AutoDeviceSelector(wearables: Wearables.shared)
-                    created = try Wearables.shared.createSession(deviceSelector: selector)
+                    created = try Wearables.shared.createSession(deviceSelector: deviceSelector)
                     break
                 } catch {
                     let se = error as? DeviceSessionError
