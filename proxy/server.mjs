@@ -198,10 +198,16 @@ export function createProxyServer(llm = client) {
         send(res, 404, cors, { error: "not_found" });
         return;
       }
+      // Model payload files are content-addressed-ish (new variants get
+      // new paths) and safe to cache; manifest.json is a mutable index
+      // and must not be.
+      const cacheControl = rel.endsWith("manifest.json")
+        ? "no-cache"
+        : "public, max-age=86400";
       res.writeHead(200, {
         "Content-Type": "application/octet-stream",
         "Content-Length": String(stat.size),
-        "Cache-Control": "public, max-age=86400",
+        "Cache-Control": cacheControl,
         ...cors,
       });
       createReadStream(file).pipe(res);
