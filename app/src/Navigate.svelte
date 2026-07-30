@@ -355,6 +355,7 @@
   // triggers the per-trip reset effect, and the next GPS fix re-syncs the
   // target beacon to wherever the user actually is.
   let navDriftFt = $state(5);
+  let driftAnnounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Meta glasses: camera comes from the glasses (audio is plain Bluetooth
   // and needs no code). Continuous scanning while navigating; the
@@ -811,9 +812,15 @@
     const beaconKinds = classifyBeacons(tune.result.indices, 20, crossingsAlongFt);
     trip = { ...trip, tune, beaconKinds, driftBudgetFt: newDrift };
     void saveCurrentTrip(trip);
-    announce(`${tune.beaconCount} beacons at ${newDrift} feet drift.`, {
-      dedupeMs: 1500,
-    });
+    // The map retunes live on every slider tick, but SPEECH waits until
+    // the drag settles -- announcing every intermediate position buries
+    // the final answer under a stream of half-slid values.
+    if (driftAnnounceTimer) clearTimeout(driftAnnounceTimer);
+    const count = tune.beaconCount;
+    driftAnnounceTimer = setTimeout(() => {
+      driftAnnounceTimer = null;
+      announce(`${count} beacons at ${newDrift} feet drift.`, { dedupeMs: 500 });
+    }, 600);
   }
 
   async function changeDepth(
