@@ -53,6 +53,15 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
+        #if canImport(MWDATCore)
+        // The Meta AI registration callback can arrive as a universal link
+        // (https://pharos-nl.fly.dev/glasses...) instead of the pharos://
+        // scheme; forward it to the toolkit the same way as openUrl.
+        if userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+           let url = userActivity.webpageURL {
+            Task { _ = try? await Wearables.shared.handleUrl(url) }
+        }
+        #endif
         // Called when the app was launched with an activity, including Universal Links.
         // Feel free to add additional processing here, but if you want the App API to support
         // tracking app url opens, make sure to keep this call
