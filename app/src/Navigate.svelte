@@ -534,9 +534,21 @@
         // let those near-identical sentences interrupt each other
         // mid-speech. Same sentence SHAPE within 9 s plays out fully.
         const shape = (s: string) => s.replace(/\d+/g, "#");
+        // And even a STRUCTURALLY different sentence (a side object
+        // flickering in/out between scans changes the clause list) must
+        // not stomp our own in-flight guidance mid-clause -- defer one
+        // cycle and let the current sentence complete. Stale non-scout
+        // speech (beacon counts) is still cut by the interrupt below.
+        const scoutSpeechInFlight =
+          typeof speechSynthesis !== "undefined" &&
+          (speechSynthesis.speaking || speechSynthesis.pending) &&
+          now - lastScoutAnnounceAt < 12000;
         if (shape(result.guidance) === shape(lastScoutGuidance) &&
             now - lastScoutAnnounceAt < 9000) {
           // Same guidance category, recently spoken: let it finish.
+        } else if (scoutSpeechInFlight) {
+          // Different wording, but our previous guidance is still being
+          // spoken: re-evaluate next cycle instead of restarting.
         } else {
           lastScoutAnnounceAt = now;
           lastScoutGuidance = result.guidance;
