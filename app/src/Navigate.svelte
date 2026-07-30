@@ -54,6 +54,8 @@
     safeDepthAvailability,
     downloadDepthModel,
     setDepthEnabled,
+    setVolumeTrigger,
+    watchVolumeTrigger,
     type DepthAvailability,
     type DepthVariant,
     type PostureWatcher,
@@ -528,6 +530,17 @@
     void safeGeoFixAvailable().then((ok) => {
       geoFixAvailable = ok;
     });
+    // Pocketed-phone gesture: any hardware volume press describes the
+    // scene (same path as the Describe button; it no-ops while busy).
+    void watchVolumeTrigger(() => {
+      void onDescribeScene();
+    });
+  });
+
+  // Arm the volume-button gesture only while a scan session is live —
+  // outside navigation the buttons keep their normal volume behavior.
+  $effect(() => {
+    void setVolumeTrigger(pathScoutActive);
   });
 
   // Install / tear down the posture watcher when the user toggles

@@ -38,6 +38,7 @@ import CoreImage
 import CoreML
 import CoreVideo
 import Foundation
+import MediaPlayer
 import UIKit
 import Vision
 import onnxruntime_objc
@@ -79,6 +80,7 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "downloadDepthModel",     returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setDepthEnabled",        returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "deleteDepthModel",       returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setVolumeTrigger",       returnType: CAPPluginReturnPromise),
     ]
 
     private let scanner = PathScoutScanner()
@@ -251,6 +253,9 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     private var usingGlassesFrames = false
 
     @objc func start(_ call: CAPPluginCall) {
+        // Pocketed-phone navigation: never let the screen lock mid-trip —
+        // a locked screen suspends the webview scan loop.
+        DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = true }
         // Glasses mode: frames arrive from the Meta glasses stream, so no
         // phone camera at all — skip the camera-only AR bootstrap AND the
         // scanner's own AVCaptureSession.
@@ -288,6 +293,7 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
         GlassesFrameSource.shared.setStreamActive(false)
         usingGlassesFrames = false
         GeoFixTracker.shared.scanConsumerActive = false
@@ -301,6 +307,90 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         // from disk).
         Task { await describer.unload() }
         call.resolve()
+    }
+
+    // MARK: - Volume-button describe trigger
+
+    /// Physical gesture for the pocketed phone: any hardware volume press
+    /// (up or down) fires a "volumeTrigger" event, which JS routes to the
+    /// same handler as the Describe button. The system volume itself is
+    /// restored to a clamped baseline right after each press so loudness
+    /// never drifts and presses at the volume limits keep registering.
+    private var volumeObservation: NSKeyValueObservation?
+    private var volumeBaseline: Float = 0.5
+    private var volumeResetPending = false
+    private var lastVolumeTriggerAt: CFAbsoluteTime = 0
+    private var volumeView: MPVolumeView?
+
+    @objc func setVolumeTrigger(_ call: CAPPluginCall) {
+        let enabled = call.getBool("enabled") ?? false
+        DispatchQueue.main.async {
+            if enabled { self.startVolumeTrigger() } else { self.stopVolumeTrigger() }
+            call.resolve(["enabled": enabled])
+        }
+    }
+
+    private func startVolumeTrigger() {
+        guard volumeObservation == nil else { return }
+        // A (hidden, off-screen) MPVolumeView in the hierarchy is what
+        // makes programmatic volume writes possible AND suppresses the
+        // system volume HUD while the trigger is armed.
+        let vv = MPVolumeView(frame: CGRect(x: -2000, y: -2000, width: 1, height: 1))
+        vv.alpha = 0.0001
+        bridge?.viewController?.view.addSubview(vv)
+        volumeView = vv
+
+        let session = AVAudioSession.sharedInstance()
+        volumeBaseline = min(max(session.outputVolume, 0.1), 0.9)
+        // Pull the volume off the rails now so the first press in either
+        // direction produces a change event.
+        if abs(session.outputVolume - volumeBaseline) > 0.001 {
+            volumeResetPending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self else { return }
+                self.setSystemVolume(self.volumeBaseline)
+            }
+        }
+        volumeObservation = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
+            guard let self, let v = change.newValue else { return }
+            DispatchQueue.main.async { self.handleVolumeChange(v) }
+        }
+    }
+
+    private func stopVolumeTrigger() {
+        volumeObservation?.invalidate()
+        volumeObservation = nil
+        volumeView?.removeFromSuperview()
+        volumeView = nil
+        volumeResetPending = false
+    }
+
+    private func handleVolumeChange(_ v: Float) {
+        if volumeResetPending {
+            // Our own programmatic restore echoing back — not a press.
+            if abs(v - volumeBaseline) < 0.02 { volumeResetPending = false }
+            return
+        }
+        let now = CFAbsoluteTimeGetCurrent()
+        if now - lastVolumeTriggerAt > 1.2 {
+            lastVolumeTriggerAt = now
+            notifyListeners("volumeTrigger", data: [:])
+        }
+        volumeResetPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self else { return }
+            self.setSystemVolume(self.volumeBaseline)
+        }
+    }
+
+    private func setSystemVolume(_ value: Float) {
+        guard let slider = volumeView?.subviews.compactMap({ $0 as? UISlider }).first else {
+            // No slider (OS change): triggers still work until the volume
+            // hits a limit; just stop pretending a reset is in flight.
+            volumeResetPending = false
+            return
+        }
+        slider.value = value
     }
 
     /// Frame for the current scan/describe: the glasses stream when

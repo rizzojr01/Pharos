@@ -89,6 +89,7 @@ export interface PathScoutPlugin {
     source?: "lidar" | "nn";
   }): Promise<{ enabled: boolean; source?: string; variant?: DepthVariant }>;
   deleteDepthModel(opts: { variant: DepthVariant }): Promise<void>;
+  setVolumeTrigger(opts: { enabled: boolean }): Promise<{ enabled: boolean }>;
   addListener(
     event: "describerDownloadProgress",
     cb: (data: { progress: number; model?: string }) => void,
@@ -96,6 +97,10 @@ export interface PathScoutPlugin {
   addListener(
     event: "depthDownloadProgress",
     cb: (data: { variant: DepthVariant; progress: number }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    event: "volumeTrigger",
+    cb: (data: Record<string, never>) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -319,6 +324,27 @@ export async function downloadDepthModel(
     return false;
   } finally {
     await handle?.remove();
+  }
+}
+
+/** Arm/disarm the hardware volume-button describe gesture (pocketed
+ *  phone). Best-effort: web/Android resolve false and callers skip it. */
+export async function setVolumeTrigger(enabled: boolean): Promise<boolean> {
+  try {
+    const r = await Native.setVolumeTrigger({ enabled });
+    return r.enabled === enabled;
+  } catch {
+    return false;
+  }
+}
+
+export async function watchVolumeTrigger(
+  cb: () => void,
+): Promise<PluginListenerHandle | null> {
+  try {
+    return await Native.addListener("volumeTrigger", () => cb());
+  } catch {
+    return null;
   }
 }
 
