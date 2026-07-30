@@ -54,7 +54,7 @@
   <p class="muted">Placement is corner-first, the app's only mode (drift
   5 ft, step 20 ft defaults), turn-weighted so sparse
   high-drift budgets favor sharp corners over gentle arcs. Matching the app,
-  sharp turns (&ge;50&deg;), walkway forks, and street
+  sharp turns (&ge;30&deg;), walkway forks, and street
   crossings are MANDATORY beacons at any budget; crossing beacons render
   <span style="color:#b45309;font-weight:bold">amber</span>. The slider runs
   the app's real algorithm live; ~90 ft lands near Russ's beacon count on
@@ -72,7 +72,7 @@ const EARTH_RADIUS_FT = 20902231;
 const DEG_TO_FT = Math.PI / 180 * EARTH_RADIUS_FT;
 const STEP_FT = 20;
 const TURN_GAIN = 2;
-const CORNER_ANCHOR_DEG = 50;
+const CORNER_ANCHOR_DEG = 30;
 
 function haversineFt(p, q) {
   const lon1 = p[0] * Math.PI / 180;
@@ -153,7 +153,7 @@ function cornerAnchorsAlongFt(coords, thresholdDeg) {
     const b1 = bearingDeg(coords[i - 1], coords[i]);
     const b2 = bearingDeg(coords[i], coords[i + 1]);
     const turn = ((b2 - b1 + 540) % 360) - 180;
-    if (Math.abs(turn) >= 15) verts.push({ alongFt: along, turn });
+    if (Math.abs(turn) >= 15) verts.push({ alongFt: along, turn, pos: coords[i] });
   }
   const out = [];
   let k = 0;
@@ -165,14 +165,14 @@ function cornerAnchorsAlongFt(coords, thresholdDeg) {
     let j = k + 1;
     while (j < verts.length &&
            Math.sign(verts[j].turn) === Math.sign(first.turn) &&
-           verts[j].alongFt - last.alongFt <= 40) {
+           verts[j].alongFt - last.alongFt <= 55) {
       total += verts[j].turn;
       if (Math.abs(verts[j].turn) > Math.abs(apex.turn)) apex = verts[j];
       last = verts[j];
       j++;
     }
-    if (Math.abs(total) >= thresholdDeg && last.alongFt - first.alongFt <= 80) {
-      out.push(apex.alongFt);
+    if (Math.abs(total) >= thresholdDeg && last.alongFt - first.alongFt <= 110) {
+      out.push({ alongFt: apex.alongFt, pos: apex.pos });
     }
     k = j;
   }
@@ -211,7 +211,11 @@ function placeDP(coords, maxDriftFt, anchorsAlongFt) {
   };
   const last = samples.length - 1;
   const toIdx = ft => Math.min(last - 1, Math.max(1, Math.round(ft / STEP_FT)));
-  const corner = [...new Set(cornerAnchorsAlongFt(coords, CORNER_ANCHOR_DEG).map(toIdx))];
+  const cornerExact = new Map();
+  for (const c of cornerAnchorsAlongFt(coords, CORNER_ANCHOR_DEG)) {
+    cornerExact.set(toIdx(c.alongFt), c.pos);
+  }
+  const corner = [...cornerExact.keys()].sort((a, b) => a - b);
   const forkIdx = (anchorsAlongFt ?? []).map(toIdx);
   const anchors = corner.filter(i => i >= 2 && i <= last - 2);
   for (const idx of [...forkIdx].sort((a, b) => a - b)) {
@@ -237,7 +241,9 @@ function placeDP(coords, maxDriftFt, anchorsAlongFt) {
   const indices = spans.map(s => s.i).concat(samples.length - 1).sort((a, b) => a - b);
   let driftFt = 0;
   for (const s of spans) if (s.dRaw > driftFt) driftFt = s.dRaw;
-  return { samples, indices, beacons: indices.map(i => [samples[i][0], samples[i][1]]), driftFt };
+  return { samples, indices,
+           beacons: indices.map(i => cornerExact.get(i) ?? [samples[i][0], samples[i][1]]),
+           driftFt };
 }
 
 // Beacons within 40 ft along-route of a street crossing render amber and
