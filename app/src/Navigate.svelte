@@ -505,10 +505,12 @@
       if (s.state !== prev) {
         const spoken: Partial<Record<GlassesState, string>> = {
           streaming: "Glasses connected and streaming.",
+          connected: "Glasses connected.",
           reconnecting: "Glasses connection lost. Reconnecting.",
           disconnected: "Glasses disconnected.",
           paused: "Glasses paused.",
           needsRegistration: "Glasses need setup in the Meta AI app.",
+          permissionDenied: "Camera permission for the glasses was denied in Meta AI.",
         };
         const msg = spoken[s.state];
         if (msg && glassesMode) announce(msg, { dedupeMs: 3000 });
@@ -702,10 +704,24 @@
       }
       glassesMode = true;
       localStorage.setItem("pharos.glassesMode", "1");
-      void connectGlasses();
-      announce("Glasses mode on. Camera and audio come from your glasses.", {
+      announce("Glasses mode on. Connecting to your glasses.", {
         dedupeMs: 1000,
       });
+      // Await the connect and SPEAK any failure -- a silent no-stream
+      // state is indistinguishable from a hang for a blind user.
+      const conn = await connectGlasses();
+      if (!conn.ok) {
+        const availability = await safeGlassesAvailability();
+        glassesAvail = availability;
+        if (availability.registered === false) {
+          glassesStatus = "needsRegistration";
+        }
+        announce(
+          conn.error ??
+            "Could not connect to the glasses. Check they are paired in the Meta AI app.",
+          { interrupt: true },
+        );
+      }
     } else {
       glassesMode = false;
       localStorage.setItem("pharos.glassesMode", "0");

@@ -19,13 +19,17 @@ import type { HeadingFix } from "./sensors";
 export type GlassesState =
   | "idle"
   | "needsRegistration"
+  | "permissionDenied"
   | "connecting"
+  | "connected"
   | "waitingForDevice"
   | "streaming"
   | "paused"
   | "reconnecting"
   | "disconnected"
-  | "stopped";
+  | "stopped"
+  | "error"
+  | "mockPaired";
 
 export interface GlassesAvailability {
   supported: boolean;
@@ -68,12 +72,15 @@ export async function startGlassesRegistration(): Promise<boolean> {
 export async function connectGlasses(opts?: {
   mock?: boolean;
   mockVideoPath?: string;
-}): Promise<boolean> {
+}): Promise<{ ok: boolean; error?: string }> {
   try {
     await Native.connect(opts);
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (e) {
+    // The native reject message is written to be speakable ("Glasses are
+    // not registered with this app yet.") -- surface it, never swallow.
+    const msg = e instanceof Error && e.message ? e.message : undefined;
+    return { ok: false, error: msg };
   }
 }
 
