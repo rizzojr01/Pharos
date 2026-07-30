@@ -944,7 +944,7 @@ final class PathScoutScanner: NSObject {
         } else if depthRequested, let map = depthEstimator.estimateDepth(pixelBuffer) {
             depthSource = "nn"
             depthLatencyMs = map.latencyMs
-            sampler = Self.makeNnSampler(map)
+            sampler = Self.makeNnSampler(map, pixelBuffer: pixelBuffer)
         }
 
         // 8) Distances. Curb: median depth over curb-mask pixels in the fan
@@ -1342,14 +1342,29 @@ final class PathScoutScanner: NSObject {
     /// Mask-space (x, y in 160x160) -> meters for the NN depth map. Both
     /// segmentation and the depth model letterbox the same portrait buffer
     /// via Vision .scaleFit, so normalized square coordinates are shared:
-    /// pure scaling, no geometry.
-    private static func makeNnSampler(_ map: DepthMap) -> (Int, Int) -> Float? {
+    /// pure scaling, no geometry. CRITICALLY the letterbox bars are
+    /// EXCLUDED: the model hallucinates garbage (usually "very near") for
+    /// the black padding, and sampling it manufactured permanent phantom
+    /// obstacles hugging the left/right screen edges (field screenshot:
+    /// magenta bars, spurious "object N ft to your right" announcements).
+    private static func makeNnSampler(
+        _ map: DepthMap, pixelBuffer: CVPixelBuffer
+    ) -> (Int, Int) -> Float? {
+        let frameW = Float(CVPixelBufferGetWidth(pixelBuffer))
+        let frameH = Float(CVPixelBufferGetHeight(pixelBuffer))
+        let padX = (1 - min(1, frameW / frameH)) / 2
+        let padY = (1 - min(1, frameH / frameW)) / 2
         let scale = Float(map.side) / Float(maskProtoSize)
         return { mx, my in
+            let u = (Float(mx) + 0.5) / Float(maskProtoSize)
+            let v = (Float(my) + 0.5) / Float(maskProtoSize)
+            guard u >= padX, u < 1 - padX, v >= padY, v < 1 - padY else {
+                return nil    // letterbox bar: no real scene content here
+            }
             let dx = min(map.side - 1, Int((Float(mx) + 0.5) * scale))
             let dy = min(map.side - 1, Int((Float(my) + 0.5) * scale))
-            let v = map.values[dy * map.side + dx]
-            return (v >= DepthEstimator.minValidM && v <= DepthEstimator.maxValidM) ? v : nil
+            let d = map.values[dy * map.side + dx]
+            return (d >= DepthEstimator.minValidM && d <= DepthEstimator.maxValidM) ? d : nil
         }
     }
 
