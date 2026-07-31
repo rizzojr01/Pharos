@@ -506,7 +506,7 @@
     void safeGlassesAvailability().then((a) => {
       glassesAvail = a;
       if (a.supported && localStorage.getItem("pharos.glassesMode") === "1") {
-        void changeGlassesMode(true);
+        void restoreGlassesMode();
       }
     });
     const onVisible = () => {
@@ -814,6 +814,43 @@
     }
     await retryGlassesConnect("after re-registration");
   }
+
+  /** Silent re-entry restore: the user already chose glasses mode, and a
+   *  tab visit is not a mode change — no "Glasses mode on" speech, no
+   *  connect fanfare. The status watcher announces "connected and
+   *  streaming" when it actually happens, and the convergence effect
+   *  below starts scanning once a trip is running. */
+  async function restoreGlassesMode(): Promise<void> {
+    if (glassesMode) return;
+    if (depthChoice === "lidar") {
+      await changeDepth(depthAvail.downloaded.nano ? "nano" : "off");
+    }
+    if (!(await setGlassesMode(true))) return;
+    glassesMode = true;
+    const conn = await connectGlasses();
+    if (!conn.ok) {
+      glassesAvail = await safeGlassesAvailability();
+      if (glassesAvail.registered === false) glassesStatus = "needsRegistration";
+      if (conn.error) announce(conn.error, { interrupt: true });
+    }
+  }
+
+  // Convergence rule for streaming: the stream starts only when a scan
+  // consumer exists, and historically scanning was only started from
+  // specific call sites (toggle, trip start, recovery) — every ordering
+  // that missed those sites stranded the app at "connected". Instead:
+  // whenever the state says "should be scanning but isn't", start it.
+  $effect(() => {
+    if (
+      glassesMode &&
+      running &&
+      pathScoutEnabled &&
+      !pathScoutActive &&
+      (glassesStatus === "connected" || glassesStatus === "streaming")
+    ) {
+      void startGlassesScanning();
+    }
+  });
 
   async function changeGlassesMode(on: boolean): Promise<void> {
     if (glassesMode === on) return;
