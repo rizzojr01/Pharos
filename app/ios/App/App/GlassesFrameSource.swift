@@ -99,6 +99,13 @@ final class GlassesFrameSource: @unchecked Sendable {
     /// event was missed.
     private var superviseTask: Task<Void, Never>?
     private var streamStateAt: CFAbsoluteTime = 0
+    /// Watches for the user disconnecting Pharos INSIDE Meta AI: that
+    /// invalidates every SDK handle we hold, and only a reset (not an app
+    /// restart) should be needed to recover.
+    private var registrationToken: (any AnyListenerToken)?
+    /// True while OUR OWN reregister flow runs its unregistration step, so
+    /// the external-disconnect watcher doesn't fight it.
+    private var suppressExternalUnreg = false
     /// In-flight connect: concurrent callers (UI button, visibility retry,
     /// supervisor) join the same attempt instead of racing sessions.
     private var connectTask: Task<ConnectResult, Never>?
@@ -132,6 +139,51 @@ final class GlassesFrameSource: @unchecked Sendable {
         do { try Wearables.configure() } catch {
             NSLog("[Glasses] Wearables.configure failed: \(error)")
         }
+        shared.watchRegistration()
+    }
+
+    /// SDK handles built against a registration die with it. Drop them so
+    /// the next connect rebuilds from scratch (the lazy selector accessor
+    /// recreates on demand).
+    func resetSdkHandles() {
+        lock.lock()
+        _deviceSelector = nil
+        let inFlight = connectTask
+        connectTask = nil
+        lock.unlock()
+        inFlight?.cancel()
+    }
+
+    func setSuppressExternalUnreg(_ value: Bool) {
+        lock.lock()
+        suppressExternalUnreg = value
+        lock.unlock()
+    }
+
+    /// External-disconnect watcher: if the user removes the Pharos
+    /// connection inside Meta AI, registrationState flips underneath us.
+    /// Without this, every handle we hold is silently dead and only a full
+    /// app restart recovered.
+    private func watchRegistration() {
+        lock.lock()
+        let already = registrationToken != nil
+        lock.unlock()
+        guard !already else { return }
+        let token = Wearables.shared.addRegistrationStateListener { [weak self] state in
+            guard let self, state != .registered else { return }
+            self.lock.lock()
+            let suppressed = self.suppressExternalUnreg
+            let wanted = self._glassesModeEnabled
+            self.lock.unlock()
+            guard !suppressed, wanted else { return }
+            self.stop()
+            self.resetSdkHandles()
+            self.emitStatus("needsRegistration",
+                            detail: "Pharos was disconnected in Meta AI.")
+        }
+        lock.lock()
+        registrationToken = token
+        lock.unlock()
     }
 
     // MARK: Consumer gate (PathScout start/stop)
@@ -182,6 +234,13 @@ final class GlassesFrameSource: @unchecked Sendable {
                 let wanted = self.scanActive && self._glassesModeEnabled
                 self.lock.unlock()
                 guard wanted else { break }
+                // Registration revoked (e.g. disconnected inside Meta AI):
+                // retrying is hopeless until the user re-registers. Report
+                // and stop supervising; setup restarts the pipeline.
+                if Wearables.shared.registrationState != .registered {
+                    self.emitStatus("needsRegistration")
+                    break
+                }
                 if self.isStreamHealthy {
                     failures = 0
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -248,7 +307,7 @@ final class GlassesFrameSource: @unchecked Sendable {
     ) async -> Bool {
         var remainingMs = timeout * 1000
         while !cond() {
-            if remainingMs <= 0 { return false }
+            if remainingMs <= 0 || Task.isCancelled { return false }
             try? await Task.sleep(nanoseconds: stepMs * 1_000_000)
             let active = await MainActor.run {
                 UIApplication.shared.applicationState == .active
@@ -746,11 +805,16 @@ public class MetaGlassesPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// Nuclear option for a wedged Meta AI link: tear down the session,
     /// clear this app's registration, and run the Meta AI approval flow
-    /// again from scratch.
+    /// again from scratch. Also the recovery for a Meta AI-side
+    /// disconnect: every SDK handle we hold died with the registration,
+    /// so reset them all (this is what an app restart used to do).
     @objc func reregister(_ call: CAPPluginCall) {
         Task {
             GlassesFrameSource.ensureConfigured()
+            GlassesFrameSource.shared.setSuppressExternalUnreg(true)
+            defer { GlassesFrameSource.shared.setSuppressExternalUnreg(false) }
             GlassesFrameSource.shared.stop()
+            GlassesFrameSource.shared.resetSdkHandles()
             // Best-effort: unregistration can fail if we never were
             // registered or Meta AI is unreachable -- proceed regardless,
             // startRegistration is what re-establishes the link.
