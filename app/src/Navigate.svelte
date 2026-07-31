@@ -38,6 +38,7 @@
   } from "./lib/beacon";
   import {
     cumulativePolylineLengthsFt,
+    pointAtAlongFt,
     projectPointOntoPolylineFt,
     type CrossingWaypoint,
   } from "./lib/crossings";
@@ -61,6 +62,16 @@
     type PostureWatcher,
     type PathScoutEngine,
   } from "./lib/pathScout";
+  import {
+    fuseAlongRoute,
+    initialStepsState,
+    safePedometerAvailability,
+    startPedometer,
+    stopPedometer,
+    watchPedometer,
+    type GpsProj,
+    type StepsFusionState,
+  } from "./lib/pedometer";
   import {
     describeScene,
     downloadModel,
@@ -369,6 +380,18 @@
   let navDriftFt = $state(5);
   let driftAnnounceTimer: ReturnType<typeof setTimeout> | null = null;
 
+  // Steps fallback: pedometer dead reckoning along the route during GPS
+  // dropouts/multipath (lib/pedometer.ts). Togglable; substitution is
+  // bounded and announced once per episode.
+  let pedoAvailable = $state(false);
+  let stepsFallback = $state(false);
+  let stepsSource = $state<"gps" | "steps" | "none">("gps");
+  let stepsState: StepsFusionState = initialStepsState();
+  let pedoTotalFt = 0;
+  let pedoHandle: PluginListenerHandle | null = null;
+  let lastGpsProj: GpsProj | null = null;
+  let stepsTicker: ReturnType<typeof setInterval> | null = null;
+
   // Meta glasses: camera comes from the glasses (audio is plain Bluetooth
   // and needs no code). Continuous scanning while navigating; the
   // event-driven announcement policy keeps it quiet unless something
@@ -478,10 +501,26 @@
     maxAlongFt = 0;
     lastProjAlongFt = null;
     lastBeaconAnnounceAlongFt = -Infinity;
+    stepsState = initialStepsState();
+    lastGpsProj = null;
+    stepsSource = "gps";
   });
 
   // Lazy availability check (iOS + model bundled). Runs once on mount.
   $effect(() => {
+    void safePedometerAvailability().then((ok) => {
+      pedoAvailable = ok;
+      // Silent restore (a tab visit is not a settings change).
+      if (ok && localStorage.getItem("pharos.stepsFallback") === "1") {
+        void startPedometer().then(async (started) => {
+          if (!started) return;
+          pedoHandle = await watchPedometer((s) => {
+            pedoTotalFt = s.totalFt;
+          });
+          stepsFallback = true;
+        });
+      }
+    });
     void pathScoutIsAvailable().then((ok) => {
       pathScoutAvailable = ok;
     });
@@ -1106,6 +1145,95 @@
     ];
   }
 
+  // ------------------------------------------------------------------ //
+  // Steps fallback plumbing                                            //
+  // ------------------------------------------------------------------ //
+
+  function noteStepsSource(next: "gps" | "steps" | "none"): void {
+    if (next === stepsSource) return;
+    const prev = stepsSource;
+    stepsSource = next;
+    if (!running) return;
+    if (next === "steps") {
+      announce("GPS weak. Following your steps.", { dedupeMs: 10000 });
+    } else if (next === "gps" && prev !== "gps") {
+      announce("GPS restored.", { dedupeMs: 10000 });
+    } else if (next === "none" && prev === "steps") {
+      announce("GPS lost. Position may be stale.", { dedupeMs: 10000 });
+    }
+  }
+
+  /** Run one fusion step; returns a substituted on-route position when
+   *  the steps estimate should drive navigation this instant. */
+  function stepsFusionTick(nowMs: number): LonLat | null {
+    if (!stepsFallback || !trip || !routeCumFt.length) return null;
+    const r = fuseAlongRoute(stepsState, lastGpsProj, pedoTotalFt, nowMs);
+    stepsState = r.state;
+    noteStepsSource(r.source);
+    if (r.source === "steps" && r.alongFt != null) {
+      return pointAtAlongFt(trip.route.coords, routeCumFt, r.alongFt);
+    }
+    return null;
+  }
+
+  async function changeStepsFallback(on: boolean): Promise<void> {
+    if (stepsFallback === on) return;
+    if (on) {
+      const ok = await startPedometer();
+      if (!ok) {
+        announce("Could not start step tracking. Check Motion permission in Settings.", {
+          interrupt: true,
+        });
+        return;
+      }
+      pedoTotalFt = 0;
+      stepsState = initialStepsState();
+      pedoHandle = await watchPedometer((s) => {
+        pedoTotalFt = s.totalFt;
+      });
+      stepsFallback = true;
+      localStorage.setItem("pharos.stepsFallback", "1");
+      announce("Steps fallback on. Your walked distance fills GPS gaps.", {
+        dedupeMs: 1000,
+      });
+    } else {
+      stepsFallback = false;
+      localStorage.setItem("pharos.stepsFallback", "0");
+      await stopPedometer();
+      void pedoHandle?.remove();
+      pedoHandle = null;
+      stepsSource = "gps";
+      announce("Steps fallback off.", { dedupeMs: 1000 });
+    }
+  }
+
+  // Dropout ticker: when no fix arrives at all, nothing upstream runs —
+  // this drives the steps estimate through the same update() path.
+  $effect(() => {
+    if (running && stepsFallback) {
+      if (!stepsTicker) {
+        stepsTicker = setInterval(() => {
+          const nowMs = Date.now();
+          if (lastGpsProj && nowMs - lastGpsProj.atMs <= 3500) return;
+          const sub = stepsFusionTick(nowMs);
+          if (sub && heading) {
+            const hd = effectiveHeadingDeg(heading);
+            if (hd != null) update(sub, hd, true);
+          }
+        }, 1500);
+      }
+    } else if (stepsTicker) {
+      clearInterval(stepsTicker);
+      stepsTicker = null;
+    }
+    return () => {
+      if (stepsTicker) {
+        clearInterval(stepsTicker);
+        stepsTicker = null;
+      }
+    };
+  });
+
   // `update()` runs on every position AND heading fix so the audio pose
   // and on-screen direction stay smooth at ~30 Hz. The debounced
   // navigation logic (crossing, off-route, backtrack, arrival) MUST only
@@ -1545,9 +1673,28 @@
         usingVpsPosition = chosen.vps;
         const p = chosen.fix;
         position = p;
+        // Steps fallback: project this fix, feed the fusion, and let a
+        // steps estimate override a multipath jump (a confident fix that
+        // contradicts the walked distance). VPS fixes are cm-accurate and
+        // never overridden.
+        let navPos = p.position;
+        if (stepsFallback && !chosen.vps && trip && routeCumFt.length) {
+          const prior = lastProjAlongFt ?? beaconAlongFts[beaconIdx] ?? null;
+          const proj = projectPointOntoPolylineFt(
+            p.position, trip.route.coords, routeCumFt, prior,
+          );
+          lastGpsProj = {
+            alongFt: proj.distanceAlongRouteFt,
+            offRouteFt: proj.offRouteFt,
+            accuracyM: p.accuracyM ?? null,
+            atMs: Date.now(),
+          };
+          const sub = stepsFusionTick(Date.now());
+          if (sub) navPos = sub;
+        }
         if (heading) {
           const hd = effectiveHeadingDeg(heading);
-          if (hd != null) update(p.position, hd, true);
+          if (hd != null) update(navPos, hd, true);
         }
       });
       unsubHeading = handle.heading.subscribe((h) => {
@@ -2003,6 +2150,27 @@
               </button>
             {/if}
           {/each}
+        {/if}
+        {#if pedoAvailable}
+          <fieldset class="mode-switch">
+            <legend>
+              Steps fallback{#if stepsFallback && stepsSource === "steps"}&nbsp;(active){/if}
+            </legend>
+            <button type="button" class:selected={!stepsFallback}
+                    aria-pressed={!stepsFallback}
+                    onclick={() => void changeStepsFallback(false)}>Off</button>
+            <button type="button" class:selected={stepsFallback}
+                    aria-pressed={stepsFallback}
+                    onclick={() => void changeStepsFallback(true)}>On</button>
+          </fieldset>
+          {#if stepsFallback}
+            <p class="muted scout-note">
+              When GPS drops out or jumps — under scaffolding, between tall
+              buildings — your walked distance keeps you placed along the
+              route. Covers short gaps only; normal GPS resumes
+              automatically.
+            </p>
+          {/if}
         {/if}
         {#if describeAvail.available}
           <fieldset class="mode-switch">

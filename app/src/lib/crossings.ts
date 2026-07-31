@@ -211,6 +211,34 @@ export function cumulativePolylineLengthsFt(
   return out;
 }
 
+/** Inverse of the projection: the coordinate `alongFt` feet along the
+ *  polyline (clamped to its ends). Used by the steps fallback to turn a
+ *  dead-reckoned route-along distance back into a map position. */
+export function pointAtAlongFt(
+  coords: readonly LonLat[],
+  cumFt: readonly number[],
+  alongFt: number,
+): LonLat {
+  if (coords.length === 0) return [0, 0];
+  if (coords.length === 1 || alongFt <= 0) return coords[0];
+  const total = cumFt[cumFt.length - 1];
+  if (alongFt >= total) return coords[coords.length - 1];
+  // Binary search for the segment containing alongFt.
+  let lo = 0;
+  let hi = cumFt.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (cumFt[mid] <= alongFt) lo = mid;
+    else hi = mid;
+  }
+  const segLen = cumFt[hi] - cumFt[lo];
+  const t = segLen > 0 ? (alongFt - cumFt[lo]) / segLen : 0;
+  return [
+    coords[lo][0] + (coords[hi][0] - coords[lo][0]) * t,
+    coords[lo][1] + (coords[hi][1] - coords[lo][1]) * t,
+  ];
+}
+
 interface ProjectionResult {
   foot: LonLat;
   distanceAlongRouteFt: number;

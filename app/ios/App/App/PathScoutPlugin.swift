@@ -36,6 +36,7 @@ import Accelerate
 import Capacitor
 import CoreImage
 import CoreML
+import CoreMotion
 import CoreVideo
 import Foundation
 import MediaPlayer
@@ -81,6 +82,9 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setDepthEnabled",        returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "deleteDepthModel",       returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setVolumeTrigger",       returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pedometerAvailability",  returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "startPedometer",         returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopPedometer",          returnType: CAPPluginReturnPromise),
     ]
 
     private let scanner = PathScoutScanner()
@@ -304,6 +308,42 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         // back soon (JS just calls describeScene again, which reloads
         // from disk).
         Task { await describer.unload() }
+        call.resolve()
+    }
+
+    // MARK: - Pedometer (steps fallback for GPS gaps)
+
+    /// CMPedometer walked-distance stream for the steps-fallback fusion
+    /// (lib/pedometer.ts). Distance comes from the motion coprocessor's
+    /// step models — battery-negligible, works pocketed and screen-locked.
+    private let pedometer = CMPedometer()
+
+    @objc func pedometerAvailability(_ call: CAPPluginCall) {
+        call.resolve([
+            "available": CMPedometer.isDistanceAvailable()
+                && CMPedometer.authorizationStatus() != .denied,
+        ])
+    }
+
+    @objc func startPedometer(_ call: CAPPluginCall) {
+        guard CMPedometer.isDistanceAvailable() else {
+            call.reject("Step distance is not available on this device.")
+            return
+        }
+        // startUpdates triggers the Motion & Fitness permission prompt on
+        // first use (NSMotionUsageDescription).
+        pedometer.startUpdates(from: Date()) { [weak self] data, error in
+            guard error == nil, let data, let dist = data.distance else { return }
+            self?.notifyListeners("pedometerUpdate", data: [
+                "totalM": dist.doubleValue,
+                "atMs": Date().timeIntervalSince1970 * 1000,
+            ])
+        }
+        call.resolve()
+    }
+
+    @objc func stopPedometer(_ call: CAPPluginCall) {
+        pedometer.stopUpdates()
         call.resolve()
     }
 

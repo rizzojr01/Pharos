@@ -90,6 +90,9 @@ export interface PathScoutPlugin {
   }): Promise<{ enabled: boolean; source?: string; variant?: DepthVariant }>;
   deleteDepthModel(opts: { variant: DepthVariant }): Promise<void>;
   setVolumeTrigger(opts: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  pedometerAvailability(): Promise<{ available: boolean }>;
+  startPedometer(): Promise<void>;
+  stopPedometer(): Promise<void>;
   addListener(
     event: "describerDownloadProgress",
     cb: (data: { progress: number; model?: string }) => void,
@@ -101,6 +104,10 @@ export interface PathScoutPlugin {
   addListener(
     event: "volumeTrigger",
     cb: (data: Record<string, never>) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    event: "pedometerUpdate",
+    cb: (data: { totalM?: number; atMs?: number }) => void,
   ): Promise<PluginListenerHandle>;
 }
 
