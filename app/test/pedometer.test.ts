@@ -97,6 +97,52 @@ describe("fuseAlongRoute", () => {
     expect(r.state.anchorAlongFt).toBe(500); // re-anchored to reality
   });
 
+  it("clean intervals teach the stride scale toward the true ratio", () => {
+    // Walker's true gps/pedometer ratio is 0.7 (short strides): every
+    // 100 raw pedometer ft covers only 70 route ft.
+    let s = fuseAlongRoute(initialStepsState(), gps({ alongFt: 0 }), 0, T0).state;
+    let pedo = 0;
+    let along = 0;
+    for (let i = 1; i <= 30; i++) {
+      pedo += 100;
+      along += 70;
+      const at = T0 + i * 2000;
+      s = fuseAlongRoute(s, gps({ alongFt: along, atMs: at }), pedo, at).state;
+    }
+    expect(s.strideScale).toBeGreaterThan(0.65);
+    expect(s.strideScale).toBeLessThan(0.78);
+  });
+
+  it("learned scale is applied during substitution", () => {
+    let s = initialStepsState(0.7);
+    s = fuseAlongRoute(s, gps({ alongFt: 100 }), 0, T0).state;
+    const r = fuseAlongRoute(s, gps({ alongFt: 100 }), 100, T0 + GPS_STALE_MS + 1000);
+    expect(r.source).toBe("steps");
+    expect(r.alongFt).toBeCloseTo(170, 5); // 100 + 100*0.7
+  });
+
+  it("garbage ratios and tiny intervals do not teach", () => {
+    let s = fuseAlongRoute(initialStepsState(), gps({ alongFt: 0 }), 0, T0).state;
+    // Tiny interval (below CALIB_MIN_INTERVAL_FT):
+    s = fuseAlongRoute(s, gps({ alongFt: 5, atMs: T0 + 2000 }), 5, T0 + 2000).state;
+    expect(s.strideScale).toBe(1);
+    // Absurd ratio (pedometer stalled: 25 ft GPS on 5... use big gps delta,
+    // small pedo delta -> ratio 10, outside window):
+    s = fuseAlongRoute(s, gps({ alongFt: 255, atMs: T0 + 4000 }), 30, T0 + 4000).state;
+    expect(s.strideScale).toBe(1);
+  });
+
+  it("mistrusted intervals do not teach the scale", () => {
+    let s = fuseAlongRoute(initialStepsState(), gps({ alongFt: 100 }), 0, T0).state;
+    const jump = (at: number) => gps({ alongFt: 500, atMs: at });
+    let r = fuseAlongRoute(s, jump(T0 + 2000), 10, T0 + 2000);
+    expect(r.source).toBe("steps");
+    r = fuseAlongRoute(r.state, jump(T0 + 2000 + MISTRUST_MAX_MS + 1), 10,
+      T0 + 2000 + MISTRUST_MAX_MS + 1);
+    expect(r.source).toBe("gps");
+    expect(r.state.strideScale).toBe(1); // contaminated interval skipped
+  });
+
   it("far-off-route fix wins but does not re-anchor", () => {
     const s = fuseAlongRoute(initialStepsState(), gps(), 0, T0).state;
     const off = gps({ offRouteFt: ANCHOR_MAX_OFFROUTE_FT + 50, alongFt: 120, atMs: T0 + 2000 });
