@@ -32,5 +32,39 @@
     "size": 617
    }
   ]
+ },
+ "medium": {
+  "package": "PharosDepthM.mlpackage",
+  "files": [
+   {
+    "path": "PharosDepthM.mlpackage/Data/com.apple.CoreML/model.mlmodel",
+    "size": 179651
+   },
+   {
+    "path": "PharosDepthM.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
+    "size": 44167552
+   },
+   {
+    "path": "PharosDepthM.mlpackage/Manifest.json",
+    "size": 617
+   }
+  ]
+ },
+ "large": {
+  "package": "PharosDepthL.mlpackage",
+  "files": [
+   {
+    "path": "PharosDepthL.mlpackage/Data/com.apple.CoreML/model.mlmodel",
+    "size": 270616
+   },
+   {
+    "path": "PharosDepthL.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
+    "size": 52967040
+   },
+   {
+    "path": "PharosDepthL.mlpackage/Manifest.json",
+    "size": 617
+   }
+  ]
  }
 }

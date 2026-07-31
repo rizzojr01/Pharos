@@ -43,6 +43,8 @@ IMGSZ = 768
 MODELS = {
     "n": ("yolo26n-depth.pt", "PharosDepthN"),
     "s": ("yolo26s-depth.pt", "PharosDepthS"),
+    "m": ("yolo26m-depth.pt", "PharosDepthM"),
+    "l": ("yolo26l-depth.pt", "PharosDepthL"),
 }
 
 
@@ -107,9 +109,9 @@ def verify(mlpackage) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--size", choices=["n", "s"], help="export one size only")
+    ap.add_argument("--size", choices=list(MODELS), help="export one size only")
     args = ap.parse_args()
-    sizes = [args.size] if args.size else ["n", "s"]
+    sizes = [args.size] if args.size else list(MODELS)
     for s in sizes:
         weights, out_name = MODELS[s]
         export_one(weights, out_name)

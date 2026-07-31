@@ -136,6 +136,45 @@ export function createProxyServer(llm = client) {
       res.end("ok");
       return;
     }
+    // Universal-link support for the Meta glasses registration callback.
+    // The Wearables Developer Center requires an https universal link;
+    // ours is https://pharos-nl.fly.dev/glasses. iOS fetches the AASA
+    // file to verify the domain belongs to the app (Team ID + bundle ID
+    // are public by design here).
+    if (
+      req.method === "GET" &&
+      (req.url === "/.well-known/apple-app-site-association" ||
+        req.url === "/apple-app-site-association")
+    ) {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Cache-Control": "public, max-age=3600",
+      });
+      res.end(
+        JSON.stringify({
+          applinks: {
+            apps: [],
+            details: [
+              {
+                appIDs: ["JG5P9U7ZNQ.org.pharos.app"],
+                appID: "JG5P9U7ZNQ.org.pharos.app",
+                components: [{ "/": "/glasses*" }],
+                paths: ["/glasses*"],
+              },
+            ],
+          },
+        }),
+      );
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith("/glasses")) {
+      // Fallback when the link opens in a browser instead of the app.
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(
+        "<!doctype html><title>Pharos</title><p>Return to the Pharos app to finish connecting your glasses.</p>",
+      );
+      return;
+    }
     // Static on-demand model files (depth .mlpackage trees + manifest).
     // Served from here because the app repo is private (raw.github 404s)
     // and this Fly app is infrastructure we already run. GETs are cheap;
@@ -159,10 +198,16 @@ export function createProxyServer(llm = client) {
         send(res, 404, cors, { error: "not_found" });
         return;
       }
+      // Model payload files are content-addressed-ish (new variants get
+      // new paths) and safe to cache; manifest.json is a mutable index
+      // and must not be.
+      const cacheControl = rel.endsWith("manifest.json")
+        ? "no-cache"
+        : "public, max-age=86400";
       res.writeHead(200, {
         "Content-Type": "application/octet-stream",
         "Content-Length": String(stat.size),
-        "Cache-Control": "public, max-age=86400",
+        "Cache-Control": cacheControl,
         ...cors,
       });
       createReadStream(file).pipe(res);

@@ -27,18 +27,24 @@ import Vision
 enum DepthModelVariant: String, CaseIterable {
     case nano
     case small
+    case medium
+    case large
 
     var packageName: String {
         switch self {
-        case .nano: return "PharosDepthN"
-        case .small: return "PharosDepthS"
+        case .nano:   return "PharosDepthN"
+        case .small:  return "PharosDepthS"
+        case .medium: return "PharosDepthM"
+        case .large:  return "PharosDepthL"
         }
     }
 
     var sizeLabel: String {
         switch self {
-        case .nano: return "13 MB"
-        case .small: return "27 MB"
+        case .nano:   return "13 MB"
+        case .small:  return "27 MB"
+        case .medium: return "45 MB"
+        case .large:  return "53 MB"
         }
     }
 }
@@ -144,8 +150,12 @@ final class DepthEstimator {
         // and progress totals both need them).
         struct ManifestFile: Decodable { let path: String; let size: Int64 }
         struct ManifestEntry: Decodable { let package: String; let files: [ManifestFile] }
-        let (data, resp) = try await URLSession.shared.data(
-            from: URL(string: Self.hostBase + "manifest.json")!)
+        // The manifest is a mutable index (new variants appear over time):
+        // never serve it from the URL cache, or a stale copy makes fresh
+        // variants look nonexistent (resourceUnavailable, -1008).
+        var manifestReq = URLRequest(url: URL(string: Self.hostBase + "manifest.json")!)
+        manifestReq.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, resp) = try await URLSession.shared.data(for: manifestReq)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
             throw URLError(.badServerResponse)
         }

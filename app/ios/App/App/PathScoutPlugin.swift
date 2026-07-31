@@ -36,8 +36,10 @@ import Accelerate
 import Capacitor
 import CoreImage
 import CoreML
+import CoreMotion
 import CoreVideo
 import Foundation
+import MediaPlayer
 import UIKit
 import Vision
 import onnxruntime_objc
@@ -56,6 +58,7 @@ class MainViewController: CAPBridgeViewController {
         NSLog("[PathScout] registering plugin instance")
         bridge?.registerPluginInstance(PathScoutPlugin())
         bridge?.registerPluginInstance(GeoFixPlugin())
+        bridge?.registerPluginInstance(MetaGlassesPlugin())
     }
 }
 
@@ -78,6 +81,10 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "downloadDepthModel",     returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setDepthEnabled",        returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "deleteDepthModel",       returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setVolumeTrigger",       returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pedometerAvailability",  returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "startPedometer",         returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopPedometer",          returnType: CAPPluginReturnPromise),
     ]
 
     private let scanner = PathScoutScanner()
@@ -103,10 +110,8 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
             "supported": true,
             "lidar": GeoFixTracker.shared.lidarDepthAvailable,
             "lidarCapable": GeoFixTracker.lidarSupported,
-            "downloaded": [
-                "nano": DepthEstimator.isDownloaded(.nano),
-                "small": DepthEstimator.isDownloaded(.small),
-            ],
+            "downloaded": Dictionary(uniqueKeysWithValues:
+                DepthModelVariant.allCases.map { ($0.rawValue, DepthEstimator.isDownloaded($0)) }),
             "variant": scanner.depthEstimator.currentVariant?.rawValue ?? "",
         ])
     }
@@ -242,7 +247,28 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     /// mid-scan VPS toggle can't strand the scan without a frame source.
     private var usingSharedFrames = false
 
+    /// True when Meta glasses supply the frames (glasses mode on at
+    /// start() time). Decided BEFORE any phone camera bootstrap so no
+    /// AVCapture/AR session ever starts while the glasses stream owns the
+    /// scan; mode changes mid-scan take effect on the next start() (the
+    /// JS side restarts the scan camera when the toggle flips).
+    private var usingGlassesFrames = false
+
     @objc func start(_ call: CAPPluginCall) {
+        // Pocketed-phone navigation: never let the screen lock mid-trip —
+        // a locked screen suspends the webview scan loop.
+        DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = true }
+        // Glasses mode: frames arrive from the Meta glasses stream, so no
+        // phone camera at all — skip the camera-only AR bootstrap AND the
+        // scanner's own AVCaptureSession.
+        if GlassesFrameSource.shared.glassesModeEnabled {
+            usingGlassesFrames = true
+            usingSharedFrames = false
+            GlassesFrameSource.shared.setStreamActive(true)
+            call.resolve()
+            return
+        }
+        usingGlassesFrames = false
         // LiDAR depth decoupled from VPS: if Depth is enabled on a LiDAR
         // device and no shared AR session is running, start one in
         // camera-only mode (no ARCore, no key) so depth comes from LiDAR
@@ -269,6 +295,9 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
+        GlassesFrameSource.shared.setStreamActive(false)
+        usingGlassesFrames = false
         GeoFixTracker.shared.scanConsumerActive = false
         if GeoFixTracker.shared.isCameraOnly {
             GeoFixTracker.shared.stop()
@@ -282,10 +311,134 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve()
     }
 
-    /// Frame for the current scan/describe: the shared AR frame when the
+    // MARK: - Pedometer (steps fallback for GPS gaps)
+
+    /// CMPedometer walked-distance stream for the steps-fallback fusion
+    /// (lib/pedometer.ts). Distance comes from the motion coprocessor's
+    /// step models — battery-negligible, works pocketed and screen-locked.
+    private let pedometer = CMPedometer()
+
+    @objc func pedometerAvailability(_ call: CAPPluginCall) {
+        call.resolve([
+            "available": CMPedometer.isDistanceAvailable()
+                && CMPedometer.authorizationStatus() != .denied,
+        ])
+    }
+
+    @objc func startPedometer(_ call: CAPPluginCall) {
+        guard CMPedometer.isDistanceAvailable() else {
+            call.reject("Step distance is not available on this device.")
+            return
+        }
+        // startUpdates triggers the Motion & Fitness permission prompt on
+        // first use (NSMotionUsageDescription).
+        pedometer.startUpdates(from: Date()) { [weak self] data, error in
+            guard error == nil, let data, let dist = data.distance else { return }
+            self?.notifyListeners("pedometerUpdate", data: [
+                "totalM": dist.doubleValue,
+                "atMs": Date().timeIntervalSince1970 * 1000,
+            ])
+        }
+        call.resolve()
+    }
+
+    @objc func stopPedometer(_ call: CAPPluginCall) {
+        pedometer.stopUpdates()
+        call.resolve()
+    }
+
+    // MARK: - Volume-button describe trigger
+
+    /// Physical gesture for the pocketed phone: any hardware volume press
+    /// (up or down) fires a "volumeTrigger" event, which JS routes to the
+    /// same handler as the Describe button. The system volume itself is
+    /// restored to a clamped baseline right after each press so loudness
+    /// never drifts and presses at the volume limits keep registering.
+    private var volumeObservation: NSKeyValueObservation?
+    private var volumeBaseline: Float = 0.5
+    private var volumeResetPending = false
+    private var lastVolumeTriggerAt: CFAbsoluteTime = 0
+    private var volumeView: MPVolumeView?
+
+    @objc func setVolumeTrigger(_ call: CAPPluginCall) {
+        let enabled = call.getBool("enabled") ?? false
+        DispatchQueue.main.async {
+            if enabled { self.startVolumeTrigger() } else { self.stopVolumeTrigger() }
+            call.resolve(["enabled": enabled])
+        }
+    }
+
+    private func startVolumeTrigger() {
+        guard volumeObservation == nil else { return }
+        // A (hidden, off-screen) MPVolumeView in the hierarchy is what
+        // makes programmatic volume writes possible AND suppresses the
+        // system volume HUD while the trigger is armed.
+        let vv = MPVolumeView(frame: CGRect(x: -2000, y: -2000, width: 1, height: 1))
+        vv.alpha = 0.0001
+        bridge?.viewController?.view.addSubview(vv)
+        volumeView = vv
+
+        let session = AVAudioSession.sharedInstance()
+        volumeBaseline = min(max(session.outputVolume, 0.1), 0.9)
+        // Pull the volume off the rails now so the first press in either
+        // direction produces a change event.
+        if abs(session.outputVolume - volumeBaseline) > 0.001 {
+            volumeResetPending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self else { return }
+                self.setSystemVolume(self.volumeBaseline)
+            }
+        }
+        volumeObservation = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
+            guard let self, let v = change.newValue else { return }
+            DispatchQueue.main.async { self.handleVolumeChange(v) }
+        }
+    }
+
+    private func stopVolumeTrigger() {
+        volumeObservation?.invalidate()
+        volumeObservation = nil
+        volumeView?.removeFromSuperview()
+        volumeView = nil
+        volumeResetPending = false
+    }
+
+    private func handleVolumeChange(_ v: Float) {
+        if volumeResetPending {
+            // Our own programmatic restore echoing back — not a press.
+            if abs(v - volumeBaseline) < 0.02 { volumeResetPending = false }
+            return
+        }
+        let now = CFAbsoluteTimeGetCurrent()
+        if now - lastVolumeTriggerAt > 1.2 {
+            lastVolumeTriggerAt = now
+            notifyListeners("volumeTrigger", data: [:])
+        }
+        volumeResetPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self else { return }
+            self.setSystemVolume(self.volumeBaseline)
+        }
+    }
+
+    private func setSystemVolume(_ value: Float) {
+        guard let slider = volumeView?.subviews.compactMap({ $0 as? UISlider }).first else {
+            // No slider (OS change): triggers still work until the volume
+            // hits a limit; just stop pretending a reset is in flight.
+            volumeResetPending = false
+            return
+        }
+        slider.value = value
+    }
+
+    /// Frame for the current scan/describe: the glasses stream when
+    /// glasses mode owns the scan, else the shared AR frame when the
     /// unified session owns the camera, else PathScout's own capture.
     private func currentFrame() -> CVPixelBuffer? {
-        usingSharedFrames
+        if usingGlassesFrames {
+            return GlassesFrameSource.shared.latestPortraitBGRAFrame()
+        }
+        return usingSharedFrames
             ? GeoFixTracker.shared.latestPortraitBGRAFrame()
             : scanner.latestFrame()
     }
@@ -372,7 +525,7 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
         // exact same post-processing, so only inference + the latency differ.
         let engine = PathScoutEngine(rawValue: call.getString("engine") ?? "coreml") ?? .coreml
         var external: CVPixelBuffer? = nil
-        if usingSharedFrames {
+        if usingSharedFrames || usingGlassesFrames {
             guard let frame = currentFrame() else {
                 call.reject(PathScoutError.noFrameAvailable.localizedDescription)
                 return
@@ -944,7 +1097,7 @@ final class PathScoutScanner: NSObject {
         } else if depthRequested, let map = depthEstimator.estimateDepth(pixelBuffer) {
             depthSource = "nn"
             depthLatencyMs = map.latencyMs
-            sampler = Self.makeNnSampler(map)
+            sampler = Self.makeNnSampler(map, pixelBuffer: pixelBuffer)
         }
 
         // 8) Distances. Curb: median depth over curb-mask pixels in the fan
@@ -1342,14 +1495,29 @@ final class PathScoutScanner: NSObject {
     /// Mask-space (x, y in 160x160) -> meters for the NN depth map. Both
     /// segmentation and the depth model letterbox the same portrait buffer
     /// via Vision .scaleFit, so normalized square coordinates are shared:
-    /// pure scaling, no geometry.
-    private static func makeNnSampler(_ map: DepthMap) -> (Int, Int) -> Float? {
+    /// pure scaling, no geometry. CRITICALLY the letterbox bars are
+    /// EXCLUDED: the model hallucinates garbage (usually "very near") for
+    /// the black padding, and sampling it manufactured permanent phantom
+    /// obstacles hugging the left/right screen edges (field screenshot:
+    /// magenta bars, spurious "object N ft to your right" announcements).
+    private static func makeNnSampler(
+        _ map: DepthMap, pixelBuffer: CVPixelBuffer
+    ) -> (Int, Int) -> Float? {
+        let frameW = Float(CVPixelBufferGetWidth(pixelBuffer))
+        let frameH = Float(CVPixelBufferGetHeight(pixelBuffer))
+        let padX = (1 - min(1, frameW / frameH)) / 2
+        let padY = (1 - min(1, frameH / frameW)) / 2
         let scale = Float(map.side) / Float(maskProtoSize)
         return { mx, my in
+            let u = (Float(mx) + 0.5) / Float(maskProtoSize)
+            let v = (Float(my) + 0.5) / Float(maskProtoSize)
+            guard u >= padX, u < 1 - padX, v >= padY, v < 1 - padY else {
+                return nil    // letterbox bar: no real scene content here
+            }
             let dx = min(map.side - 1, Int((Float(mx) + 0.5) * scale))
             let dy = min(map.side - 1, Int((Float(my) + 0.5) * scale))
-            let v = map.values[dy * map.side + dx]
-            return (v >= DepthEstimator.minValidM && v <= DepthEstimator.maxValidM) ? v : nil
+            let d = map.values[dy * map.side + dx]
+            return (d >= DepthEstimator.minValidM && d <= DepthEstimator.maxValidM) ? d : nil
         }
     }
 

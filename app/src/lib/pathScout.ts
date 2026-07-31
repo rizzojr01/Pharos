@@ -28,7 +28,7 @@ export interface EngineAvailability {
 }
 
 /** Downloadable YOLO26-depth variants (see DepthEstimator.swift). */
-export type DepthVariant = "nano" | "small";
+export type DepthVariant = "nano" | "small" | "medium" | "large";
 
 export interface DepthAvailability {
   supported: boolean;
@@ -36,7 +36,7 @@ export interface DepthAvailability {
   lidar: boolean;
   /** Device has a LiDAR scanner (iPhone 12 Pro+ / Pro Max). */
   lidarCapable?: boolean;
-  downloaded: { nano: boolean; small: boolean };
+  downloaded: Record<DepthVariant, boolean>;
   /** Loaded NN variant, "" when none. */
   variant: DepthVariant | "";
 }
@@ -89,6 +89,10 @@ export interface PathScoutPlugin {
     source?: "lidar" | "nn";
   }): Promise<{ enabled: boolean; source?: string; variant?: DepthVariant }>;
   deleteDepthModel(opts: { variant: DepthVariant }): Promise<void>;
+  setVolumeTrigger(opts: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  pedometerAvailability(): Promise<{ available: boolean }>;
+  startPedometer(): Promise<void>;
+  stopPedometer(): Promise<void>;
   addListener(
     event: "describerDownloadProgress",
     cb: (data: { progress: number; model?: string }) => void,
@@ -96,6 +100,14 @@ export interface PathScoutPlugin {
   addListener(
     event: "depthDownloadProgress",
     cb: (data: { variant: DepthVariant; progress: number }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    event: "volumeTrigger",
+    cb: (data: Record<string, never>) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    event: "pedometerUpdate",
+    cb: (data: { totalM?: number; atMs?: number }) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -192,6 +204,100 @@ export async function scan(
 }
 
 // --------------------------------------------------------------------------- //
+// Event-driven guidance announcements                                         //
+// --------------------------------------------------------------------------- //
+
+/** Distance buckets for announcement decisions: re-announce only when a
+ *  hazard's bucket DROPS (it is approaching), never on jitter inside a
+ *  bucket. */
+export function distBucket(ft: number | null | undefined): number {
+  if (ft == null) return 9;
+  if (ft < 5) return 0;
+  if (ft < 10) return 1;
+  if (ft < 20) return 2;
+  if (ft < 30) return 3;
+  return 4;
+}
+
+/** Structured guidance state derived from ScanResult fields (never from
+ *  the sentence text). Two states that differ here are "worth hearing
+ *  about"; equal states are steady-state silence. */
+export interface GuidanceState {
+  /** Coarse category of the frame. */
+  category:
+    | "clear"        // center/strong
+    | "narrow"       // center/weak
+    | "obstacle"     // left|right weak (move-around guidance)
+    | "turn"         // left|right strong (sidewalk continues to a side)
+    | "road"         // on-road warning
+    | "lost"         // no path / unclear
+    | "none";
+  direction: string;
+  curbUp: boolean;
+  curbDown: boolean;
+  curbBucket: number;
+  obstacleBucket: number;
+  depthObstacleDirection: string;
+  depthObstacleBucket: number;
+}
+
+export function deriveGuidanceState(r: ScanResult): GuidanceState {
+  let category: GuidanceState["category"];
+  if (r.sidewalkArea < 0.02 && r.roadArea < 0.02 && !r.curbDownAhead && !r.curbUpAhead) {
+    category = "lost";
+  } else if (r.intensity === "strong") {
+    category = r.direction === "center" ? "clear" : "turn";
+  } else if (r.intensity === "weak") {
+    category = r.direction === "center" ? "narrow" : "obstacle";
+  } else if (r.roadArea > 0.3) {
+    category = "road";
+  } else {
+    category = "lost";
+  }
+  return {
+    category,
+    direction: r.direction,
+    curbUp: r.curbUpAhead,
+    curbDown: r.curbDownAhead,
+    curbBucket: distBucket(r.curbUpAhead ? r.curbUpDistFt : r.curbDownDistFt),
+    obstacleBucket: distBucket(r.obstacleDistFt),
+    depthObstacleDirection: r.depthObstacleDirection ?? "",
+    depthObstacleBucket: distBucket(r.depthObstacleDistFt),
+  };
+}
+
+/**
+ * The app-wide announcement policy: scanning is continuous, speech is
+ * event-driven. Speak on category transitions (clear->obstacle, curb
+ * appears, obstacle clears -> "Path is clear" ONCE), on approach (a
+ * hazard's distance bucket drops), or on direction changes. Unchanged
+ * states are silent so beacon audio and crossing warnings own the
+ * channel. Curbs appearing is always announced (safety floor).
+ */
+export function shouldAnnounceGuidance(
+  prev: GuidanceState | null,
+  next: GuidanceState,
+): boolean {
+  if (!prev) return true;
+  if (next.category !== prev.category) return true;
+  // Curb appearance/side change always speaks; disappearance stays quiet
+  // (the walker stepped it -- narrating the past is noise).
+  if ((next.curbUp && !prev.curbUp) || (next.curbDown && !prev.curbDown)) return true;
+  if ((next.curbUp || next.curbDown) && next.curbBucket < prev.curbBucket) return true;
+  if (next.direction !== prev.direction) return true;
+  // Approaching hazards re-announce per bucket drop.
+  if (next.category === "obstacle" || next.category === "narrow") {
+    if (next.obstacleBucket < prev.obstacleBucket) return true;
+  }
+  if (next.depthObstacleDirection &&
+      (next.depthObstacleDirection !== prev.depthObstacleDirection ||
+       next.depthObstacleBucket < prev.depthObstacleBucket)) {
+    return true;
+  }
+  return false;
+}
+
+// --------------------------------------------------------------------------- //
 // Depth (YOLO26-depth + LiDAR)                                                //
 // --------------------------------------------------------------------------- //
 
@@ -202,7 +308,7 @@ export async function safeDepthAvailability(): Promise<DepthAvailability> {
     return {
       supported: false,
       lidar: false,
-      downloaded: { nano: false, small: false },
+      downloaded: { nano: false, small: false, medium: false, large: false },
       variant: "",
     };
   }
@@ -225,6 +331,27 @@ export async function downloadDepthModel(
     return false;
   } finally {
     await handle?.remove();
+  }
+}
+
+/** Arm/disarm the hardware volume-button describe gesture (pocketed
+ *  phone). Best-effort: web/Android resolve false and callers skip it. */
+export async function setVolumeTrigger(enabled: boolean): Promise<boolean> {
+  try {
+    const r = await Native.setVolumeTrigger({ enabled });
+    return r.enabled === enabled;
+  } catch {
+    return false;
+  }
+}
+
+export async function watchVolumeTrigger(
+  cb: () => void,
+): Promise<PluginListenerHandle | null> {
+  try {
+    return await Native.addListener("volumeTrigger", () => cb());
+  } catch {
+    return null;
   }
 }
 

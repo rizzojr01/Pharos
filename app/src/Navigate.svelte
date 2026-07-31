@@ -38,6 +38,7 @@
   } from "./lib/beacon";
   import {
     cumulativePolylineLengthsFt,
+    pointAtAlongFt,
     projectPointOntoPolylineFt,
     type CrossingWaypoint,
   } from "./lib/crossings";
@@ -45,17 +46,32 @@
     safeIsAvailable as pathScoutIsAvailable,
     availableEngines as pathScoutEngines,
     scan as pathScoutScan,
+    deriveGuidanceState,
+    shouldAnnounceGuidance,
+    type GuidanceState,
     startCamera as pathScoutStartCamera,
     stopCamera as pathScoutStopCamera,
     watchPosture,
     safeDepthAvailability,
     downloadDepthModel,
     setDepthEnabled,
+    setVolumeTrigger,
+    watchVolumeTrigger,
     type DepthAvailability,
     type DepthVariant,
     type PostureWatcher,
     type PathScoutEngine,
   } from "./lib/pathScout";
+  import {
+    fuseAlongRoute,
+    initialStepsState,
+    safePedometerAvailability,
+    startPedometer,
+    stopPedometer,
+    watchPedometer,
+    type GpsProj,
+    type StepsFusionState,
+  } from "./lib/pedometer";
   import {
     describeScene,
     downloadModel,
@@ -65,6 +81,17 @@
     type DescribeAvailability,
     type DescriberModelId,
   } from "./lib/sceneDescribe";
+  import {
+    chooseHeadingGlasses,
+    connectGlasses,
+    reregisterGlasses,
+    safeGlassesAvailability,
+    setGlassesMode,
+    startGlassesRegistration,
+    watchGlassesStatus,
+    type GlassesAvailability,
+    type GlassesState,
+  } from "./lib/metaGlasses";
   import {
     choosePosition,
     chooseHeading,
@@ -282,7 +309,9 @@
   let postureWatcher: PostureWatcher | null = null;
   let pathScoutLoopHandle: ReturnType<typeof setTimeout> | null = null;
   const PATH_SCOUT_FIRST_DELAY_MS = 700;
-  const PATH_SCOUT_INTERVAL_MS = 3000;
+  // 2 s: cheap now that speech is event-driven (unchanged states are
+  // silent), and hazards surface a second sooner.
+  const PATH_SCOUT_INTERVAL_MS = 2000;
   // Debug preview (default off): when on AND path scout is active, the scan
   // loop runs faster and requests an overlaid camera frame to validate the
   // model. Audio guidance stays throttled to PATH_SCOUT_INTERVAL_MS so the
@@ -291,6 +320,10 @@
   let pathScoutPreviewSrc = $state<string | null>(null);
   let lastScoutAnnounceAt = 0;
   let lastScoutGuidance = "";
+  // Event-driven policy state: previous structured guidance state and the
+  // last time anything was voiced/earconed (drives the reassurance tick).
+  let prevGuidanceState: GuidanceState | null = null;
+  let lastScoutSignalAt = 0;
   const PATH_SCOUT_PREVIEW_INTERVAL_MS = 300;
   // Inference engine A/B: same model + downstream, swapped runtime. CoreML
   // (Vision) is default; ONNX runs the native ONNX Runtime. `engineAvail`
@@ -326,9 +359,18 @@
   let depthAvail = $state<DepthAvailability>({
     supported: false,
     lidar: false,
-    downloaded: { nano: false, small: false },
+    downloaded: { nano: false, small: false, medium: false, large: false },
     variant: "",
   });
+  // Download sizes + button labels for the YOLO26-depth ladder. Medium is
+  // the biggest accuracy jump in the family (delta1 .896 -> .921); large
+  // is the practical ceiling (x adds +0.3 pt for 2x the compute).
+  const DEPTH_VARIANTS: { id: DepthVariant; label: string; mb: string }[] = [
+    { id: "nano", label: "Nano", mb: "13" },
+    { id: "small", label: "Small", mb: "27" },
+    { id: "medium", label: "Medium", mb: "45" },
+    { id: "large", label: "Large", mb: "53" },
+  ];
   let depthChoice = $state<"off" | "lidar" | DepthVariant>("off");
   // Live beacon-density (drift) retune: re-runs the app's placement on the
   // STORED route + stored fork/crossing anchors, so the map and audio
@@ -336,6 +378,30 @@
   // triggers the per-trip reset effect, and the next GPS fix re-syncs the
   // target beacon to wherever the user actually is.
   let navDriftFt = $state(5);
+  let driftAnnounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // Steps fallback: pedometer dead reckoning along the route during GPS
+  // dropouts/multipath (lib/pedometer.ts). Togglable; substitution is
+  // bounded and announced once per episode.
+  let pedoAvailable = $state(false);
+  let stepsFallback = $state(false);
+  let stepsSource = $state<"gps" | "steps" | "none">("gps");
+  let stepsState: StepsFusionState = initialStepsState();
+  let pedoTotalFt = 0;
+  let pedoHandle: PluginListenerHandle | null = null;
+  let lastGpsProj: GpsProj | null = null;
+  let stepsTicker: ReturnType<typeof setInterval> | null = null;
+
+  // Meta glasses: camera comes from the glasses (audio is plain Bluetooth
+  // and needs no code). Continuous scanning while navigating; the
+  // event-driven announcement policy keeps it quiet unless something
+  // changes. Compass is useless with the phone pocketed, so heading
+  // falls back to GPS course / hold-last (chooseHeadingGlasses).
+  let glassesAvail = $state<GlassesAvailability>({ supported: false });
+  let glassesMode = $state(false);
+  let glassesStatus = $state<GlassesState>("idle");
+  let lastCourse: { headingDeg: number; atMs: number } | null = null;
+  let lastGlassesHeading: number | null = null;
   let depthDownloading = $state<DepthVariant | null>(null);
   let depthSource = $state<string>("none");
   let depthLatencyMs = $state<number | null>(null);
@@ -355,8 +421,25 @@
   let vpsFix: VpsFix | null = null;
   let geoFixHandle: PluginListenerHandle | null = null;
 
-  function effectiveHeadingDeg(h: HeadingFix): number {
-    return chooseHeading(h, vpsFix, Date.now()).fix.headingDeg;
+  function effectiveHeadingDeg(h: HeadingFix): number | null {
+    const now = Date.now();
+    if (h.source === "gps-course") {
+      lastCourse = { headingDeg: h.headingDeg, atMs: now };
+    }
+    if (glassesMode) {
+      // Phone held out with VPS on: a fresh, accurate VPS heading beats
+      // everything. Pocketed (no fresh VPS): course/hold policy.
+      const v = chooseHeading(h, vpsFix, now);
+      if (v.vps) {
+        lastGlassesHeading = v.fix.headingDeg;
+        return v.fix.headingDeg;
+      }
+      const g = chooseHeadingGlasses(h, lastCourse, lastGlassesHeading, now);
+      if (!g) return null;
+      lastGlassesHeading = g.headingDeg;
+      return g.headingDeg;
+    }
+    return chooseHeading(h, vpsFix, now).fix.headingDeg;
   }
 
   async function startPreciseFix(): Promise<void> {
@@ -418,10 +501,26 @@
     maxAlongFt = 0;
     lastProjAlongFt = null;
     lastBeaconAnnounceAlongFt = -Infinity;
+    stepsState = initialStepsState();
+    lastGpsProj = null;
+    stepsSource = "gps";
   });
 
   // Lazy availability check (iOS + model bundled). Runs once on mount.
   $effect(() => {
+    void safePedometerAvailability().then((ok) => {
+      pedoAvailable = ok;
+      // Silent restore (a tab visit is not a settings change).
+      if (ok && localStorage.getItem("pharos.stepsFallback") === "1") {
+        void startPedometer().then(async (started) => {
+          if (!started) return;
+          pedoHandle = await watchPedometer((s) => {
+            pedoTotalFt = s.totalFt;
+          });
+          stepsFallback = true;
+        });
+      }
+    });
     void pathScoutIsAvailable().then((ok) => {
       pathScoutAvailable = ok;
     });
@@ -443,9 +542,62 @@
     void safeDepthAvailability().then((a) => {
       depthAvail = a;
     });
+    void safeGlassesAvailability().then((a) => {
+      glassesAvail = a;
+      if (a.supported && localStorage.getItem("pharos.glassesMode") === "1") {
+        void restoreGlassesMode();
+      }
+    });
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && glassesMode &&
+          glassesStatus !== "streaming" && glassesStatus !== "connecting") {
+        void retryGlassesConnect("after returning to the app");
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    void watchGlassesStatus((s) => {
+      const prev = glassesStatus;
+      glassesStatus = s.state;
+      if (s.state === "streaming" && prev !== "streaming") {
+        resetGuidancePolicy();
+      }
+      // Keep the availability snapshot live: the setup/repair button
+      // choice keys off .registered, and a mount-time probe goes stale
+      // the moment registration completes.
+      if (s.state !== prev) {
+        void safeGlassesAvailability().then((a) => { glassesAvail = a; });
+      }
+      if (s.state !== prev) {
+        const spoken: Partial<Record<GlassesState, string>> = {
+          streaming: "Glasses connected and streaming.",
+          connected: "Glasses connected.",
+          reconnecting: "Glasses connection lost. Reconnecting.",
+          disconnected: "Glasses disconnected.",
+          paused: "Glasses paused.",
+          needsRegistration: "Glasses need setup in the Meta AI app.",
+          permissionDenied: "Camera permission for the glasses was denied in Meta AI.",
+        };
+        const msg = spoken[s.state];
+        // Reconnect attempts cycle states every few seconds during an
+        // outage; say "Reconnecting" once, not once per attempt.
+        const dedupeMs = s.state === "reconnecting" ? 20000 : 3000;
+        if (msg && glassesMode) announce(msg, { dedupeMs });
+      }
+    });
     void safeGeoFixAvailable().then((ok) => {
       geoFixAvailable = ok;
     });
+    // Pocketed-phone gesture: any hardware volume press describes the
+    // scene (same path as the Describe button; it no-ops while busy).
+    void watchVolumeTrigger(() => {
+      void onDescribeScene();
+    });
+  });
+
+  // Arm the volume-button gesture only while a scan session is live —
+  // outside navigation the buttons keep their normal volume behavior.
+  $effect(() => {
+    void setVolumeTrigger(pathScoutActive);
   });
 
   // Install / tear down the posture watcher when the user toggles
@@ -456,6 +608,7 @@
       teardownPathScout();
       return;
     }
+    if (glassesMode) return; // head-mounted camera: no lift gesture
     if (postureWatcher) return;
     postureWatcher = watchPosture({
       onLift: () => { void onPathScoutLift(); },
@@ -466,6 +619,7 @@
   async function onPathScoutLift(): Promise<void> {
     if (pathScoutActive) return;
     pathScoutActive = true;
+    resetGuidancePolicy();
     // Unified camera session: when VPS is on, the native side keeps the
     // AR session as the sole camera owner and serves PathScout frames
     // from it — lifting the phone IMPROVES localization (best view of
@@ -498,8 +652,24 @@
     await pathScoutStopCamera();
   }
 
+  function resetGuidancePolicy(): void {
+    prevGuidanceState = null;
+    lastScoutGuidance = "";
+    lastScoutSignalAt = Date.now();
+  }
+
   async function runPathScoutLoop(): Promise<void> {
     if (!pathScoutActive) return;
+    // Glasses stream bring-up takes seconds (session + Bluetooth) and
+    // drops during reconnects: idle-wait instead of hammering scan()
+    // into "no camera frame" rejections.
+    if (glassesMode && glassesStatus !== "streaming") {
+      pathScoutLoopHandle = setTimeout(
+        () => void runPathScoutLoop(),
+        PATH_SCOUT_INTERVAL_MS,
+      );
+      return;
+    }
     const wantPreview = pathScoutPreview;
     const result = await pathScoutScan({
       engine: pathScoutEngine,
@@ -520,40 +690,39 @@
       pathScoutPreviewSrc = `data:image/jpeg;base64,${result.previewJpeg}`;
     }
     if (result && result.guidance) {
-      // Throttle the spoken guidance to the normal interval even when the
-      // preview loop is polling fast, so it doesn't chatter. `interrupt:
-      // true` so a stale beacon announcement doesn't sit on top of the
-      // safety-relevant scout sentence -- BUT an unchanged sentence never
-      // interrupts its own in-flight speech: longer guidance (side-object
-      // clauses) takes more than one scan interval to say, and restarting
-      // it every scan meant it never finished.
+      // EVENT-DRIVEN announcements: speech happens on WORTHWHILE CHANGE
+      // only (category transitions, hazards approaching a bucket closer,
+      // direction changes -- see shouldAnnounceGuidance). Steady states
+      // are silent so beacon audio and crossing warnings own the channel;
+      // a soft haptic tick every ~20 s says "still scanning, still clear".
       const now = Date.now();
-      if (now - lastScoutAnnounceAt >= PATH_SCOUT_INTERVAL_MS) {
-        // Number-insensitive comparison: distances jitter scan to scan
-        // ("object 5 feet" -> "object 6 feet"), and an exact-text match
-        // let those near-identical sentences interrupt each other
-        // mid-speech. Same sentence SHAPE within 9 s plays out fully.
+      const state = deriveGuidanceState(result);
+      const worthwhile = shouldAnnounceGuidance(prevGuidanceState, state);
+      prevGuidanceState = state;
+      if (worthwhile && now - lastScoutAnnounceAt >= PATH_SCOUT_INTERVAL_MS) {
+        // Last-line defenses kept from the fixed-cadence era: never
+        // restart a same-shaped sentence, never stomp our own in-flight
+        // speech mid-clause (defer one cycle instead).
         const shape = (s: string) => s.replace(/\d+/g, "#");
-        // And even a STRUCTURALLY different sentence (a side object
-        // flickering in/out between scans changes the clause list) must
-        // not stomp our own in-flight guidance mid-clause -- defer one
-        // cycle and let the current sentence complete. Stale non-scout
-        // speech (beacon counts) is still cut by the interrupt below.
         const scoutSpeechInFlight =
           typeof speechSynthesis !== "undefined" &&
           (speechSynthesis.speaking || speechSynthesis.pending) &&
           now - lastScoutAnnounceAt < 12000;
         if (shape(result.guidance) === shape(lastScoutGuidance) &&
             now - lastScoutAnnounceAt < 9000) {
-          // Same guidance category, recently spoken: let it finish.
+          // Same sentence shape, recently spoken: let it finish.
         } else if (scoutSpeechInFlight) {
-          // Different wording, but our previous guidance is still being
-          // spoken: re-evaluate next cycle instead of restarting.
+          prevGuidanceState = null; // re-evaluate the change next cycle
         } else {
           lastScoutAnnounceAt = now;
+          lastScoutSignalAt = now;
           lastScoutGuidance = result.guidance;
           announce(result.guidance, { interrupt: true, dedupeMs: 2500 });
         }
+      } else if (now - lastScoutSignalAt >= 20000) {
+        // Reassurance: silence is a feature, not a crash.
+        lastScoutSignalAt = now;
+        void tickHaptic();
       }
     }
     if (pathScoutActive) {
@@ -601,6 +770,192 @@
     }
   }
 
+  /** Registration round-trips through the Meta AI app and bounces back
+   *  via the pharos:// link. The old button fired it and IGNORED the
+   *  result -- even successful registration never reconnected. Now:
+   *  register -> re-probe -> announce -> auto-connect. */
+  async function finishGlassesSetup(): Promise<void> {
+    // Re-registering UNDER a live session wrecks the stream; if we're
+    // already up, this button press is a misunderstanding, not a request.
+    if (glassesStatus === "streaming" || glassesStatus === "connected" ||
+        glassesStatus === "connecting") {
+      announce("Glasses are already set up and connected.", { interrupt: true });
+      return;
+    }
+    announce("Opening Meta AI to register your glasses.", { interrupt: true });
+    await startGlassesRegistration();
+    await retryGlassesConnect("after registration");
+  }
+
+  /** Recovery paths must restart the scan pipeline (it's what starts the
+   *  stream), but startGlassesScanning no-ops while pathScoutActive is
+   *  stale-true from before the drop — stop cleanly first. */
+  async function restartGlassesScanning(): Promise<void> {
+    if (pathScoutActive) {
+      if (pathScoutLoopHandle) {
+        clearTimeout(pathScoutLoopHandle);
+        pathScoutLoopHandle = null;
+      }
+      await pathScoutStopCamera();
+      pathScoutActive = false;
+    }
+    await startGlassesScanning();
+  }
+
+  async function retryGlassesConnect(context: string): Promise<void> {
+    glassesAvail = await safeGlassesAvailability();
+    if (!glassesAvail.supported) return;
+    // Do NOT pre-judge registration here: right after the Meta AI approval
+    // the state lags a few seconds, and the native connect() already waits
+    // it out (and emits needsRegistration only when truly unregistered).
+    announce("Connecting to your glasses.", { dedupeMs: 2000 });
+    const conn = await connectGlasses();
+    if (!conn.ok) {
+      glassesAvail = await safeGlassesAvailability();
+      if (glassesAvail.registered === false) glassesStatus = "needsRegistration";
+      announce(
+        conn.error ?? `Could not connect to the glasses ${context}.`,
+        { interrupt: true },
+      );
+      return;
+    }
+    // Connected via a recovery path (setup return, visibility retry,
+    // repair button): the stream only starts once a scan consumer
+    // exists, so (re)start scanning here — otherwise the status sticks
+    // at "connected" and never reaches "streaming" until the user
+    // toggles glasses mode off and on.
+    if (glassesMode && running) void restartGlassesScanning();
+  }
+
+  /** Wedged-state recovery: tear down, clear this app's Meta AI
+   *  registration, run the approval hand-off again, then connect. */
+  async function reconnectGlasses(): Promise<void> {
+    announce("Repairing the glasses connection. Opening Meta AI to re-approve Pharos.", {
+      interrupt: true,
+    });
+    // Stop the scan pipeline BEFORE tearing registration down — a live
+    // scan consumer under a re-registration leaves half the stack
+    // pointing at dead objects.
+    if (pathScoutActive) {
+      if (pathScoutLoopHandle) {
+        clearTimeout(pathScoutLoopHandle);
+        pathScoutLoopHandle = null;
+      }
+      await pathScoutStopCamera();
+      pathScoutActive = false;
+    }
+    const rr = await reregisterGlasses();
+    if (!rr.ok) {
+      announce(rr.error ?? "Re-registration failed. Check the glasses are connected in Meta AI.", {
+        interrupt: true,
+      });
+      return;
+    }
+    await retryGlassesConnect("after re-registration");
+  }
+
+  /** Silent re-entry restore: the user already chose glasses mode, and a
+   *  tab visit is not a mode change — no "Glasses mode on" speech, no
+   *  connect fanfare. The status watcher announces "connected and
+   *  streaming" when it actually happens, and the convergence effect
+   *  below starts scanning once a trip is running. */
+  async function restoreGlassesMode(): Promise<void> {
+    if (glassesMode) return;
+    if (depthChoice === "lidar") {
+      await changeDepth(depthAvail.downloaded.nano ? "nano" : "off");
+    }
+    if (!(await setGlassesMode(true))) return;
+    glassesMode = true;
+    const conn = await connectGlasses();
+    if (!conn.ok) {
+      glassesAvail = await safeGlassesAvailability();
+      if (glassesAvail.registered === false) glassesStatus = "needsRegistration";
+      if (conn.error) announce(conn.error, { interrupt: true });
+    }
+  }
+
+  // Convergence rule for streaming: the stream starts only when a scan
+  // consumer exists, and historically scanning was only started from
+  // specific call sites (toggle, trip start, recovery) — every ordering
+  // that missed those sites stranded the app at "connected". Instead:
+  // whenever the state says "should be scanning but isn't", start it.
+  $effect(() => {
+    if (
+      glassesMode &&
+      running &&
+      pathScoutEnabled &&
+      !pathScoutActive &&
+      (glassesStatus === "connected" || glassesStatus === "streaming")
+    ) {
+      void startGlassesScanning();
+    }
+  });
+
+  async function changeGlassesMode(on: boolean): Promise<void> {
+    if (glassesMode === on) return;
+    if (on) {
+      if (depthChoice === "lidar") {
+        await changeDepth(depthAvail.downloaded.nano ? "nano" : "off");
+      }
+      const ok = await setGlassesMode(true);
+      if (!ok) {
+        announce("Could not enable glasses mode.", { interrupt: true });
+        return;
+      }
+      glassesMode = true;
+      localStorage.setItem("pharos.glassesMode", "1");
+      announce("Glasses mode on. Connecting to your glasses.", {
+        dedupeMs: 1000,
+      });
+      // Await the connect and SPEAK any failure -- a silent no-stream
+      // state is indistinguishable from a hang for a blind user.
+      const conn = await connectGlasses();
+      if (!conn.ok) {
+        const availability = await safeGlassesAvailability();
+        glassesAvail = availability;
+        if (availability.registered === false) {
+          glassesStatus = "needsRegistration";
+        }
+        announce(
+          conn.error ??
+            "Could not connect to the glasses. Check they are paired in the Meta AI app.",
+          { interrupt: true },
+        );
+      }
+    } else {
+      glassesMode = false;
+      localStorage.setItem("pharos.glassesMode", "0");
+      await setGlassesMode(false);
+      announce("Glasses mode off.", { dedupeMs: 1000 });
+    }
+    // Rebind the scan camera to the new source if a scan session is live.
+    if (pathScoutActive) {
+      await pathScoutStopCamera();
+      pathScoutActive = false;
+      if (pathScoutLoopHandle) { clearTimeout(pathScoutLoopHandle); pathScoutLoopHandle = null; }
+      if (glassesMode && running) void startGlassesScanning();
+    } else if (glassesMode && running) {
+      void startGlassesScanning();
+    }
+  }
+
+  /** Continuous scanning in glasses mode: no lift gesture -- the glasses
+   *  face where the walker faces. */
+  async function startGlassesScanning(): Promise<void> {
+    if (pathScoutActive || !pathScoutEnabled) return;
+    pathScoutActive = true;
+    resetGuidancePolicy();
+    try {
+      await pathScoutStartCamera();
+      pathScoutLoopHandle = setTimeout(
+        () => void runPathScoutLoop(),
+        PATH_SCOUT_FIRST_DELAY_MS,
+      );
+    } catch {
+      pathScoutActive = false;
+    }
+  }
+
   function retuneDrift(newDrift: number): void {
     if (!trip) return;
     navDriftFt = newDrift;
@@ -619,9 +974,15 @@
     const beaconKinds = classifyBeacons(tune.result.indices, 20, crossingsAlongFt);
     trip = { ...trip, tune, beaconKinds, driftBudgetFt: newDrift };
     void saveCurrentTrip(trip);
-    announce(`${tune.beaconCount} beacons at ${newDrift} feet drift.`, {
-      dedupeMs: 1500,
-    });
+    // The map retunes live on every slider tick, but SPEECH waits until
+    // the drag settles -- announcing every intermediate position buries
+    // the final answer under a stream of half-slid values.
+    if (driftAnnounceTimer) clearTimeout(driftAnnounceTimer);
+    const count = tune.beaconCount;
+    driftAnnounceTimer = setTimeout(() => {
+      driftAnnounceTimer = null;
+      announce(`${count} beacons at ${newDrift} feet drift.`, { dedupeMs: 500 });
+    }, 600);
   }
 
   async function changeDepth(
@@ -663,7 +1024,7 @@
   async function downloadDepth(variant: DepthVariant): Promise<void> {
     if (depthDownloading) return;
     depthDownloading = variant;
-    const size = variant === "nano" ? "13" : "27";
+    const size = DEPTH_VARIANTS.find((v) => v.id === variant)?.mb ?? "?";
     announce(`Downloading the ${variant} depth model, ${size} megabytes.`, {
       interrupt: true,
     });
@@ -783,6 +1144,95 @@
       raw[1] + (footPos[1] - raw[1]) * t,
     ];
   }
+
+  // ------------------------------------------------------------------ //
+  // Steps fallback plumbing                                            //
+  // ------------------------------------------------------------------ //
+
+  function noteStepsSource(next: "gps" | "steps" | "none"): void {
+    if (next === stepsSource) return;
+    const prev = stepsSource;
+    stepsSource = next;
+    if (!running) return;
+    if (next === "steps") {
+      announce("GPS weak. Following your steps.", { dedupeMs: 10000 });
+    } else if (next === "gps" && prev !== "gps") {
+      announce("GPS restored.", { dedupeMs: 10000 });
+    } else if (next === "none" && prev === "steps") {
+      announce("GPS lost. Position may be stale.", { dedupeMs: 10000 });
+    }
+  }
+
+  /** Run one fusion step; returns a substituted on-route position when
+   *  the steps estimate should drive navigation this instant. */
+  function stepsFusionTick(nowMs: number): LonLat | null {
+    if (!stepsFallback || !trip || !routeCumFt.length) return null;
+    const r = fuseAlongRoute(stepsState, lastGpsProj, pedoTotalFt, nowMs);
+    stepsState = r.state;
+    noteStepsSource(r.source);
+    if (r.source === "steps" && r.alongFt != null) {
+      return pointAtAlongFt(trip.route.coords, routeCumFt, r.alongFt);
+    }
+    return null;
+  }
+
+  async function changeStepsFallback(on: boolean): Promise<void> {
+    if (stepsFallback === on) return;
+    if (on) {
+      const ok = await startPedometer();
+      if (!ok) {
+        announce("Could not start step tracking. Check Motion permission in Settings.", {
+          interrupt: true,
+        });
+        return;
+      }
+      pedoTotalFt = 0;
+      stepsState = initialStepsState();
+      pedoHandle = await watchPedometer((s) => {
+        pedoTotalFt = s.totalFt;
+      });
+      stepsFallback = true;
+      localStorage.setItem("pharos.stepsFallback", "1");
+      announce("Steps fallback on. Your walked distance fills GPS gaps.", {
+        dedupeMs: 1000,
+      });
+    } else {
+      stepsFallback = false;
+      localStorage.setItem("pharos.stepsFallback", "0");
+      await stopPedometer();
+      void pedoHandle?.remove();
+      pedoHandle = null;
+      stepsSource = "gps";
+      announce("Steps fallback off.", { dedupeMs: 1000 });
+    }
+  }
+
+  // Dropout ticker: when no fix arrives at all, nothing upstream runs —
+  // this drives the steps estimate through the same update() path.
+  $effect(() => {
+    if (running && stepsFallback) {
+      if (!stepsTicker) {
+        stepsTicker = setInterval(() => {
+          const nowMs = Date.now();
+          if (lastGpsProj && nowMs - lastGpsProj.atMs <= 3500) return;
+          const sub = stepsFusionTick(nowMs);
+          if (sub && heading) {
+            const hd = effectiveHeadingDeg(heading);
+            if (hd != null) update(sub, hd, true);
+          }
+        }, 1500);
+      }
+    } else if (stepsTicker) {
+      clearInterval(stepsTicker);
+      stepsTicker = null;
+    }
+    return () => {
+      if (stepsTicker) {
+        clearInterval(stepsTicker);
+        stepsTicker = null;
+      }
+    };
+  });
 
   // `update()` runs on every position AND heading fix so the audio pose
   // and on-screen direction stay smooth at ~30 Hz. The debounced
@@ -1203,6 +1653,7 @@
     if (running || !trip) return;
     error = null;
     try {
+      if (glassesMode) void connectGlasses();
       // 1. Permissions (must be from this user-gesture handler).
       await requestOrientationPermission();
 
@@ -1222,12 +1673,37 @@
         usingVpsPosition = chosen.vps;
         const p = chosen.fix;
         position = p;
-        if (heading) update(p.position, effectiveHeadingDeg(heading), true);
+        // Steps fallback: project this fix, feed the fusion, and let a
+        // steps estimate override a multipath jump (a confident fix that
+        // contradicts the walked distance). VPS fixes are cm-accurate and
+        // never overridden.
+        let navPos = p.position;
+        if (stepsFallback && !chosen.vps && trip && routeCumFt.length) {
+          const prior = lastProjAlongFt ?? beaconAlongFts[beaconIdx] ?? null;
+          const proj = projectPointOntoPolylineFt(
+            p.position, trip.route.coords, routeCumFt, prior,
+          );
+          lastGpsProj = {
+            alongFt: proj.distanceAlongRouteFt,
+            offRouteFt: proj.offRouteFt,
+            accuracyM: p.accuracyM ?? null,
+            atMs: Date.now(),
+          };
+          const sub = stepsFusionTick(Date.now());
+          if (sub) navPos = sub;
+        }
+        if (heading) {
+          const hd = effectiveHeadingDeg(heading);
+          if (hd != null) update(navPos, hd, true);
+        }
       });
       unsubHeading = handle.heading.subscribe((h) => {
         if (!h) return;
         heading = h;
-        if (position) update(position.position, effectiveHeadingDeg(h), false);
+        if (position) {
+          const hd = effectiveHeadingDeg(h);
+          if (hd != null) update(position.position, hd, false);
+        }
       });
 
       // 4. Optional VPS session (time-shares the camera with PathScout).
@@ -1240,6 +1716,7 @@
       await acquireWakeLock();
 
       running = true;
+      if (glassesMode) void startGlassesScanning();
       // Fold the crossings count into the start announcement. Plan.svelte
       // also speaks a "Route ready... N street crossings..." summary, but
       // that one races with this announcement and gets cancelled by the
@@ -1547,6 +2024,43 @@
         {/if}
       {/if}
 
+      {#if glassesAvail.supported}
+        <fieldset class="mode-switch">
+          <legend>
+            Meta glasses{#if glassesMode}&nbsp;({glassesStatus}){/if}
+          </legend>
+          <button type="button" class:selected={!glassesMode}
+                  aria-pressed={!glassesMode}
+                  onclick={() => void changeGlassesMode(false)}>Off</button>
+          <button type="button" class:selected={glassesMode}
+                  aria-pressed={glassesMode}
+                  onclick={() => void changeGlassesMode(true)}>On</button>
+        </fieldset>
+        {#if glassesMode}
+          <!-- One context-aware action: setup when unregistered, repair
+               when registered-but-stuck, nothing while streaming. -->
+          {#if glassesStatus !== "streaming"}
+            {#if glassesStatus === "needsRegistration" || glassesAvail.registered === false}
+              <button type="button" onclick={() => void finishGlassesSetup()}>
+                Set up glasses in Meta AI
+              </button>
+            {:else}
+              <button type="button" onclick={() => void reconnectGlasses()}>
+                Repair glasses connection (re-approve in Meta AI)
+              </button>
+            {/if}
+          {/if}
+          <p class="muted scout-note">
+            Camera and audio come from your glasses; scanning runs
+            continuously and only speaks when something changes. Precise
+            fix still works when you hold the phone out to look around --
+            pocketed, positioning falls back to GPS. LiDAR depth needs
+            the phone camera and is unavailable. Continuous audio mode is
+            recommended over Bluetooth.
+          </p>
+        {/if}
+      {/if}
+
       <fieldset class="mode-switch">
         <legend>Voice announcements</legend>
         <button type="button" class:selected={speechOn}
@@ -1609,16 +2123,15 @@
             {#if depthAvail.lidarCapable}
               <button type="button" class:selected={depthChoice === "lidar"}
                       aria-pressed={depthChoice === "lidar"}
+                      disabled={glassesMode}
                       onclick={() => void changeDepth("lidar")}>LiDAR</button>
             {/if}
-            <button type="button" class:selected={depthChoice === "nano"}
-                    aria-pressed={depthChoice === "nano"}
-                    disabled={!depthAvail.downloaded.nano}
-                    onclick={() => void changeDepth("nano")}>Nano</button>
-            <button type="button" class:selected={depthChoice === "small"}
-                    aria-pressed={depthChoice === "small"}
-                    disabled={!depthAvail.downloaded.small}
-                    onclick={() => void changeDepth("small")}>Small</button>
+            {#each DEPTH_VARIANTS as v (v.id)}
+              <button type="button" class:selected={depthChoice === v.id}
+                      aria-pressed={depthChoice === v.id}
+                      disabled={!depthAvail.downloaded[v.id]}
+                      onclick={() => void changeDepth(v.id)}>{v.label}</button>
+            {/each}
           </fieldset>
           {#if depthAvail.lidarCapable && depthChoice !== "off"}
             <p class="muted scout-note">
@@ -1627,21 +2140,36 @@
               LiDAR); the legend shows which source is live.
             </p>
           {/if}
-          {#if !depthAvail.downloaded.nano}
-            <button type="button" onclick={() => void downloadDepth("nano")}
-                    disabled={depthDownloading != null}>
-              {depthDownloading === "nano"
-                ? "Downloading nano depth model..."
-                : "Download depth model — nano (13 MB)"}
-            </button>
-          {/if}
-          {#if !depthAvail.downloaded.small}
-            <button type="button" onclick={() => void downloadDepth("small")}
-                    disabled={depthDownloading != null}>
-              {depthDownloading === "small"
-                ? "Downloading small depth model..."
-                : "Download depth model — small (27 MB)"}
-            </button>
+          {#each DEPTH_VARIANTS as v (v.id)}
+            {#if !depthAvail.downloaded[v.id]}
+              <button type="button" onclick={() => void downloadDepth(v.id)}
+                      disabled={depthDownloading != null}>
+                {depthDownloading === v.id
+                  ? `Downloading ${v.id} depth model...`
+                  : `Download depth model — ${v.id} (${v.mb} MB)`}
+              </button>
+            {/if}
+          {/each}
+        {/if}
+        {#if pedoAvailable}
+          <fieldset class="mode-switch">
+            <legend>
+              Steps fallback{#if stepsFallback && stepsSource === "steps"}&nbsp;(active){/if}
+            </legend>
+            <button type="button" class:selected={!stepsFallback}
+                    aria-pressed={!stepsFallback}
+                    onclick={() => void changeStepsFallback(false)}>Off</button>
+            <button type="button" class:selected={stepsFallback}
+                    aria-pressed={stepsFallback}
+                    onclick={() => void changeStepsFallback(true)}>On</button>
+          </fieldset>
+          {#if stepsFallback}
+            <p class="muted scout-note">
+              When GPS drops out or jumps — under scaffolding, between tall
+              buildings — your walked distance keeps you placed along the
+              route. Covers short gaps only; normal GPS resumes
+              automatically.
+            </p>
           {/if}
         {/if}
         {#if describeAvail.available}
