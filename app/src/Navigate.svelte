@@ -522,6 +522,12 @@
       if (s.state === "streaming" && prev !== "streaming") {
         resetGuidancePolicy();
       }
+      // Keep the availability snapshot live: the setup/repair button
+      // choice keys off .registered, and a mount-time probe goes stale
+      // the moment registration completes.
+      if (s.state !== prev) {
+        void safeGlassesAvailability().then((a) => { glassesAvail = a; });
+      }
       if (s.state !== prev) {
         const spoken: Partial<Record<GlassesState, string>> = {
           streaming: "Glasses connected and streaming.",
@@ -730,9 +736,31 @@
    *  result -- even successful registration never reconnected. Now:
    *  register -> re-probe -> announce -> auto-connect. */
   async function finishGlassesSetup(): Promise<void> {
+    // Re-registering UNDER a live session wrecks the stream; if we're
+    // already up, this button press is a misunderstanding, not a request.
+    if (glassesStatus === "streaming" || glassesStatus === "connected" ||
+        glassesStatus === "connecting") {
+      announce("Glasses are already set up and connected.", { interrupt: true });
+      return;
+    }
     announce("Opening Meta AI to register your glasses.", { interrupt: true });
     await startGlassesRegistration();
     await retryGlassesConnect("after registration");
+  }
+
+  /** Recovery paths must restart the scan pipeline (it's what starts the
+   *  stream), but startGlassesScanning no-ops while pathScoutActive is
+   *  stale-true from before the drop — stop cleanly first. */
+  async function restartGlassesScanning(): Promise<void> {
+    if (pathScoutActive) {
+      if (pathScoutLoopHandle) {
+        clearTimeout(pathScoutLoopHandle);
+        pathScoutLoopHandle = null;
+      }
+      await pathScoutStopCamera();
+      pathScoutActive = false;
+    }
+    await startGlassesScanning();
   }
 
   async function retryGlassesConnect(context: string): Promise<void> {
@@ -753,19 +781,30 @@
       return;
     }
     // Connected via a recovery path (setup return, visibility retry,
-    // reconnect button): the stream only starts once a scan consumer
-    // exists, so start scanning here too — otherwise the status sticks
+    // repair button): the stream only starts once a scan consumer
+    // exists, so (re)start scanning here — otherwise the status sticks
     // at "connected" and never reaches "streaming" until the user
     // toggles glasses mode off and on.
-    if (glassesMode && running) void startGlassesScanning();
+    if (glassesMode && running) void restartGlassesScanning();
   }
 
   /** Wedged-state recovery: tear down, clear this app's Meta AI
    *  registration, run the approval hand-off again, then connect. */
   async function reconnectGlasses(): Promise<void> {
-    announce("Reconnecting. Opening Meta AI to re-approve Pharos.", {
+    announce("Repairing the glasses connection. Opening Meta AI to re-approve Pharos.", {
       interrupt: true,
     });
+    // Stop the scan pipeline BEFORE tearing registration down — a live
+    // scan consumer under a re-registration leaves half the stack
+    // pointing at dead objects.
+    if (pathScoutActive) {
+      if (pathScoutLoopHandle) {
+        clearTimeout(pathScoutLoopHandle);
+        pathScoutLoopHandle = null;
+      }
+      await pathScoutStopCamera();
+      pathScoutActive = false;
+    }
     const rr = await reregisterGlasses();
     if (!rr.ok) {
       announce(rr.error ?? "Re-registration failed. Check the glasses are connected in Meta AI.", {
@@ -1814,15 +1853,18 @@
                   onclick={() => void changeGlassesMode(true)}>On</button>
         </fieldset>
         {#if glassesMode}
-          {#if glassesStatus === "needsRegistration" || glassesAvail.registered === false}
-            <button type="button" onclick={() => void finishGlassesSetup()}>
-              Set up glasses in Meta AI
-            </button>
-          {/if}
+          <!-- One context-aware action: setup when unregistered, repair
+               when registered-but-stuck, nothing while streaming. -->
           {#if glassesStatus !== "streaming"}
-            <button type="button" onclick={() => void reconnectGlasses()}>
-              Reconnect glasses (re-approve in Meta AI)
-            </button>
+            {#if glassesStatus === "needsRegistration" || glassesAvail.registered === false}
+              <button type="button" onclick={() => void finishGlassesSetup()}>
+                Set up glasses in Meta AI
+              </button>
+            {:else}
+              <button type="button" onclick={() => void reconnectGlasses()}>
+                Repair glasses connection (re-approve in Meta AI)
+              </button>
+            {/if}
           {/if}
           <p class="muted scout-note">
             Camera and audio come from your glasses; scanning runs
