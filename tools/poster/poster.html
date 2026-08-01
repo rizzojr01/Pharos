@@ -79,7 +79,7 @@
   tr:nth-child(odd) td:not(.rowhead) { background: #ececec; }
   td b { font-weight: 800; }
 
-  .refs { font-size: 15.5pt; line-height: 1.28; }
+  .refs { font-size: 14pt; line-height: 1.22; }
   .refs p { margin: 0.04in 0; }
   .refs b { font-weight: 800; }
   .features { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.22in; }
@@ -89,9 +89,10 @@
   }
   .tile .tcap { font-size: 15pt; line-height: 1.24; margin-top: 0.06in; }
   .tile .tcap b { font-weight: 800; }
-  .demo { display: flex; align-items: center; gap: 0.18in; margin-top: 0.07in; }
-  .demo img { width: 1.1in; height: 1.1in; }
-  .demo div { font-size: 16.5pt; font-weight: 700; line-height: 1.32; }
+  .demos { display: flex; gap: 0.25in; margin-top: 0.05in; }
+  .demo { display: flex; align-items: center; gap: 0.12in; flex: 1; }
+  .demo img { width: 0.95in; height: 0.95in; }
+  .demo div { font-size: 14.5pt; font-weight: 700; line-height: 1.3; }
 </style>
 </head>
 <body>
@@ -151,18 +152,22 @@
         <b>measured bend severity</b> of the returned geometry.</li>
         <li><b>Beacon placement:</b> Corner-first Douglas-Peucker-style
         splitting<sup class="ref">[5]</sup>: repeatedly beacon the point
-        deviating most from the current chords until worst drift &le;
-        5&thinsp;ft — sharpest corners first. Deterministic; no training
+        deviating most from the current chords until worst drift is within
+        budget — sharpest corners first — plus <b>mandatory safety
+        anchors</b> at sharp corners, OSM walkway forks, and street
+        crossings, kept at every density. Deterministic; no training
         data, GPS traces, or expert input.</li>
         <li><b>Expert reference:</b> 30 park route segments (15 Central Park,
         15 Prospect Park) with hand-placed waypoints from an experienced
         Soundscape-community beacon placer. Expert waypoints are the
         <b>measurement target only</b> — never algorithm input.</li>
         <li><b>Design &amp; statistics:</b> 2 &times; 2 within-segment —
-        route (shortest | smoothest) &times; count (drift-5 | match-expert-N).
-        Outcomes: nearest expert-waypoint-to-beacon distance (segment mean,
-        max), route lengths, counts. RM-ANOVAs, Holm-corrected paired
-        t-tests, Cohen's d<sub>z</sub>; segment as unit.</li>
+        route (shortest | smoothest) &times; density (drift-5 app default |
+        sparse-140, the budget whose mean count comes closest to the
+        expert's — never constrained to his per-segment N). Outcomes:
+        nearest expert-waypoint-to-beacon distance (segment mean, max),
+        route lengths, counts. RM-ANOVAs, Holm-corrected paired t-tests,
+        Cohen's d<sub>z</sub>; segment as unit.</li>
       </ul>
     </div>
 
@@ -198,14 +203,15 @@
     <div class="bar fig">Figure 1. Start + end only reproduces the expert's
     beacons (81st St &rarr; Reservoir)</div>
     <div>
-      <img class="fig map" src="map_81st_matchN.png"
-           alt="Smoothest route with match-N beacons overlapping expert waypoints">
-      <p class="figcap">Smoothest route, match-N placement (blue) vs the
-      expert's five waypoints (red). The bend-severity picker selects the
-      <b>bridle path the expert actually walked</b> (+3% distance, one fewer
-      hard corner).</p>
-      <p class="keyline">Beacon-for-beacon: 9&thinsp;ft mean / 18&thinsp;ft
-      max — in order, at the expert's exact count.</p>
+      <img class="fig map" src="map_81st_drift5.png"
+           alt="Smoothest route with default drift-5 beacons overlapping expert waypoints">
+      <p class="figcap">Smoothest route at the app's <b>default settings</b>
+      (drift-5, 32 beacons, blue) vs the expert's five waypoints (red). The
+      bend-severity picker selects the <b>bridle path the expert actually
+      walked</b> (+3% distance, one fewer hard corner).</p>
+      <p class="keyline">Every expert waypoint has a beacon within
+      17&thinsp;ft (mean 8&thinsp;ft) — no expert input, start + end
+      only.</p>
     </div>
 
     <div class="bar fig">Figure 2. Placement agreement &amp; beacon counts
@@ -218,8 +224,10 @@
       <p class="figcap">Top: per-segment mean nearest distance (expert waypoint
       &rarr; closest beacon), dots = segments. Bottom: counts — drift-5 places
       <b>24 &plusmn; 10</b> beacons vs the expert's <b>5 &plusmn; 1</b> by
-      design (continuous guidance vs decision points); match-N equalizes for
-      the 1:1 benchmark.</p>
+      design (continuous guidance vs decision points). The sparse condition
+      (140 ft budget) floors at <b>~10</b>: the mandatory safety anchors
+      (corners, forks, crossings) are never dropped, so exact count parity is
+      unreachable by design.</p>
     </div>
   </div>
 
@@ -230,27 +238,29 @@
       <table>
         <tr><th>Condition</th><th>Nearest, mean (ft)</th><th>Nearest, max (ft)</th></tr>
         <tr><td class="rowhead">drift-5 &times; shortest</td>
-            <td><b>165</b> (&plusmn;175)</td><td>432 (&plusmn;343)</td></tr>
+            <td><b>155</b> (&plusmn;177)</td><td>394 (&plusmn;346)</td></tr>
         <tr><td class="rowhead">drift-5 &times; smoothest</td>
-            <td><b>163</b> (&plusmn;185)</td><td>391 (&plusmn;366)</td></tr>
-        <tr><td class="rowhead">match-N &times; shortest</td>
-            <td>215 (&plusmn;167)</td><td>553 (&plusmn;323)</td></tr>
-        <tr><td class="rowhead">match-N &times; smoothest</td>
-            <td>210 (&plusmn;176)</td><td>509 (&plusmn;335)</td></tr>
+            <td><b>157</b> (&plusmn;186)</td><td>372 (&plusmn;367)</td></tr>
+        <tr><td class="rowhead">sparse-140 &times; shortest</td>
+            <td>170 (&plusmn;175)</td><td>440 (&plusmn;340)</td></tr>
+        <tr><td class="rowhead">sparse-140 &times; smoothest</td>
+            <td>182 (&plusmn;178)</td><td>448 (&plusmn;340)</td></tr>
       </table>
       <ul>
-        <li>Count mode matters: drift-5 beats match-N by ~<span class="stat">50 ft</span>
-        (RM-ANOVA F(3,87) = 7.69, <b>p = .00013</b>; Holm-corrected pairwise
-        d<sub>z</sub> = 0.49&ndash;1.05). <b>Route choice does not</b>
-        (p &ge; .75).</li>
+        <li>Placement density barely matters: the sparse budget (~10 beacons,
+        dominated by the mandatory corner/fork/crossing anchors) trails dense
+        drift-5 by only <span class="stat">15&ndash;24 ft</span> (overall
+        RM-ANOVA F(3,87) = 1.81, p = .15) — <b>the safety anchors alone sit
+        nearly as close to the expert's waypoints</b>. Route choice is n.s.</li>
         <li>Walking distance: Pharos shortest <span class="stat">2301 &plusmn; 891 ft</span>
         vs the expert's own path 2688 &plusmn; 1037 ft — <b>+387 ft (~17%)
         longer</b> (t(29) = 5.35, p &lt; .001, d<sub>z</sub> = 0.98);
         smoothest costs only <b>+2.1%</b> over shortest.</li>
         <li>On the <b>10/30 segments</b> where the router's path matches the
         expert's (off-route &le; 150 ft), nearest distance falls to
-        <span class="stat">63&ndash;67 ft</span> — about &frac23; of pooled
-        error is <i>which path</i>, not <i>where beacons go on it</i>.</li>
+        <span class="stat">32 &plusmn; 22 ft</span> at default settings —
+        most pooled error is <i>which path</i>, not <i>where beacons go on
+        it</i>.</li>
       </ul>
     </div>
 
@@ -258,8 +268,8 @@
     <div class="box">
       <ul>
         <li><b>Main finding:</b> With start and end alone, automated placement
-        approaches expert placement; agreement is near-exact (9 ft mean) when
-        the route itself matches.</li>
+        approaches expert placement: 32 &plusmn; 22 ft when the route
+        matches, at default settings, with no expert input.</li>
         <li><b>Route preference bounds everything:</b> The remaining gap is a
         routing cost-model problem, not a placement problem.</li>
         <li><b>Geometry beats tags:</b> Scoring returned route geometry
@@ -269,10 +279,9 @@
         geometric agreement is a proxy — not yet a user outcome.</li>
         <li><b>Next steps:</b> Pedestrian-preference cost models from more
         experts; navigation studies with blind travelers. Shipping now in
-        the Pharos iOS beta: on-device sidewalk/curb detection with metric
-        depth (LiDAR + monocular), spoken obstacle distances, Meta
-        smart-glasses camera/audio, and pedometer dead reckoning through
-        GPS-denied blocks.</li>
+        the beta: sidewalk/curb detection with metric depth (LiDAR +
+        monocular), spoken obstacle distances, Meta smart-glasses
+        camera/audio, pedometer dead reckoning.</li>
       </ul>
     </div>
 
@@ -294,15 +303,17 @@
       <p style="margin-top:0.1in"><b>Acknowledgements:</b> OpenStreetMap
       contributors; the Microsoft Soundscape open-source community.
       <b>Funding:</b> none declared. <b>Conflicts:</b> none declared.</p>
-      <div class="demo">
-        <img src="qr_demo.png" alt="QR code to interactive demo">
-        <div>Interactive comparison, full statistics &amp; open pipeline:<br>
-        arikanev.github.io/Pharos &middot; github.com/arikanev/Pharos</div>
-      </div>
-      <div class="demo">
-        <img src="qr_testflight.png" alt="QR code to the Pharos TestFlight beta">
-        <div><b>Try Pharos</b> &mdash; public TestFlight beta (iPhone):<br>
-        testflight.apple.com/join/CYPaUVfj</div>
+      <div class="demos">
+        <div class="demo">
+          <img src="qr_demo.png" alt="QR code to interactive demo">
+          <div>Interactive comparison &amp; open pipeline:<br>
+          arikanev.github.io/Pharos</div>
+        </div>
+        <div class="demo">
+          <img src="qr_testflight.png" alt="QR code to the Pharos TestFlight beta">
+          <div><b>Try Pharos</b> &mdash; TestFlight beta:<br>
+          testflight.apple.com/join/CYPaUVfj</div>
+        </div>
       </div>
     </div>
   </div>
