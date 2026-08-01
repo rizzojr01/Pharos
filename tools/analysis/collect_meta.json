@@ -1,0 +1,8 @@
+{
+  "driftRFt": 140,
+  "meanRussN": 5.13,
+  "meanCountAtR": 9.68,
+  "stepFt": 20,
+  "turnGain": 2,
+  "cornerThresholdDeg": 30
+}

@@ -29,6 +29,10 @@ from scipy import stats
 
 HERE = Path(__file__).parent
 FIGS = HERE / "figs"
+
+import json
+META = json.loads((HERE / "collect_meta.json").read_text())
+R = META["driftRFt"]  # count-matched (anchor-floor) drift, ft
 PATH_MATCH_FT = 150  # Russ off-route below this = same path walked
 
 # Dependent-variable families: {figure key: (title, y-label, {label: column})}
@@ -48,8 +52,8 @@ FAMILIES: dict[str, tuple[str, str, dict[str, str]]] = {
         {
             "d5 × short": "nn_mean_drift5_shortest",
             "d5 × smooth": "nn_mean_drift5_smoothest",
-            "N × short": "nn_mean_matchN_shortest",
-            "N × smooth": "nn_mean_matchN_smoothest",
+            f"d{R} × short": "nn_mean_driftR_shortest",
+            f"d{R} × smooth": "nn_mean_driftR_smoothest",
         },
     ),
     "nn_max": (
@@ -58,8 +62,8 @@ FAMILIES: dict[str, tuple[str, str, dict[str, str]]] = {
         {
             "d5 × short": "nn_max_drift5_shortest",
             "d5 × smooth": "nn_max_drift5_smoothest",
-            "N × short": "nn_max_matchN_shortest",
-            "N × smooth": "nn_max_matchN_smoothest",
+            f"d{R} × short": "nn_max_driftR_shortest",
+            f"d{R} × smooth": "nn_max_driftR_smoothest",
         },
     ),
     "beacon_count": (
@@ -69,6 +73,8 @@ FAMILIES: dict[str, tuple[str, str, dict[str, str]]] = {
             "Russ": "russ_n",
             "d5 × short": "count_drift5_shortest",
             "d5 × smooth": "count_drift5_smoothest",
+            f"d{R} × short": "count_driftR_shortest",
+            f"d{R} × smooth": "count_driftR_smoothest",
         },
     ),
 }
@@ -223,8 +229,8 @@ def main() -> None:
     nn_cols = {
         "drift5 × shortest": "nn_mean_drift5_shortest",
         "drift5 × smoothest": "nn_mean_drift5_smoothest",
-        "matchN × shortest": "nn_mean_matchN_shortest",
-        "matchN × smoothest": "nn_mean_matchN_smoothest",
+        f"drift{R} × shortest": "nn_mean_driftR_shortest",
+        f"drift{R} × smoothest": "nn_mean_driftR_smoothest",
     }
     for k, c in nn_cols.items():
         cmax = c.replace("nn_mean", "nn_max")
@@ -243,11 +249,18 @@ def main() -> None:
     out.append(f"| Russ (hand-placed) | {msd(df['russ_n'])} |")
     out.append(f"| Pharos drift-5, shortest | {msd(df['count_drift5_shortest'])} |")
     out.append(f"| Pharos drift-5, smoothest | {msd(df['count_drift5_smoothest'])} |")
+    out.append(f"| Pharos drift-{R}, shortest | {msd(df['count_driftR_shortest'])} |")
+    out.append(f"| Pharos drift-{R}, smoothest | {msd(df['count_driftR_smoothest'])} |")
     t, p = stats.ttest_rel(df["count_drift5_shortest"], df["russ_n"])
     out.append("")
     out.append(f"Pharos drift-5 (shortest) vs Russ N: t(29) = {t:.2f}, p = {p:.2g} — the")
-    out.append("app intentionally places far more beacons (audio guidance every ~100 ft),")
-    out.append("Russ marks decision points only. Match-N mode equalizes counts by design.")
+    out.append("app intentionally places far more beacons (continuous guidance),")
+    out.append("Russ marks decision points only. The sparse condition uses the drift")
+    out.append(f"budget ({R} ft) whose mean count comes closest to Russ's: placement")
+    out.append("there is dominated by the app's MANDATORY safety anchors (corners,")
+    out.append(f"walkway forks, crossings), which floor the count at ~{META['meanCountAtR']}")
+    out.append(f"vs Russ's {META['meanRussN']} — the app refuses to drop safety beacons")
+    out.append("even at maximum sparsity, so exact count parity is unreachable by design.")
 
     # --------------------------------------------------- path-match split
     matched = df[df["russ_offroute_shortest_ft"] <= PATH_MATCH_FT]
