@@ -24,8 +24,8 @@
   }
   .logo { flex: 0 0 auto; }
   .logo img { display: block; }
-  .logo.left img  { height: 2.5in; }
-  .logo.right img { height: 2.3in; }
+  .logo.left img  { height: 3.0in; }
+  .logo.right img { height: 2.8in; }
   .titleblock { flex: 1; text-align: center; }
   h1 {
     font-size: 60pt; line-height: 1.08; font-weight: 800;
@@ -41,12 +41,14 @@
     overflow: hidden; min-height: 0;
     display: grid; grid-template-columns: 1fr 1.04fr 1fr; gap: 0.45in;
   }
-  .col { display: flex; flex-direction: column; gap: 0.34in; }
+  .col { display: flex; flex-direction: column; }
+  .col > * + * { margin-top: 0.3in; }
+  .col > .bar + * { margin-top: 0; }
 
   .bar {
     background: #0d1117; color: #fff; font-weight: 800;
     text-transform: uppercase; font-size: 42pt; letter-spacing: 0.5pt;
-    padding: 0.13in 0.28in; border-radius: 0.05in;
+    padding: 0.13in 0.28in; border-radius: 0.05in 0.05in 0 0;
   }
   .bar.fig { font-size: 30.5pt; line-height: 1.22; padding: 0.15in 0.26in; }
   .box {
@@ -90,10 +92,10 @@
   .refs b { font-weight: 800; }
   .features { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.22in; }
   .tile img {
-    width: 100%; height: 2.45in; object-fit: cover; object-position: 50% 26%;
+    width: 100%; height: 2.15in; object-fit: cover; object-position: 50% 26%;
     border: 0.022in solid #0d1117; display: block;
   }
-  .tile .tcap { font-size: 15pt; line-height: 1.24; margin-top: 0.06in; }
+  .tile .tcap { font-size: 13.5pt; line-height: 1.22; margin-top: 0.05in; }
   .tile .tcap b { font-weight: 800; }
   .demos { display: flex; gap: 0.25in; margin-top: 0.05in; }
   .demo { display: flex; align-items: center; gap: 0.12in; flex: 1; }
@@ -106,8 +108,8 @@
 <header>
   <div class="logo left"><img src="logo_rizzolabs.png" alt="RizzoLabs"></div>
   <div class="titleblock">
-    <h1>Pharos: Automated Audio-Beacon Placement Reproduces Expert
-    Waypoints for Non-Visual Pedestrian Navigation</h1>
+    <h1>Pharos: Automated Audio-Beacon Placement Reproduces<br>
+    Expert Waypoints for Non-Visual Pedestrian Navigation</h1>
     <div class="authors">Ari Kanevsky<sup>1</sup>, Giles
     Hamilton-Fletcher<sup>2</sup>, Zipei Zhao<sup>3</sup>, Nikhil
     Ballem<sup>5</sup>, Tianshu Shi<sup>3</sup>, Yan Li<sup>3</sup>,
@@ -129,19 +131,21 @@
     <div class="box">
       <ul>
         <li><b>Clinical area:</b> People with blindness or low vision face
-        substantial challenges wayfinding through open outdoor spaces such as
-        parks, where tactile and traffic cues are sparse.<sup class="ref">[1]</sup></li>
+        substantial challenges navigating through open outdoor spaces such as
+        parks, where non-visual orientation and wayfinding cues are
+        sparse.<sup class="ref">[1]</sup></li>
         <li><b>Technical area:</b> Spatialized <b>audio beacons</b> — virtual
         sound sources a traveler walks toward — are an established non-visual
         guidance primitive,<sup class="ref">[2]</sup> popularized by Microsoft
-        Soundscape and continued by its open-source community after the app's
-        2023 retirement.<sup class="ref">[3]</sup></li>
+        Soundscape and continued by its open-source community version after
+        the app's 2023 retirement.<sup class="ref">[3]</sup></li>
         <li><b>Gap:</b> Beacon placement is expert manual work: too few beacons
         and travelers drift off the path at bends; too many and the soundscape
         becomes noise. No validated automated placement method exists.</li>
-        <li><b>Why placement matters:</b> Urban GPS and compass error
-        routinely exceed a park path's width; exactly-marked corners are what
-        keep a traveler on the walkable surface between fixes.</li>
+        <li><b>Why placement matters:</b> Cane technique and snap-to-route
+        already keep a traveler on the path; what beacons must supply is
+        <b>orientation at decision points</b> — upcoming turns, forks, and
+        crossings, marked exactly where the choice happens.</li>
         <li><b>Objective:</b> Test whether a deterministic algorithm given
         <b>only a start and an end point</b> reproduces the routes and beacon
         placements of an experienced Soundscape-community expert.</li>
@@ -177,15 +181,14 @@
       </ul>
     </div>
 
-    <div class="bar fig">Additional Pharos features (iOS app)</div>
+    <div class="bar fig">Figure 3. The Pharos iOS app</div>
     <div class="box grow">
       <div class="features">
         <div class="tile">
           <img src="feature_nl.png" style="object-position: 50% 34%"
                alt="Natural-language trip planning UI">
-          <p class="tcap"><b>Speak your route:</b> an LLM turns "zoo, past
-          Wollman Rink, to the Pond" into geocoded waypoints, read back
-          before planning.</p>
+          <p class="tcap"><b>Speak your route:</b> an LLM turns natural language
+          into geocoded waypoints, read back before planning.</p>
         </div>
         <div class="tile">
           <img src="feature_trip.png" style="object-position: 50% 24%"
@@ -196,9 +199,8 @@
         <div class="tile">
           <img src="feature_openpath.png" style="object-position: 50% 60%"
                alt="OpenPath on-device segmentation preview">
-          <p class="tcap"><b>OpenPath:</b> 8 ms on-device sidewalk/curb
-          segmentation fused with LiDAR/NN metric depth; on-device VLM
-          scene descriptions; ARCore VPS precise fixes.</p>
+          <p class="tcap"><b>OpenPath:</b> 8 ms sidewalk/curb segmentation
+          fused with LiDAR/NN depth; on-device scene descriptions.</p>
         </div>
       </div>
     </div>
@@ -206,8 +208,8 @@
 
   <!-- ============================== column 2 -->
   <div class="col">
-    <div class="bar fig">Figure 1. Start + end only — on-path beacon
-    chords &amp; expert-matched count</div>
+    <div class="bar fig">Figure 1. Examples — on-path beacon chords
+    &amp; expert-matched count (start + end input only)</div>
     <div>
       <div class="figrow">
         <div>
@@ -228,13 +230,10 @@
           his path — count matched naturally, never constrained.</p>
         </div>
       </div>
-      <p class="keyline">No expert input, start + end only — beacon
-      chords stay on the walkable path where the expert's cut corners,
-      and sparse mode lands on his exact count.</p>
     </div>
 
-    <div class="bar fig">Figure 2. Placement agreement &amp; beacon counts
-    (30 segments)</div>
+    <div class="bar fig">Figure 2. Placement agreement &amp; beacon
+    counts, 30 segments (start + end input only)</div>
     <div>
       <img class="fig sm" src="../analysis/figs/nn_mean.png"
            alt="Nearest-distance bar-dot plot by condition">
@@ -243,9 +242,11 @@
       <p class="figcap">Top: per-segment mean nearest distance (expert waypoint
       &rarr; closest beacon), dots = segments. Bottom: counts — drift-5 places
       <b>24 &plusmn; 10</b> beacons vs the expert's <b>5 &plusmn; 1</b> by
-      design (continuous guidance vs decision points). The sparse condition
-      (140 ft budget) floors at <b>~10</b>: the mandatory safety anchors
-      (corners, forks, crossings) are never dropped, so exact count parity is
+      design (continuous guidance vs decision points). High outlier dots are
+      segments where the expert and the router took <b>different routes</b>
+      (e.g., opposite sides of a waterbody) — error there reflects route
+      choice, not placement. The sparse condition floors at <b>~10</b>:
+      mandatory safety anchors are never dropped, so exact count parity is
       unreachable by design.</p>
     </div>
   </div>
@@ -266,11 +267,13 @@
             <td>182 (&plusmn;178)</td><td>448 (&plusmn;340)</td></tr>
       </table>
       <ul>
-        <li>Placement density barely matters: the sparse budget (~10 beacons,
-        dominated by the mandatory corner/fork/crossing anchors) trails dense
-        drift-5 by only <span class="stat">15&ndash;24 ft</span> (overall
-        RM-ANOVA F(3,87) = 1.81, p = .15) — <b>the safety anchors alone sit
-        nearly as close to the expert's waypoints</b>. Route choice is n.s.</li>
+        <li><b>Density check:</b> nearest-distance trivially favors dense
+        placement (more beacons land near everything), so drift-5 agreement
+        alone could be a density artifact. It isn't: the sparse budget (~10
+        beacons, dominated by mandatory corner/fork/crossing anchors) trails
+        dense by only <span class="stat">15&ndash;24 ft</span> (RM-ANOVA
+        F(3,87) = 1.81, p = .15) — <b>the safety anchors themselves sit
+        where the expert put waypoints</b>. Route choice is n.s.</li>
         <li>Walking distance: Pharos shortest <span class="stat">2301 &plusmn; 891 ft</span>
         vs the expert's own path 2688 &plusmn; 1037 ft — <b>+387 ft (~17%)
         longer</b> (t(29) = 5.35, p &lt; .001, d<sub>z</sub> = 0.98);
@@ -307,7 +310,7 @@
     <div class="bar">References &amp; Acknowledgements</div>
     <div class="box grow refs">
       <p>[1] Wiener WR, Welsh RL, Blasch BB, eds. <i>Foundations of Orientation
-      and Mobility.</i> 3rd ed. American Foundation for the Blind Press; 2010.</p>
+      and Mobility.</i> AFB Press; 2010.</p>
       <p>[2] Loomis JM, Golledge RG, Klatzky RL. Navigation system for the
       blind: Auditory display modes and guidance. <i>Presence.</i>
       1998;7(2):193&ndash;203.</p>
