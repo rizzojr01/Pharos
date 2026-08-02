@@ -12,7 +12,7 @@
   * { box-sizing: border-box; margin: 0; }
   html, body { width: 40in; height: 30in; }
   body {
-    font: 24.5pt/1.3 "Helvetica Neue", Arial, -apple-system, sans-serif;
+    font: 23pt/1.28 "Helvetica Neue", Arial, -apple-system, sans-serif;
     color: #000; background: #fff; display: flex; flex-direction: column;
     padding: 0.35in 0.5in 0.45in;
   }
@@ -52,12 +52,12 @@
   }
   .bar.fig { font-size: 30.5pt; line-height: 1.22; padding: 0.15in 0.26in; }
   .box {
-    border: 0.028in solid #0d1117; padding: 0.26in 0.3in; background: #fff;
+    border: 0.028in solid #0d1117; padding: 0.2in 0.26in; background: #fff;
   }
   .box.grow { flex: 1; }
 
   ul { padding-left: 0.42in; }
-  li { margin: 0.11in 0; }
+  li { margin: 0.085in 0; }
   li b, p b { font-weight: 800; }
   sup.ref { font-size: 15pt; font-weight: 700; }
   .stat { font-weight: 800; }
@@ -87,19 +87,22 @@
   tr:nth-child(odd) td:not(.rowhead) { background: #ececec; }
   td b { font-weight: 800; }
 
-  .refs { font-size: 14pt; line-height: 1.22; }
+  .refs { font-size: 12.5pt; line-height: 1.18; }
   .refs p { margin: 0.04in 0; }
   .refs b { font-weight: 800; }
   .features { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.22in; }
   .tile img {
-    width: 100%; height: 2.15in; object-fit: cover; object-position: 50% 26%;
+    width: 100%; height: 1.35in; object-fit: cover; object-position: 50% 26%;
     border: 0.022in solid #0d1117; display: block;
   }
   .tile .tcap { font-size: 13.5pt; line-height: 1.22; margin-top: 0.05in; }
+  .featuretext { font-size: 16pt; line-height: 1.24; }
+  .featuretext li { margin: 0.055in 0; }
+  .featuretext ul { padding-left: 0.32in; }
   .tile .tcap b { font-weight: 800; }
   .demos { display: flex; gap: 0.25in; margin-top: 0.05in; }
   .demo { display: flex; align-items: center; gap: 0.12in; flex: 1; }
-  .demo img { width: 0.95in; height: 0.95in; }
+  .demo img { width: 0.85in; height: 0.85in; }
   .demo div { font-size: 14.5pt; font-weight: 700; line-height: 1.3; }
 </style>
 </head>
@@ -181,28 +184,27 @@
       </ul>
     </div>
 
-    <div class="bar fig">Figure 3. The Pharos iOS app</div>
-    <div class="box grow">
-      <div class="features">
-        <div class="tile">
-          <img src="feature_nl.png" style="object-position: 50% 34%"
-               alt="Natural-language trip planning UI">
-          <p class="tcap"><b>Speak your route:</b> an LLM turns natural language
-          into geocoded waypoints, read back before planning.</p>
-        </div>
-        <div class="tile">
-          <img src="feature_trip.png" style="object-position: 50% 24%"
-               alt="Planned trip with automatically placed beacons">
-          <p class="tcap"><b>The parsed trip, planned:</b> 19 corner-first
-          beacons, Central Park Zoo &rarr; the Pond.</p>
-        </div>
-        <div class="tile">
-          <img src="feature_openpath.png" style="object-position: 50% 60%"
-               alt="OpenPath on-device segmentation preview">
-          <p class="tcap"><b>OpenPath:</b> 8 ms sidewalk/curb segmentation
-          fused with LiDAR/NN depth; on-device scene descriptions.</p>
-        </div>
-      </div>
+    <div class="bar">The Pharos iOS App</div>
+    <div class="box grow featuretext">
+      <ul>
+        <li><b>Plan by voice</b> (Fig. 3 left): an LLM turns "zoo to the
+        Pond, past Wollman Rink" into geocoded waypoints, read back for
+        confirmation; loops and landmark stops work.</li>
+        <li><b>Navigate by ear</b> (Fig. 3 center): spatialized beacons pan
+        toward the next waypoint; live density slider; crossings get
+        distinct beacons plus an advance spoken warning.</li>
+        <li><b>See the path</b> (Fig. 3 right): OpenPath 8 ms sidewalk/curb
+        segmentation + LiDAR/metric depth &rarr; "object ahead, about 12
+        feet"; speaks only when something changes.</li>
+        <li><b>Describe the scene:</b> on-device VLMs give hazard-first
+        left/ahead/right descriptions — by button, or volume-press with
+        the phone pocketed.</li>
+        <li><b>Wear it:</b> Meta smart-glasses stream their camera to the
+        phone and speak through their speakers.</li>
+        <li><b>Stay found:</b> ARCore VPS precise fixes; pedometer dead
+        reckoning with per-walker stride calibration bridges GPS-denied
+        blocks; trips run offline once planned.</li>
+      </ul>
     </div>
   </div>
 
@@ -296,17 +298,36 @@
         matches, at default settings, with no expert input.</li>
         <li><b>Route preference bounds everything:</b> The remaining gap is a
         routing cost-model problem, not a placement problem.</li>
-        <li><b>Geometry beats tags:</b> Scoring returned route geometry
-        client-side (bend severity) recovers expert-preferred paths that no
-        OSRM cost profile can express.</li>
+        <li><b>Geometry beats tags:</b> scoring route geometry client-side
+        (bend severity) recovers expert-preferred paths no OSRM cost
+        profile can express.</li>
         <li><b>Limitations:</b> Single expert; two parks in one city;
         geometric agreement is a proxy — not yet a user outcome.</li>
         <li><b>Next steps:</b> Pedestrian-preference cost models from more
-        experts; navigation studies with blind travelers. Shipping now in
-        the beta: sidewalk/curb detection with metric depth (LiDAR +
-        monocular), spoken obstacle distances, Meta smart-glasses
-        camera/audio, pedometer dead reckoning.</li>
+        experts; navigation studies with blind travelers using the shipping
+        beta (see The Pharos iOS App).</li>
       </ul>
+    </div>
+
+    <div class="bar fig">Figure 3. The Pharos iOS app</div>
+    <div class="box">
+      <div class="features">
+        <div class="tile">
+          <img src="feature_nl.png" style="object-position: 50% 34%"
+               alt="Natural-language trip planning UI">
+          <p class="tcap"><b>Voice trip planning</b></p>
+        </div>
+        <div class="tile">
+          <img src="feature_trip.png" style="object-position: 50% 24%"
+               alt="Planned trip with automatically placed beacons">
+          <p class="tcap"><b>Corner-first beacons</b></p>
+        </div>
+        <div class="tile">
+          <img src="feature_openpath.png" style="object-position: 50% 60%"
+               alt="OpenPath on-device segmentation preview">
+          <p class="tcap"><b>OpenPath + depth</b></p>
+        </div>
+      </div>
     </div>
 
     <div class="bar">References &amp; Acknowledgements</div>
