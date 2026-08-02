@@ -267,13 +267,15 @@
             <td>182 (&plusmn;178)</td><td>448 (&plusmn;340)</td></tr>
       </table>
       <ul>
-        <li><b>Density check:</b> nearest-distance trivially favors dense
-        placement (more beacons land near everything), so drift-5 agreement
-        alone could be a density artifact. It isn't: the sparse budget (~10
-        beacons, dominated by mandatory corner/fork/crossing anchors) trails
-        dense by only <span class="stat">15&ndash;24 ft</span> (RM-ANOVA
-        F(3,87) = 1.81, p = .15) — <b>the safety anchors themselves sit
-        where the expert put waypoints</b>. Route choice is n.s.</li>
+        <li><b>Two densities, two roles:</b> drift-5 is <b>the app as
+        shipped</b>; sparse-140 is <b>the control</b> — the budget whose
+        beacon count comes closest to the expert's (~10 vs his ~5; safety
+        anchors are never dropped, so it floors there). Nearest-distance
+        trivially favors dense sets, so drift-5 agreement alone could be a
+        density artifact. The control rules that out: sparse trails dense by
+        only <span class="stat">15&ndash;24 ft</span> (RM-ANOVA F(3,87) =
+        1.81, p = .15) — <b>agreement comes from where beacons go, not how
+        many there are</b>. Route choice is n.s.</li>
         <li>Walking distance: Pharos shortest <span class="stat">2301 &plusmn; 891 ft</span>
         vs the expert's own path 2688 &plusmn; 1037 ft — <b>+387 ft (~17%)
         longer</b> (t(29) = 5.35, p &lt; .001, d<sub>z</sub> = 0.98);
