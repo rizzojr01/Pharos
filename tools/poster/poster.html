@@ -90,15 +90,13 @@
   .refs { font-size: 15pt; line-height: 1.26; }
   .refs p { margin: 0.04in 0; }
   .refs b { font-weight: 800; }
-  .features { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.22in; }
+  .features { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 0.22in; }
   .tile img {
-    width: 100%; height: 1.6in; object-fit: cover; object-position: 50% 26%;
+    width: 100%; height: 2.1in; object-fit: cover; object-position: 50% 26%;
     border: 0.022in solid #0d1117; display: block;
   }
-  .tile .tcap { font-size: 13.5pt; line-height: 1.22; margin-top: 0.05in; }
-  .featuretext { font-size: 16pt; line-height: 1.24; }
-  .featuretext li { margin: 0.055in 0; }
-  .featuretext ul { padding-left: 0.32in; }
+  .tile .tcap { font-size: 17pt; line-height: 1.22; margin-top: 0.06in; }
+  .featuretext li { margin: 0.05in 0; }
   .tile .tcap b { font-weight: 800; }
   .demos { display: flex; gap: 0.25in; margin-top: 0.05in; }
   .demo { display: flex; align-items: center; gap: 0.12in; flex: 1; }
@@ -117,8 +115,9 @@
     Hamilton-Fletcher<sup>2</sup>, Zipei Zhao<sup>3</sup>, Nikhil
     Ballem<sup>5</sup>, Tianshu Shi<sup>3</sup>, Yan Li<sup>3</sup>,
     Russ Myer<sup>4</sup>, Sheldon Jackson Jr<sup>5</sup>, Ligao
-    Ruan<sup>3</sup>, John-Ross Rizzo<sup>2,6</sup></div>
-    <div class="affil"><sup>1</sup>Independent researcher;
+    Ruan<sup>3</sup>, Todd Hudson<sup>2</sup>, John-Ross
+    Rizzo<sup>2,6</sup></div>
+    <div class="affil"><sup>1</sup>NYU Langone Health;
     <sup>2</sup>NYU Rehabilitation Medicine; <sup>3</sup>New York University;
     <sup>4</sup>Microsoft Soundscape community; <sup>5</sup>Independent;
     <sup>6</sup>NYU Neurology; NYU Tandon Engineering &middot;
@@ -187,23 +186,22 @@
     <div class="bar">The Pharos iOS App</div>
     <div class="box grow featuretext">
       <ul>
-        <li><b>Plan by voice</b> (Fig. 3 left): an LLM turns "zoo to the
-        Pond, past Wollman Rink" into geocoded waypoints, read back for
-        confirmation; loops and landmark stops work.</li>
-        <li><b>Navigate by ear</b> (Fig. 3 center): spatialized beacons pan
-        toward the next waypoint; live density slider; crossings get
-        distinct beacons plus an advance spoken warning.</li>
-        <li><b>See the path</b> (Fig. 3 right): OpenPath 8 ms sidewalk/curb
-        segmentation + LiDAR/metric depth &rarr; "object ahead, about 12
-        feet"; speaks only when something changes.</li>
-        <li><b>Describe the scene:</b> on-device VLMs give hazard-first
-        left/ahead/right descriptions — by button, or volume-press with
-        the phone pocketed.</li>
-        <li><b>Wear it:</b> Meta smart-glasses stream their camera to the
-        phone and speak through their speakers.</li>
-        <li><b>Stay found:</b> ARCore VPS precise fixes; pedometer dead
-        reckoning with per-walker stride calibration bridges GPS-denied
-        blocks; trips run offline once planned.</li>
+        <li><b>Plan by voice</b> (Fig. 3 left): an LLM turns "zoo to
+        the Pond" into geocoded waypoints, read back before
+        planning.</li>
+        <li><b>Navigate by ear</b> (Fig. 3 center): spatialized beacons
+        pan toward the next waypoint; crossings get distinct beacons
+        and an advance warning.</li>
+        <li><b>See the path</b> (Fig. 3 right): 8 ms segmentation +
+        LiDAR/metric depth — "object ahead, about 12 feet"; speaks
+        only on change.</li>
+        <li><b>Describe the scene:</b> on-device VLMs, hazard-first
+        left/ahead/right — by button or volume-press, phone
+        pocketed.</li>
+        <li><b>Wear it:</b> Meta smart-glasses supply camera and
+        audio.</li>
+        <li><b>Stay found:</b> ARCore VPS; stride-calibrated dead
+        reckoning; offline trips.</li>
       </ul>
     </div>
   </div>
