@@ -152,91 +152,91 @@
 <p>Pharos routes come from start/end only. <code>Sheldon's path</code> is the suggested route reconstructed through the expert's waypoints — a <strong>reference measurement of what they proposed</strong>, not a Pharos routing mode (their waypoints are never input to our algorithm).</p>
 <table>
 <tr><th>route</th><th>mean ± SD</th></tr>
-<tr><td>Pharos shortest</td><td>1569 ± 935</td></tr>
-<tr><td>Pharos smoothest</td><td>1577 ± 934</td></tr>
-<tr><td>Sheldon's path (reference)</td><td>1588 ± 935</td></tr>
+<tr><td>Pharos shortest</td><td>1561 ± 939</td></tr>
+<tr><td>Pharos smoothest</td><td>1568 ± 939</td></tr>
+<tr><td>Sheldon's path (reference)</td><td>1575 ± 940</td></tr>
 </table>
-<p>RM-ANOVA: F(2, 42) = 4.32, p = 0.02</p>
+<p>RM-ANOVA: F(2, 42) = 5.64, p = 0.0067</p>
 <table>
 <tr><th>comparison</th><th>mean Δ (ft)</th><th>t(21)</th><th>p</th><th>p (Holm)</th><th>Cohen's dz</th></tr>
-<tr><td>Pharos shortest − Pharos smoothest</td><td>-7</td><td>-1.72</td><td>0.1</td><td>0.2</td><td>-0.37</td></tr>
-<tr><td>Pharos shortest − Sheldon's path (reference)</td><td>-19</td><td>-2.54</td><td>0.019</td><td>0.057</td><td>-0.54</td></tr>
-<tr><td>Pharos smoothest − Sheldon's path (reference)</td><td>-11</td><td>-1.59</td><td>0.13</td><td>0.2</td><td>-0.34</td></tr>
+<tr><td>Pharos shortest − Pharos smoothest</td><td>-7</td><td>-1.53</td><td>0.14</td><td>0.22</td><td>-0.33</td></tr>
+<tr><td>Pharos shortest − Sheldon's path (reference)</td><td>-13</td><td>-3.80</td><td>0.001</td><td>0.0031 <strong>*</strong></td><td>-0.81</td></tr>
+<tr><td>Pharos smoothest − Sheldon's path (reference)</td><td>-7</td><td>-1.67</td><td>0.11</td><td>0.22</td><td>-0.36</td></tr>
 </table>
 <h2>Nearest distance, Sheldon waypoints → Pharos beacons (ft)</h2>
 <table>
 <tr><th>condition</th><th>per-segment mean ± SD</th><th>per-segment max ± SD</th></tr>
-<tr><td>drift5 × shortest</td><td>13 ± 8</td><td>42 ± 38</td></tr>
-<tr><td>drift5 × smoothest</td><td>24 ± 38</td><td>68 ± 110</td></tr>
-<tr><td>drift115 × shortest</td><td>27 ± 23</td><td>94 ± 87</td></tr>
-<tr><td>drift115 × smoothest</td><td>45 ± 46</td><td>148 ± 131</td></tr>
+<tr><td>drift5 × shortest</td><td>12 ± 7</td><td>36 ± 29</td></tr>
+<tr><td>drift5 × smoothest</td><td>21 ± 36</td><td>58 ± 103</td></tr>
+<tr><td>drift115 × shortest</td><td>26 ± 23</td><td>90 ± 86</td></tr>
+<tr><td>drift115 × smoothest</td><td>42 ± 45</td><td>140 ± 130</td></tr>
 </table>
-<p>RM-ANOVA (per-segment means): F(3, 63) = 6.18, p = 0.00095</p>
+<p>RM-ANOVA (per-segment means): F(3, 63) = 5.69, p = 0.0016</p>
 <table>
 <tr><th>comparison</th><th>mean Δ (ft)</th><th>t(21)</th><th>p</th><th>p (Holm)</th><th>Cohen's dz</th></tr>
-<tr><td>drift5 × shortest − drift5 × smoothest</td><td>-11</td><td>-1.47</td><td>0.16</td><td>0.31</td><td>-0.31</td></tr>
-<tr><td>drift5 × shortest − drift115 × shortest</td><td>-13</td><td>-3.11</td><td>0.0053</td><td>0.021 <strong>*</strong></td><td>-0.66</td></tr>
-<tr><td>drift5 × shortest − drift115 × smoothest</td><td>-32</td><td>-3.55</td><td>0.0019</td><td>0.0096 <strong>*</strong></td><td>-0.76</td></tr>
-<tr><td>drift5 × smoothest − drift115 × shortest</td><td>-2</td><td>-0.26</td><td>0.79</td><td>0.79</td><td>-0.06</td></tr>
-<tr><td>drift5 × smoothest − drift115 × smoothest</td><td>-21</td><td>-3.69</td><td>0.0014</td><td>0.0082 <strong>*</strong></td><td>-0.79</td></tr>
-<tr><td>drift115 × shortest − drift115 × smoothest</td><td>-19</td><td>-2.17</td><td>0.041</td><td>0.12</td><td>-0.46</td></tr>
+<tr><td>drift5 × shortest − drift5 × smoothest</td><td>-9</td><td>-1.21</td><td>0.24</td><td>0.48</td><td>-0.26</td></tr>
+<tr><td>drift5 × shortest − drift115 × shortest</td><td>-13</td><td>-3.11</td><td>0.0052</td><td>0.021 <strong>*</strong></td><td>-0.66</td></tr>
+<tr><td>drift5 × shortest − drift115 × smoothest</td><td>-30</td><td>-3.32</td><td>0.0033</td><td>0.016 <strong>*</strong></td><td>-0.71</td></tr>
+<tr><td>drift5 × smoothest − drift115 × shortest</td><td>-5</td><td>-0.53</td><td>0.6</td><td>0.6</td><td>-0.11</td></tr>
+<tr><td>drift5 × smoothest − drift115 × smoothest</td><td>-21</td><td>-3.74</td><td>0.0012</td><td>0.0072 <strong>*</strong></td><td>-0.80</td></tr>
+<tr><td>drift115 × shortest − drift115 × smoothest</td><td>-17</td><td>-1.95</td><td>0.065</td><td>0.2</td><td>-0.42</td></tr>
 </table>
 <h2>Beacon counts</h2>
 <table>
 <tr><th>method</th><th>mean ± SD</th></tr>
-<tr><td>Sheldon (hand-placed)</td><td>7 ± 2</td></tr>
+<tr><td>Sheldon (hand-placed)</td><td>6 ± 2</td></tr>
 <tr><td>Pharos drift-5, shortest</td><td>20 ± 8</td></tr>
 <tr><td>Pharos drift-5, smoothest</td><td>19 ± 7</td></tr>
 <tr><td>Pharos drift-115, shortest</td><td>8 ± 3</td></tr>
 <tr><td>Pharos drift-115, smoothest</td><td>7 ± 2</td></tr>
 </table>
-<p>Pharos drift-5 (shortest) vs Sheldon's N: t(21) = 8.96, p = 1.3e-08 — the app intentionally places far more beacons (continuous guidance); Sheldon marks decision points only. The sparse condition uses the drift budget (115 ft) whose mean count comes closest to the expert's: placement there is dominated by the app's MANDATORY safety anchors (corners, walkway forks, crossings), which floor the count at ~7.66 vs Sheldon's 6.59 — the app refuses to drop safety beacons even at maximum sparsity, so exact count parity is unreachable by design.</p>
+<p>Pharos drift-5 (shortest) vs Sheldon's N: t(21) = 9.13, p = 9.3e-09 — the app intentionally places far more beacons (continuous guidance); Sheldon marks decision points only. The sparse condition uses the drift budget (115 ft) whose mean count comes closest to the expert's: placement there is dominated by the app's MANDATORY safety anchors (corners, walkway forks, crossings), which floor the count at ~7.57 vs Sheldon's 6.5 — the app refuses to drop safety beacons even at maximum sparsity, so exact count parity is unreachable by design.</p>
 <h2>Sensitivity: path-matched segments only (off-route ≤ 150 ft)</h2>
 <p>22/22 segments where the shortest route follows the same path Sheldon walked. On the rest, nearest-distance is bounded by route choice, not placement quality.</p>
 <table>
 <tr><th>condition</th><th>matched mean ± SD</th><th>all-22 mean ± SD</th></tr>
-<tr><td>drift5 × shortest</td><td>13 ± 8</td><td>13 ± 8</td></tr>
-<tr><td>drift5 × smoothest</td><td>24 ± 38</td><td>24 ± 38</td></tr>
-<tr><td>drift115 × shortest</td><td>27 ± 23</td><td>27 ± 23</td></tr>
-<tr><td>drift115 × smoothest</td><td>45 ± 46</td><td>45 ± 46</td></tr>
+<tr><td>drift5 × shortest</td><td>12 ± 7</td><td>12 ± 7</td></tr>
+<tr><td>drift5 × smoothest</td><td>21 ± 36</td><td>21 ± 36</td></tr>
+<tr><td>drift115 × shortest</td><td>26 ± 23</td><td>26 ± 23</td></tr>
+<tr><td>drift115 × smoothest</td><td>42 ± 45</td><td>42 ± 45</td></tr>
 </table>
-<p>RM-ANOVA (matched only): F(3, 63) = 6.18, p = 0.00095</p>
+<p>RM-ANOVA (matched only): F(3, 63) = 5.69, p = 0.0016</p>
 <h2>Descriptive statistics and plots</h2>
 <p>Bars = mean, whiskers = ±1 SD, dots = individual segments.</p>
 <h3>Walking distance — Sheldon</h3>
 <img src="figs/sheldon_route_length.png" alt="Walking distance — Sheldon" style="max-width:100%">
 <table>
 <tr><th>condition</th><th>subset</th><th>n</th><th>mean</th><th>SD</th><th>median</th><th>min</th><th>max</th></tr>
-<tr><td>shortest</td><td>Central Park V2</td><td>22</td><td>1569</td><td>935</td><td>1293</td><td>375</td><td>3538</td></tr>
-<tr><td>smoothest</td><td>Central Park V2</td><td>22</td><td>1577</td><td>934</td><td>1293</td><td>375</td><td>3538</td></tr>
-<tr><td>Sheldon's path</td><td>Central Park V2</td><td>22</td><td>1588</td><td>935</td><td>1339</td><td>375</td><td>3538</td></tr>
+<tr><td>shortest</td><td>Central Park V2</td><td>22</td><td>1561</td><td>939</td><td>1293</td><td>375</td><td>3538</td></tr>
+<tr><td>smoothest</td><td>Central Park V2</td><td>22</td><td>1568</td><td>939</td><td>1293</td><td>375</td><td>3538</td></tr>
+<tr><td>Sheldon's path</td><td>Central Park V2</td><td>22</td><td>1575</td><td>940</td><td>1299</td><td>375</td><td>3538</td></tr>
 </table>
 <h3>Nearest distance, Sheldon waypoints → beacons (segment mean)</h3>
 <img src="figs/sheldon_nn_mean.png" alt="Nearest distance, Sheldon waypoints → beacons (segment mean)" style="max-width:100%">
 <table>
 <tr><th>condition</th><th>subset</th><th>n</th><th>mean</th><th>SD</th><th>median</th><th>min</th><th>max</th></tr>
-<tr><td>d5 × short</td><td>Central Park V2</td><td>22</td><td>13</td><td>8</td><td>11</td><td>2</td><td>36</td></tr>
-<tr><td>d5 × smooth</td><td>Central Park V2</td><td>22</td><td>24</td><td>38</td><td>13</td><td>2</td><td>177</td></tr>
-<tr><td>d115 × short</td><td>Central Park V2</td><td>22</td><td>27</td><td>23</td><td>25</td><td>2</td><td>108</td></tr>
-<tr><td>d115 × smooth</td><td>Central Park V2</td><td>22</td><td>45</td><td>46</td><td>34</td><td>2</td><td>190</td></tr>
+<tr><td>d5 × short</td><td>Central Park V2</td><td>22</td><td>12</td><td>7</td><td>11</td><td>2</td><td>27</td></tr>
+<tr><td>d5 × smooth</td><td>Central Park V2</td><td>22</td><td>21</td><td>36</td><td>13</td><td>2</td><td>177</td></tr>
+<tr><td>d115 × short</td><td>Central Park V2</td><td>22</td><td>26</td><td>23</td><td>24</td><td>2</td><td>108</td></tr>
+<tr><td>d115 × smooth</td><td>Central Park V2</td><td>22</td><td>42</td><td>45</td><td>32</td><td>2</td><td>190</td></tr>
 </table>
 <h3>Nearest distance, Sheldon waypoints → beacons (segment max)</h3>
 <img src="figs/sheldon_nn_max.png" alt="Nearest distance, Sheldon waypoints → beacons (segment max)" style="max-width:100%">
 <table>
 <tr><th>condition</th><th>subset</th><th>n</th><th>mean</th><th>SD</th><th>median</th><th>min</th><th>max</th></tr>
-<tr><td>d5 × short</td><td>Central Park V2</td><td>22</td><td>42</td><td>38</td><td>32</td><td>5</td><td>153</td></tr>
-<tr><td>d5 × smooth</td><td>Central Park V2</td><td>22</td><td>68</td><td>110</td><td>35</td><td>5</td><td>490</td></tr>
-<tr><td>d115 × short</td><td>Central Park V2</td><td>22</td><td>94</td><td>87</td><td>79</td><td>5</td><td>383</td></tr>
-<tr><td>d115 × smooth</td><td>Central Park V2</td><td>22</td><td>148</td><td>131</td><td>127</td><td>5</td><td>513</td></tr>
+<tr><td>d5 × short</td><td>Central Park V2</td><td>22</td><td>36</td><td>29</td><td>32</td><td>5</td><td>108</td></tr>
+<tr><td>d5 × smooth</td><td>Central Park V2</td><td>22</td><td>58</td><td>103</td><td>35</td><td>5</td><td>490</td></tr>
+<tr><td>d115 × short</td><td>Central Park V2</td><td>22</td><td>90</td><td>86</td><td>75</td><td>5</td><td>383</td></tr>
+<tr><td>d115 × smooth</td><td>Central Park V2</td><td>22</td><td>140</td><td>130</td><td>118</td><td>5</td><td>513</td></tr>
 </table>
 <h3>Beacon counts — Sheldon</h3>
 <img src="figs/sheldon_beacon_count.png" alt="Beacon counts — Sheldon" style="max-width:100%">
 <table>
 <tr><th>condition</th><th>subset</th><th>n</th><th>mean</th><th>SD</th><th>median</th><th>min</th><th>max</th></tr>
-<tr><td>Sheldon</td><td>Central Park V2</td><td>22</td><td>7</td><td>2</td><td>6</td><td>3</td><td>12</td></tr>
+<tr><td>Sheldon</td><td>Central Park V2</td><td>22</td><td>6</td><td>2</td><td>6</td><td>3</td><td>12</td></tr>
 <tr><td>d5 × short</td><td>Central Park V2</td><td>22</td><td>20</td><td>8</td><td>19</td><td>6</td><td>35</td></tr>
 <tr><td>d5 × smooth</td><td>Central Park V2</td><td>22</td><td>19</td><td>7</td><td>19</td><td>6</td><td>33</td></tr>
-<tr><td>d115 × short</td><td>Central Park V2</td><td>22</td><td>8</td><td>3</td><td>7</td><td>3</td><td>14</td></tr>
+<tr><td>d115 × short</td><td>Central Park V2</td><td>22</td><td>8</td><td>3</td><td>6</td><td>3</td><td>14</td></tr>
 <tr><td>d115 × smooth</td><td>Central Park V2</td><td>22</td><td>7</td><td>2</td><td>6</td><td>3</td><td>13</td></tr>
 </table>
 </body>
