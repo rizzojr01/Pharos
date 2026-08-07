@@ -184,55 +184,55 @@ waypoints are never input to our algorithm).
 
 | route | mean ± SD |
 |---|---|
-| Pharos shortest | 1569 ± 935 |
-| Pharos smoothest | 1577 ± 934 |
-| Sheldon's path (reference) | 1588 ± 935 |
+| Pharos shortest | 1561 ± 939 |
+| Pharos smoothest | 1568 ± 939 |
+| Sheldon's path (reference) | 1575 ± 940 |
 
-RM-ANOVA: F(2, 42) = 4.32, p = 0.02
+RM-ANOVA: F(2, 42) = 5.64, p = 0.0067
 
 | comparison | mean Δ (ft) | t(21) | p | p (Holm) | Cohen's dz |
 |---|---|---|---|---|---|
-| Pharos shortest − Pharos smoothest | -7 | -1.72 | 0.1 | 0.2 | -0.37 |
-| Pharos shortest − Sheldon's path (reference) | -19 | -2.54 | 0.019 | 0.057 | -0.54 |
-| Pharos smoothest − Sheldon's path (reference) | -11 | -1.59 | 0.13 | 0.2 | -0.34 |
+| Pharos shortest − Pharos smoothest | -7 | -1.53 | 0.14 | 0.22 | -0.33 |
+| Pharos shortest − Sheldon's path (reference) | -13 | -3.80 | 0.001 | 0.0031 **\*** | -0.81 |
+| Pharos smoothest − Sheldon's path (reference) | -7 | -1.67 | 0.11 | 0.22 | -0.36 |
 
 ## Nearest distance, Sheldon waypoints → Pharos beacons (ft)
 
 | condition | per-segment mean ± SD | per-segment max ± SD |
 |---|---|---|
-| drift5 × shortest | 13 ± 8 | 42 ± 38 |
-| drift5 × smoothest | 24 ± 38 | 68 ± 110 |
-| drift115 × shortest | 27 ± 23 | 94 ± 87 |
-| drift115 × smoothest | 45 ± 46 | 148 ± 131 |
+| drift5 × shortest | 12 ± 7 | 36 ± 29 |
+| drift5 × smoothest | 21 ± 36 | 58 ± 103 |
+| drift115 × shortest | 26 ± 23 | 90 ± 86 |
+| drift115 × smoothest | 42 ± 45 | 140 ± 130 |
 
-RM-ANOVA (per-segment means): F(3, 63) = 6.18, p = 0.00095
+RM-ANOVA (per-segment means): F(3, 63) = 5.69, p = 0.0016
 
 | comparison | mean Δ (ft) | t(21) | p | p (Holm) | Cohen's dz |
 |---|---|---|---|---|---|
-| drift5 × shortest − drift5 × smoothest | -11 | -1.47 | 0.16 | 0.31 | -0.31 |
-| drift5 × shortest − drift115 × shortest | -13 | -3.11 | 0.0053 | 0.021 **\*** | -0.66 |
-| drift5 × shortest − drift115 × smoothest | -32 | -3.55 | 0.0019 | 0.0096 **\*** | -0.76 |
-| drift5 × smoothest − drift115 × shortest | -2 | -0.26 | 0.79 | 0.79 | -0.06 |
-| drift5 × smoothest − drift115 × smoothest | -21 | -3.69 | 0.0014 | 0.0082 **\*** | -0.79 |
-| drift115 × shortest − drift115 × smoothest | -19 | -2.17 | 0.041 | 0.12 | -0.46 |
+| drift5 × shortest − drift5 × smoothest | -9 | -1.21 | 0.24 | 0.48 | -0.26 |
+| drift5 × shortest − drift115 × shortest | -13 | -3.11 | 0.0052 | 0.021 **\*** | -0.66 |
+| drift5 × shortest − drift115 × smoothest | -30 | -3.32 | 0.0033 | 0.016 **\*** | -0.71 |
+| drift5 × smoothest − drift115 × shortest | -5 | -0.53 | 0.6 | 0.6 | -0.11 |
+| drift5 × smoothest − drift115 × smoothest | -21 | -3.74 | 0.0012 | 0.0072 **\*** | -0.80 |
+| drift115 × shortest − drift115 × smoothest | -17 | -1.95 | 0.065 | 0.2 | -0.42 |
 
 ## Beacon counts
 
 | method | mean ± SD |
 |---|---|
-| Sheldon (hand-placed) | 7 ± 2 |
+| Sheldon (hand-placed) | 6 ± 2 |
 | Pharos drift-5, shortest | 20 ± 8 |
 | Pharos drift-5, smoothest | 19 ± 7 |
 | Pharos drift-115, shortest | 8 ± 3 |
 | Pharos drift-115, smoothest | 7 ± 2 |
 
-Pharos drift-5 (shortest) vs Sheldon's N: t(21) = 8.96, p = 1.3e-08 — the
+Pharos drift-5 (shortest) vs Sheldon's N: t(21) = 9.13, p = 9.3e-09 — the
 app intentionally places far more beacons (continuous guidance);
 Sheldon marks decision points only. The sparse condition uses the drift
 budget (115 ft) whose mean count comes closest to the expert's: placement
 there is dominated by the app's MANDATORY safety anchors (corners,
-walkway forks, crossings), which floor the count at ~7.66
-vs Sheldon's 6.59 — the app refuses to drop safety beacons
+walkway forks, crossings), which floor the count at ~7.57
+vs Sheldon's 6.5 — the app refuses to drop safety beacons
 even at maximum sparsity, so exact count parity is unreachable by design.
 
 ## Sensitivity: path-matched segments only (off-route ≤ 150 ft)
@@ -243,12 +243,12 @@ not placement quality.
 
 | condition | matched mean ± SD | all-22 mean ± SD |
 |---|---|---|
-| drift5 × shortest | 13 ± 8 | 13 ± 8 |
-| drift5 × smoothest | 24 ± 38 | 24 ± 38 |
-| drift115 × shortest | 27 ± 23 | 27 ± 23 |
-| drift115 × smoothest | 45 ± 46 | 45 ± 46 |
+| drift5 × shortest | 12 ± 7 | 12 ± 7 |
+| drift5 × smoothest | 21 ± 36 | 21 ± 36 |
+| drift115 × shortest | 26 ± 23 | 26 ± 23 |
+| drift115 × smoothest | 42 ± 45 | 42 ± 45 |
 
-RM-ANOVA (matched only): F(3, 63) = 6.18, p = 0.00095
+RM-ANOVA (matched only): F(3, 63) = 5.69, p = 0.0016
 
 ## Descriptive statistics and plots
 
@@ -260,9 +260,9 @@ Bars = mean, whiskers = ±1 SD, dots = individual segments.
 
 | condition | subset | n | mean | SD | median | min | max |
 |---|---|---|---|---|---|---|---|
-| shortest | Central Park V2 | 22 | 1569 | 935 | 1293 | 375 | 3538 |
-| smoothest | Central Park V2 | 22 | 1577 | 934 | 1293 | 375 | 3538 |
-| Sheldon's path | Central Park V2 | 22 | 1588 | 935 | 1339 | 375 | 3538 |
+| shortest | Central Park V2 | 22 | 1561 | 939 | 1293 | 375 | 3538 |
+| smoothest | Central Park V2 | 22 | 1568 | 939 | 1293 | 375 | 3538 |
+| Sheldon's path | Central Park V2 | 22 | 1575 | 940 | 1299 | 375 | 3538 |
 
 ### Nearest distance, Sheldon waypoints → beacons (segment mean)
 
@@ -270,10 +270,10 @@ Bars = mean, whiskers = ±1 SD, dots = individual segments.
 
 | condition | subset | n | mean | SD | median | min | max |
 |---|---|---|---|---|---|---|---|
-| d5 × short | Central Park V2 | 22 | 13 | 8 | 11 | 2 | 36 |
-| d5 × smooth | Central Park V2 | 22 | 24 | 38 | 13 | 2 | 177 |
-| d115 × short | Central Park V2 | 22 | 27 | 23 | 25 | 2 | 108 |
-| d115 × smooth | Central Park V2 | 22 | 45 | 46 | 34 | 2 | 190 |
+| d5 × short | Central Park V2 | 22 | 12 | 7 | 11 | 2 | 27 |
+| d5 × smooth | Central Park V2 | 22 | 21 | 36 | 13 | 2 | 177 |
+| d115 × short | Central Park V2 | 22 | 26 | 23 | 24 | 2 | 108 |
+| d115 × smooth | Central Park V2 | 22 | 42 | 45 | 32 | 2 | 190 |
 
 ### Nearest distance, Sheldon waypoints → beacons (segment max)
 
@@ -281,10 +281,10 @@ Bars = mean, whiskers = ±1 SD, dots = individual segments.
 
 | condition | subset | n | mean | SD | median | min | max |
 |---|---|---|---|---|---|---|---|
-| d5 × short | Central Park V2 | 22 | 42 | 38 | 32 | 5 | 153 |
-| d5 × smooth | Central Park V2 | 22 | 68 | 110 | 35 | 5 | 490 |
-| d115 × short | Central Park V2 | 22 | 94 | 87 | 79 | 5 | 383 |
-| d115 × smooth | Central Park V2 | 22 | 148 | 131 | 127 | 5 | 513 |
+| d5 × short | Central Park V2 | 22 | 36 | 29 | 32 | 5 | 108 |
+| d5 × smooth | Central Park V2 | 22 | 58 | 103 | 35 | 5 | 490 |
+| d115 × short | Central Park V2 | 22 | 90 | 86 | 75 | 5 | 383 |
+| d115 × smooth | Central Park V2 | 22 | 140 | 130 | 118 | 5 | 513 |
 
 ### Beacon counts — Sheldon
 
@@ -292,8 +292,8 @@ Bars = mean, whiskers = ±1 SD, dots = individual segments.
 
 | condition | subset | n | mean | SD | median | min | max |
 |---|---|---|---|---|---|---|---|
-| Sheldon | Central Park V2 | 22 | 7 | 2 | 6 | 3 | 12 |
+| Sheldon | Central Park V2 | 22 | 6 | 2 | 6 | 3 | 12 |
 | d5 × short | Central Park V2 | 22 | 20 | 8 | 19 | 6 | 35 |
 | d5 × smooth | Central Park V2 | 22 | 19 | 7 | 19 | 6 | 33 |
-| d115 × short | Central Park V2 | 22 | 8 | 3 | 7 | 3 | 14 |
+| d115 × short | Central Park V2 | 22 | 8 | 3 | 6 | 3 | 14 |
 | d115 × smooth | Central Park V2 | 22 | 7 | 2 | 6 | 3 | 13 |

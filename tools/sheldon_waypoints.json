@@ -1,20 +1,8 @@
 [
  {
-  "name": "sheldon__Test_Route_01",
+  "name": "sheldon__Test_Route_01__p03-p07",
   "park": "central_park",
   "waypoints": [
-   {
-    "lat": 40.764751,
-    "lon": -73.973715,
-    "name": "Waypoint",
-    "description": ""
-   },
-   {
-    "lat": 40.765064,
-    "lon": -73.973426,
-    "name": "Waypoint",
-    "description": ""
-   },
    {
     "lat": 40.76517,
     "lon": -73.973994,
