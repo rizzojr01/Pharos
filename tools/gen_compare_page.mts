@@ -1,5 +1,6 @@
 /**
- * Generates the public "Beacons vs Russ" comparison page
+ * Generates the public "Beacons vs expert waypoints" comparison page
+ * (two expert sets: Russ's 30 segments + Sheldon's 16 Central Park V2 routes)
  * (gh-pages: compare_beacons.html) showing ONLY what the Pharos app itself
  * offers on the Plan screen:
  *
@@ -47,6 +48,8 @@
  * Inputs (no network -- reuses the segment pipeline's outputs):
  *   tools/segments/<segment>_app_output.json           routeCoords + smoothRouteCoords
  *   tools/segments_constrained/russ_waypoints.json     Russ's waypoints
+ *   tools/sheldon/<segment>_app_output.json            Sheldon V2 set (Central Park)
+ *   tools/sheldon_waypoints.json                       Sheldon's waypoints
  *
  * Output:
  *   tools/compare_beacons.html
@@ -456,14 +459,29 @@ async function routeAnchors(
   return entry;
 }
 
+interface ExpertSegment {
+  name: string;
+  park: string;
+  waypoints: RussWaypoint[];
+  expert: string;
+  dir: string; // tools/ subdirectory holding <name>_app_output.json
+}
+
 async function main() {
-  const russAll: Array<{ name: string; park: string; waypoints: RussWaypoint[] }> =
+  const russAll: ExpertSegment[] = (
     JSON.parse(
       await readFile(
         join(here, "segments_constrained", "russ_waypoints.json"),
         "utf8",
       ),
-    );
+    ) as Array<{ name: string; park: string; waypoints: RussWaypoint[] }>
+  ).map((s) => ({ ...s, expert: "Russ", dir: "segments" }));
+  const sheldonAll: ExpertSegment[] = (
+    JSON.parse(
+      await readFile(join(here, "sheldon_waypoints.json"), "utf8"),
+    ) as Array<{ name: string; park: string; waypoints: RussWaypoint[] }>
+  ).map((s) => ({ ...s, expert: "Sheldon", dir: "sheldon" }));
+  const expertAll = [...russAll, ...sheldonAll];
 
   let anchorCache: Record<string, RouteAnchors> = {};
   try {
@@ -472,9 +490,9 @@ async function main() {
 
   const data = [];
   const allRoutes: { name: string; coords: LonLat[]; anchorsAlongFt: number[] }[] = [];
-  for (const seg of russAll) {
+  for (const seg of expertAll) {
     const out = JSON.parse(
-      await readFile(join(here, "segments", `${seg.name}_app_output.json`), "utf8"),
+      await readFile(join(here, seg.dir, `${seg.name}_app_output.json`), "utf8"),
     );
     const shortest: LonLat[] = out.routeCoords;
     const smooth: LonLat[] | null = out.smoothRouteCoords ?? null;
@@ -495,6 +513,8 @@ async function main() {
 
     data.push({
       name: seg.name,
+      expert: seg.expert,
+      park: seg.park,
       russ: seg.waypoints,
       routes: {
         shortest: {
@@ -537,7 +557,7 @@ async function main() {
 <html>
 <head>
 <meta charset="utf-8">
-<title>Pharos beacons vs Russ's waypoints</title>
+<title>Pharos beacons vs expert waypoints</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"><\/script>
 <style>
@@ -558,7 +578,7 @@ async function main() {
 </head>
 <body>
 <div id="side">
-  <h2 style="margin-top:0">Beacons vs Russ</h2>
+  <h2 style="margin-top:0">Beacons vs expert waypoints</h2>
   <select id="seg"></select>
 
   <h3>Route preference</h3>
@@ -570,7 +590,7 @@ async function main() {
   <h3>Beacon count</h3>
   <div class="tabs" id="countTabs">
     <button data-v="drift" aria-selected="true">Drift budget (app)</button>
-    <button data-v="matchN" aria-selected="false">Match Russ's N</button>
+    <button data-v="matchN" aria-selected="false" id="matchNBtn">Match Russ's N</button>
   </div>
 
   <div id="driftRow">
@@ -580,25 +600,27 @@ async function main() {
 
   <label><input type="checkbox" id="ckRuss" checked>
     <span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:#d33;vertical-align:-1px"></span>
-    Russ's waypoints (numbered)</label>
+    <span id="expWpLabel">Russ's waypoints (numbered)</span></label>
 
   <h3>Stats</h3>
   <table class="stats" id="stats"></table>
-  <p><a href="analysis.html" style="color:#2455c3">Aggregate statistics across all 30
-  segments (means ± SD, ANOVAs, t-tests) &rarr;</a></p>
-  <p class="muted">Placement is corner-first, the app's only mode (drift
+  <p><a href="analysis.html" style="color:#2455c3">Aggregate statistics across
+  Russ's 30 segments (means ± SD, ANOVAs, t-tests) &rarr;</a></p>
+  <p class="muted">Two expert sets: <b>Russ</b> (30 segments, 15 Central Park +
+  15 Prospect Park) and <b>Sheldon</b> (16 Central Park V2 test routes).
+  Placement is corner-first, the app's only mode (drift
   ${DRIFT_FT} ft, step ${STEP_FT} ft defaults), turn-weighted so sparse
   high-drift budgets favor sharp corners over gentle arcs. Matching the app,
   sharp turns (&ge;${CORNER_ANCHOR_DEG}&deg;), walkway forks, and street
   crossings are MANDATORY beacons at any budget; crossing beacons render
   <span style="color:#b45309;font-weight:bold">amber</span>. The slider runs
-  the app's real algorithm live; ~90 ft lands near Russ's beacon count on
-  average. "Match Russ's N" is the benchmark mode: placement constrained to
-  exactly Russ's beacon count for a 1:1 comparison (no mandatory anchors, or
-  the count could exceed N). Nearest = each Russ
-  waypoint to its closest Pharos beacon; Ordered = i-th beacon vs i-th Russ
-  waypoint (match-N only). "Russ off-route" = how far his waypoints stray
-  from the selected route (large = he walked a different path).</p>
+  the app's real algorithm live; ~90 ft lands near the expert's beacon count
+  on average. "Match the expert's N" is the benchmark mode: placement
+  constrained to exactly the expert's beacon count for a 1:1 comparison (no
+  mandatory anchors, or the count could exceed N). Nearest = each expert
+  waypoint to its closest Pharos beacon; Ordered = i-th beacon vs i-th expert
+  waypoint (match-N only). "Off-route" = how far the expert's waypoints stray
+  from the selected route (large = they walked a different path).</p>
 </div>
 <div id="map"></div>
 <script>
@@ -611,10 +633,20 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 }).addTo(map);
 
 const sel = document.getElementById("seg");
+const PARK_LABEL = { central_park: "Central Park", prospect_park: "Prospect Park" };
+const groups = new Map();
 DATA.forEach((d, i) => {
+  const label = d.expert + " — " + (PARK_LABEL[d.park] ?? d.park) +
+    (d.expert === "Sheldon" ? " (V2)" : "");
+  if (!groups.has(label)) {
+    const g = document.createElement("optgroup");
+    g.label = label;
+    groups.set(label, g);
+    sel.appendChild(g);
+  }
   const o = document.createElement("option");
   o.value = i; o.textContent = d.name;
-  sel.appendChild(o);
+  groups.get(label).appendChild(o);
 });
 
 // Shareable state via URL params: ?seg=<name>&route=smoothest&count=matchN&drift=95
@@ -658,6 +690,9 @@ function placeAtDrift(coords, D, russPts, anchorsAlongFt, crossingsAlongFt) {
 
 function show() {
   const d = DATA[Number(sel.value)];
+  const ex = d.expert;
+  document.getElementById("matchNBtn").textContent = "Match " + ex + "'s N";
+  document.getElementById("expWpLabel").textContent = ex + "'s waypoints (numbered)";
   const r = d.routes[routePref] ?? d.routes.shortest;
   const drift = Number(document.getElementById("drift").value);
   document.getElementById("driftVal").textContent = drift + " ft";
@@ -686,7 +721,7 @@ function show() {
   })).addTo(map);
   layers.russ = L.layerGroup(d.russ.map((w, n) =>
     L.marker([w.lat, w.lon], { icon: numIcon(n + 1, "#d33"), zIndexOffset: 1000 })
-      .bindTooltip("Russ #" + (n + 1) + (w.name ? ": " + w.name : ""))));
+      .bindTooltip(ex + " #" + (n + 1) + (w.name ? ": " + w.name : ""))));
   if (document.getElementById("ckRuss").checked) layers.russ.addTo(map);
   map.fitBounds(L.latLngBounds(latlngs).pad(0.15));
 
@@ -694,11 +729,11 @@ function show() {
     ["Route length", ft(r.lenFt)],
     ["Beacons", p.count + (countMode === "matchN" && p.count !== d.russ.length ? " (inexact)" : "")],
     ["Worst drift", p.driftFt + " ft"],
-    ["Russ waypoints", d.russ.length],
-    ["Nearest-to-Russ mean / max", ft(p.nnMeanFt) + " / " + ft(p.nnMaxFt)],
+    [ex + " waypoints", d.russ.length],
+    ["Nearest-to-" + ex + " mean / max", ft(p.nnMeanFt) + " / " + ft(p.nnMaxFt)],
   ];
   if (p.ordMeanFt != null) rows.push(["Ordered mean / max", ft(p.ordMeanFt) + " / " + ft(p.ordMaxFt)]);
-  rows.push(["Russ off-route max", ft(r.russOffRouteMaxFt)]);
+  rows.push([ex + " off-route max", ft(r.russOffRouteMaxFt)]);
   document.getElementById("stats").innerHTML =
     rows.map(row => "<tr><td>" + row[0] + "</td><td><b>" + row[1] + "</b></td></tr>").join("");
 }
@@ -723,7 +758,7 @@ if (segParam) {
   if (i >= 0) sel.value = i;
 }
 const driftParam = Number(params.get("drift"));
-if (driftParam >= 0 && driftParam <= ${DRIFT_MAX_FT}) document.getElementById("drift").value = driftParam;
+if (params.has("drift") && driftParam >= 0 && driftParam <= ${DRIFT_MAX_FT}) document.getElementById("drift").value = driftParam;
 document.querySelectorAll("#routeTabs button").forEach(b =>
   b.setAttribute("aria-selected", b.dataset.v === routePref));
 document.querySelectorAll("#countTabs button").forEach(b =>

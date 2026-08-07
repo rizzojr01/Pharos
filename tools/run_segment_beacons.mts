@@ -32,6 +32,8 @@
  *
  * Usage:
  *   node --experimental-strip-types tools/run_segment_beacons.mts
+ *   node --experimental-strip-types tools/run_segment_beacons.mts \
+ *     --routes tools/sheldon_routes.json --out tools/sheldon
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -50,7 +52,13 @@ const DRIFT_FT = 5; // Plan.svelte default ("Maximum drift")
 const STEP_FT = 20; // Plan.svelte default resample step
 
 const here = dirname(fileURLToPath(import.meta.url));
-const outDir = join(here, "segments");
+
+function argValue(flag: string, fallback: string): string {
+  const i = process.argv.indexOf(flag);
+  return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
+}
+const routesFile = argValue("--routes", join(here, "segment_routes.json"));
+const outDir = argValue("--out", join(here, "segments"));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 interface Route {
@@ -176,9 +184,7 @@ function toTxt(trips: Trip[], failed: Route[]): string {
 }
 
 async function main() {
-  const routes: Route[] = JSON.parse(
-    await readFile(join(here, "segment_routes.json"), "utf8"),
-  );
+  const routes: Route[] = JSON.parse(await readFile(routesFile, "utf8"));
   process.stderr.write(
     `Routing + placing beacons for ${routes.length} segments ` +
       `(drift=${DRIFT_FT}ft, step=${STEP_FT}ft)...\n`,
