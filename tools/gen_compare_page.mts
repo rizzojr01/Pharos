@@ -604,8 +604,8 @@ async function main() {
 
   <h3>Stats</h3>
   <table class="stats" id="stats"></table>
-  <p><a href="analysis.html" style="color:#2455c3">Aggregate statistics across
-  Russ's 30 segments (means ± SD, ANOVAs, t-tests) &rarr;</a></p>
+  <p><a href="analysis.html" style="color:#2455c3">Aggregate statistics for both
+  expert sets (means ± SD, ANOVAs, t-tests) &rarr;</a></p>
   <p class="muted">Two expert sets: <b>Russ</b> (30 segments, 15 Central Park +
   15 Prospect Park) and <b>Sheldon</b> (16 Central Park V2 test routes).
   Placement is corner-first, the app's only mode (drift

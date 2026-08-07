@@ -1,17 +1,27 @@
-# Beacons vs Russ — statistical analysis
+# Beacons vs expert waypoints — statistical analysis
 
-30 segments (15 Central Park + 15 Prospect Park). All conditions are
-within-segment, so ANOVAs are one-way repeated-measures and t-tests are
-paired. Nearest = each Russ waypoint to its closest Pharos beacon,
-averaged within a segment first. Holm correction across each family of
-pairwise tests; \* = significant at α = .05 after correction.
+Two independent expert sets, analyzed separately (different experts,
+parks, and count-matched drift budgets):
+
+- **Russ** — 30 segments (15 Central Park + 15 Prospect Park) (n = 30)
+- **Sheldon** — 16 Central Park V2 test routes (n = 16)
+
+All conditions are within-segment, so ANOVAs are one-way
+repeated-measures and t-tests are paired. Nearest = each expert waypoint
+to its closest Pharos beacon, averaged within a segment first. Holm
+correction across each family of pairwise tests; \* = significant at
+α = .05 after correction.
+
+# Russ — 30 segments (15 Central Park + 15 Prospect Park)
+
+Count-matched drift budget for this set: R = 140 ft.
 
 ## Walking distance (route length, ft)
 
-Pharos routes come from start/end only. `Russ's path` is his suggested
-route reconstructed through his waypoints — a **reference measurement of
-what he proposed**, not a Pharos routing mode (his waypoints are never
-input to our algorithm).
+Pharos routes come from start/end only. `Russ's path` is the suggested
+route reconstructed through the expert's waypoints — a **reference
+measurement of what they proposed**, not a Pharos routing mode (their
+waypoints are never input to our algorithm).
 
 | route | mean ± SD |
 |---|---|
@@ -57,10 +67,10 @@ RM-ANOVA (per-segment means): F(3, 87) = 1.81, p = 0.15
 | Pharos drift-140, shortest | 10 ± 3 |
 | Pharos drift-140, smoothest | 9 ± 4 |
 
-Pharos drift-5 (shortest) vs Russ N: t(29) = 11.36, p = 3.4e-12 — the
-app intentionally places far more beacons (continuous guidance),
+Pharos drift-5 (shortest) vs Russ's N: t(29) = 11.36, p = 3.4e-12 — the
+app intentionally places far more beacons (continuous guidance);
 Russ marks decision points only. The sparse condition uses the drift
-budget (140 ft) whose mean count comes closest to Russ's: placement
+budget (140 ft) whose mean count comes closest to the expert's: placement
 there is dominated by the app's MANDATORY safety anchors (corners,
 walkway forks, crossings), which floor the count at ~9.68
 vs Russ's 5.13 — the app refuses to drop safety beacons
@@ -69,8 +79,8 @@ even at maximum sparsity, so exact count parity is unreachable by design.
 ## Sensitivity: path-matched segments only (off-route ≤ 150 ft)
 
 10/30 segments where the shortest route follows the same path
-Russ walked. On the rest, nearest-distance is bounded by route choice, not
-placement quality.
+Russ walked. On the rest, nearest-distance is bounded by route choice,
+not placement quality.
 
 | condition | matched mean ± SD | all-30 mean ± SD |
 |---|---|---|
@@ -81,14 +91,13 @@ placement quality.
 
 RM-ANOVA (matched only): F(3, 27) = 1.32, p = 0.29
 
-## Descriptive statistics and plots — all data and by park
+## Descriptive statistics and plots
 
-Bars = mean, whiskers = ±1 SD, dots = individual segments
-(15 Central Park, 15 Prospect Park).
+Bars = mean, whiskers = ±1 SD, dots = individual segments.
 
-### Walking distance
+### Walking distance — Russ
 
-![Walking distance](figs/route_length.png)
+![Walking distance — Russ](figs/russ_route_length.png)
 
 | condition | subset | n | mean | SD | median | min | max |
 |---|---|---|---|---|---|---|---|
@@ -104,7 +113,7 @@ Bars = mean, whiskers = ±1 SD, dots = individual segments
 
 ### Nearest distance, Russ waypoints → beacons (segment mean)
 
-![Nearest distance, Russ waypoints → beacons (segment mean)](figs/nn_mean.png)
+![Nearest distance, Russ waypoints → beacons (segment mean)](figs/russ_nn_mean.png)
 
 | condition | subset | n | mean | SD | median | min | max |
 |---|---|---|---|---|---|---|---|
@@ -123,7 +132,7 @@ Bars = mean, whiskers = ±1 SD, dots = individual segments
 
 ### Nearest distance, Russ waypoints → beacons (segment max)
 
-![Nearest distance, Russ waypoints → beacons (segment max)](figs/nn_max.png)
+![Nearest distance, Russ waypoints → beacons (segment max)](figs/russ_nn_max.png)
 
 | condition | subset | n | mean | SD | median | min | max |
 |---|---|---|---|---|---|---|---|
@@ -140,9 +149,9 @@ Bars = mean, whiskers = ±1 SD, dots = individual segments
 | d140 × smooth | Central Park | 15 | 550 | 404 | 495 | 50 | 1609 |
 | d140 × smooth | Prospect Park | 15 | 345 | 232 | 297 | 60 | 761 |
 
-### Beacon counts
+### Beacon counts — Russ
 
-![Beacon counts](figs/beacon_count.png)
+![Beacon counts — Russ](figs/russ_beacon_count.png)
 
 | condition | subset | n | mean | SD | median | min | max |
 |---|---|---|---|---|---|---|---|
@@ -161,3 +170,130 @@ Bars = mean, whiskers = ±1 SD, dots = individual segments
 | d140 × smooth | All | 30 | 9 | 4 | 8 | 4 | 20 |
 | d140 × smooth | Central Park | 15 | 11 | 4 | 10 | 5 | 20 |
 | d140 × smooth | Prospect Park | 15 | 8 | 2 | 7 | 4 | 12 |
+
+# Sheldon — 16 Central Park V2 test routes
+
+Count-matched drift budget for this set: R = 115 ft.
+
+## Walking distance (route length, ft)
+
+Pharos routes come from start/end only. `Sheldon's path` is the suggested
+route reconstructed through the expert's waypoints — a **reference
+measurement of what they proposed**, not a Pharos routing mode (their
+waypoints are never input to our algorithm).
+
+| route | mean ± SD |
+|---|---|
+| Pharos shortest | 2101 ± 784 |
+| Pharos smoothest | 2133 ± 798 |
+| Sheldon's path (reference) | 2184 ± 757 |
+
+RM-ANOVA: F(2, 30) = 6.50, p = 0.0045
+
+| comparison | mean Δ (ft) | t(15) | p | p (Holm) | Cohen's dz |
+|---|---|---|---|---|---|
+| Pharos shortest − Pharos smoothest | -32 | -1.87 | 0.082 | 0.11 | -0.47 |
+| Pharos shortest − Sheldon's path (reference) | -83 | -3.10 | 0.0073 | 0.022 **\*** | -0.78 |
+| Pharos smoothest − Sheldon's path (reference) | -51 | -2.07 | 0.056 | 0.11 | -0.52 |
+
+## Nearest distance, Sheldon waypoints → Pharos beacons (ft)
+
+| condition | per-segment mean ± SD | per-segment max ± SD |
+|---|---|---|
+| drift5 × shortest | 41 ± 47 | 140 ± 151 |
+| drift5 × smoothest | 77 ± 114 | 194 ± 248 |
+| drift115 × shortest | 59 ± 45 | 199 ± 139 |
+| drift115 × smoothest | 104 ± 107 | 291 ± 209 |
+
+RM-ANOVA (per-segment means): F(3, 45) = 3.68, p = 0.019
+
+| comparison | mean Δ (ft) | t(15) | p | p (Holm) | Cohen's dz |
+|---|---|---|---|---|---|
+| drift5 × shortest − drift5 × smoothest | -37 | -1.53 | 0.15 | 0.29 | -0.38 |
+| drift5 × shortest − drift115 × shortest | -18 | -3.34 | 0.0045 | 0.023 **\*** | -0.83 |
+| drift5 × shortest − drift115 × smoothest | -63 | -2.70 | 0.017 | 0.066 | -0.67 |
+| drift5 × smoothest − drift115 × shortest | +18 | 0.73 | 0.48 | 0.48 | +0.18 |
+| drift5 × smoothest − drift115 × smoothest | -27 | -3.79 | 0.0018 | 0.011 **\*** | -0.95 |
+| drift115 × shortest − drift115 × smoothest | -45 | -1.91 | 0.075 | 0.22 | -0.48 |
+
+## Beacon counts
+
+| method | mean ± SD |
+|---|---|
+| Sheldon (hand-placed) | 9 ± 3 |
+| Pharos drift-5, shortest | 25 ± 7 |
+| Pharos drift-5, smoothest | 24 ± 7 |
+| Pharos drift-115, shortest | 10 ± 4 |
+| Pharos drift-115, smoothest | 9 ± 3 |
+
+Pharos drift-5 (shortest) vs Sheldon's N: t(15) = 10.80, p = 1.8e-08 — the
+app intentionally places far more beacons (continuous guidance);
+Sheldon marks decision points only. The sparse condition uses the drift
+budget (115 ft) whose mean count comes closest to the expert's: placement
+there is dominated by the app's MANDATORY safety anchors (corners,
+walkway forks, crossings), which floor the count at ~9.56
+vs Sheldon's 8.69 — the app refuses to drop safety beacons
+even at maximum sparsity, so exact count parity is unreachable by design.
+
+## Sensitivity: path-matched segments only (off-route ≤ 150 ft)
+
+10/16 segments where the shortest route follows the same path
+Sheldon walked. On the rest, nearest-distance is bounded by route choice,
+not placement quality.
+
+| condition | matched mean ± SD | all-16 mean ± SD |
+|---|---|---|
+| drift5 × shortest | 17 ± 9 | 41 ± 47 |
+| drift5 × smoothest | 24 ± 23 | 77 ± 114 |
+| drift115 × shortest | 38 ± 28 | 59 ± 45 |
+| drift115 × smoothest | 59 ± 35 | 104 ± 107 |
+
+RM-ANOVA (matched only): F(3, 27) = 7.97, p = 0.00058
+
+## Descriptive statistics and plots
+
+Bars = mean, whiskers = ±1 SD, dots = individual segments.
+
+### Walking distance — Sheldon
+
+![Walking distance — Sheldon](figs/sheldon_route_length.png)
+
+| condition | subset | n | mean | SD | median | min | max |
+|---|---|---|---|---|---|---|---|
+| shortest | Central Park V2 | 16 | 2101 | 784 | 1864 | 1197 | 3538 |
+| smoothest | Central Park V2 | 16 | 2133 | 798 | 1930 | 1197 | 3538 |
+| Sheldon's path | Central Park V2 | 16 | 2184 | 757 | 2037 | 1197 | 3538 |
+
+### Nearest distance, Sheldon waypoints → beacons (segment mean)
+
+![Nearest distance, Sheldon waypoints → beacons (segment mean)](figs/sheldon_nn_mean.png)
+
+| condition | subset | n | mean | SD | median | min | max |
+|---|---|---|---|---|---|---|---|
+| d5 × short | Central Park V2 | 16 | 41 | 47 | 23 | 6 | 179 |
+| d5 × smooth | Central Park V2 | 16 | 77 | 114 | 23 | 6 | 392 |
+| d115 × short | Central Park V2 | 16 | 59 | 45 | 42 | 6 | 184 |
+| d115 × smooth | Central Park V2 | 16 | 104 | 107 | 69 | 24 | 409 |
+
+### Nearest distance, Sheldon waypoints → beacons (segment max)
+
+![Nearest distance, Sheldon waypoints → beacons (segment max)](figs/sheldon_nn_max.png)
+
+| condition | subset | n | mean | SD | median | min | max |
+|---|---|---|---|---|---|---|---|
+| d5 × short | Central Park V2 | 16 | 140 | 151 | 82 | 9 | 544 |
+| d5 × smooth | Central Park V2 | 16 | 194 | 248 | 65 | 9 | 786 |
+| d115 × short | Central Park V2 | 16 | 199 | 139 | 156 | 9 | 544 |
+| d115 × smooth | Central Park V2 | 16 | 291 | 209 | 231 | 107 | 806 |
+
+### Beacon counts — Sheldon
+
+![Beacon counts — Sheldon](figs/sheldon_beacon_count.png)
+
+| condition | subset | n | mean | SD | median | min | max |
+|---|---|---|---|---|---|---|---|
+| Sheldon | Central Park V2 | 16 | 9 | 3 | 8 | 5 | 16 |
+| d5 × short | Central Park V2 | 16 | 25 | 7 | 24 | 14 | 36 |
+| d5 × smooth | Central Park V2 | 16 | 24 | 7 | 22 | 13 | 35 |
+| d115 × short | Central Park V2 | 16 | 10 | 4 | 10 | 5 | 17 |
+| d115 × smooth | Central Park V2 | 16 | 9 | 3 | 8 | 5 | 17 |
