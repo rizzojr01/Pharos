@@ -120,7 +120,7 @@
   ]
  },
  {
-  "name": "sheldon__Test_Route_03",
+  "name": "sheldon__Test_Route_03__p01-p04",
   "park": "central_park",
   "waypoints": [
    {
@@ -141,6 +141,18 @@
     "name": "Waypoint",
     "description": ""
    },
+   {
+    "lat": 40.769395,
+    "lon": -73.977073,
+    "name": "Waypoint",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "sheldon__Test_Route_03__p04-p09",
+  "park": "central_park",
+  "waypoints": [
    {
     "lat": 40.769395,
     "lon": -73.977073,
@@ -180,7 +192,7 @@
   ]
  },
  {
-  "name": "sheldon__Test_Route_04",
+  "name": "sheldon__Test_Route_04__p01-p06",
   "park": "central_park",
   "waypoints": [
    {
@@ -218,6 +230,18 @@
     "lon": -73.968646,
     "name": "Waypoint",
     "description": ""
+   }
+  ]
+ },
+ {
+  "name": "sheldon__Test_Route_04__p06-p10",
+  "park": "central_park",
+  "waypoints": [
+   {
+    "lat": 40.774185,
+    "lon": -73.968646,
+    "name": "Waypoint",
+    "description": ""
    },
    {
     "lat": 40.774563,
@@ -246,7 +270,7 @@
   ]
  },
  {
-  "name": "sheldon__Test_Route_05",
+  "name": "sheldon__Test_Route_05__p01-p04",
   "park": "central_park",
   "waypoints": [
    {
@@ -267,6 +291,18 @@
     "name": "Waypoint",
     "description": ""
    },
+   {
+    "lat": 40.775554,
+    "lon": -73.967203,
+    "name": "Waypoint",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "sheldon__Test_Route_05__p04-p12",
+  "park": "central_park",
+  "waypoints": [
    {
     "lat": 40.775554,
     "lon": -73.967203,
@@ -588,7 +624,7 @@
   ]
  },
  {
-  "name": "sheldon__Test_Route_12",
+  "name": "sheldon__Test_Route_12__p01-p12",
   "park": "central_park",
   "waypoints": [
    {
@@ -662,6 +698,18 @@
     "lon": -73.972213,
     "name": "Waypoint",
     "description": ""
+   }
+  ]
+ },
+ {
+  "name": "sheldon__Test_Route_12__p12-p16",
+  "park": "central_park",
+  "waypoints": [
+   {
+    "lat": 40.773892,
+    "lon": -73.972213,
+    "name": "Waypoint",
+    "description": ""
    },
    {
     "lat": 40.773868,
@@ -690,7 +738,7 @@
   ]
  },
  {
-  "name": "sheldon__Test_Route_13",
+  "name": "sheldon__Test_Route_13__p01-p06",
   "park": "central_park",
   "waypoints": [
    {
@@ -723,6 +771,18 @@
     "name": "Waypoint",
     "description": ""
    },
+   {
+    "lat": 40.79864,
+    "lon": -73.956544,
+    "name": "Waypoint",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "sheldon__Test_Route_13__p06-p12",
+  "park": "central_park",
+  "waypoints": [
    {
     "lat": 40.79864,
     "lon": -73.956544,
@@ -870,7 +930,7 @@
   ]
  },
  {
-  "name": "sheldon__Test_Route_15",
+  "name": "sheldon__Test_Route_15__p01-p07",
   "park": "central_park",
   "waypoints": [
    {
@@ -909,6 +969,18 @@
     "name": "Waypoint",
     "description": ""
    },
+   {
+    "lat": 40.79144,
+    "lon": -73.960197,
+    "name": "Waypoint",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "sheldon__Test_Route_15__p07-p09",
+  "park": "central_park",
+  "waypoints": [
    {
     "lat": 40.79144,
     "lon": -73.960197,

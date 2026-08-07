@@ -607,7 +607,9 @@ async function main() {
   <p><a href="analysis.html" style="color:#2455c3">Aggregate statistics for both
   expert sets (means ± SD, ANOVAs, t-tests) &rarr;</a></p>
   <p class="muted">Two expert sets: <b>Russ</b> (30 segments, 15 Central Park +
-  15 Prospect Park) and <b>Sheldon</b> (16 Central Park V2 test routes).
+  15 Prospect Park) and <b>Sheldon</b> (22 Central Park V2 segments — 16 test
+  routes, the 6 longest split at a mid-route waypoint so a single path is
+  viable, matching how Russ's trails were segmented).
   Placement is corner-first, the app's only mode (drift
   ${DRIFT_FT} ft, step ${STEP_FT} ft defaults), turn-weighted so sparse
   high-drift budgets favor sharp corners over gentle arcs. Matching the app,

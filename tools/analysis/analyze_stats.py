@@ -49,7 +49,8 @@ EXPERT_SUBSETS: dict[str, list[tuple[str, str | None]]] = {
 }
 EXPERT_DESC = {
     "Russ": "30 segments (15 Central Park + 15 Prospect Park)",
-    "Sheldon": "16 Central Park V2 test routes",
+    "Sheldon": "22 Central Park V2 segments (16 test routes; the 6 longest "
+    "split at a mid-route waypoint so a single path is viable)",
 }
 
 
