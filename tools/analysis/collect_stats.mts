@@ -1,22 +1,37 @@
 /**
  * Collects the per-segment stats behind the compare page into a flat CSV for
- * statistical analysis (see analyze_stats.py):
+ * statistical analysis (see analyze_stats.py).
  *
- *   - nearest distance from each Russ waypoint to our beacons, per condition:
- *       {app drift-5, match-Russ-N} x {shortest, smoothest}   (mean + max)
- *   - walking distance: our shortest and smoothest routes, plus Russ's own
- *       path length (reconstructed by routing through his waypoints). The
- *       reconstruction DESCRIBES the path he suggested so we can measure it
- *       -- it is a reference value, never an input to or variant of the
- *       Pharos algorithm, which only ever sees start/end.
- *   - beacon counts: ours at drift 5 per route vs Russ's N
+ * Placement is FULL APP PARITY: corner-first DP with the app's turn gain,
+ * mandatory corner anchors (CORNER_ANCHOR_DEG), and the cached OSM walkway
+ * fork + street crossing anchors (tools/segment_anchors.json) — exactly what
+ * tuneDP receives in Plan.svelte.
  *
- * Inputs: tools/segments/<segment>_app_output.json (both routes),
+ * Two expert sets, analyzed separately (see analyze_stats.py):
+ *   Russ     30 segments (15 Central Park + 15 Prospect Park), tools/segments/
+ *   Sheldon  16 Central Park V2 test routes, tools/sheldon/
+ *
+ * Conditions (all within-segment):
+ *   - route: {shortest, smoothest}
+ *   - drift: {5 ft (app default granularity), R ft} where R is chosen PER
+ *     EXPERT SET by grid search so the MEAN beacon count across that set's
+ *     segments approximates the expert's mean hand-placed count. This
+ *     replaces the old match-N mode: it tests comparable beacon budgets
+ *     WITHOUT constraining the algorithm to the expert's per-segment answer.
+ *
+ * Also: walking distance (our routes; the expert's own path length is the
+ * OSRM pedestrian route THROUGH their waypoints — a reference measurement,
+ * never an algorithm input), beacon counts, and off-route sensitivity values.
+ * Expert path lengths are cached in the previous segment_stats.csv; segments
+ * missing from the cache are routed live (network to the OSRM backends).
+ *
+ * Inputs: tools/segments/<segment>_app_output.json + tools/sheldon/...,
  *         tools/segments_constrained/russ_waypoints.json,
- *         OSRM foot-distance server to reconstruct Russ's path
- *         (OSRM_FOOT_URL, default http://localhost:5001/route/v1/foot).
+ *         tools/sheldon_waypoints.json,
+ *         tools/segment_anchors.json (cached Overpass forks/crossings),
+ *         previous segment_stats.csv (cached len_expert_path_ft).
  *
- * Output: tools/analysis/segment_stats.csv
+ * Output: tools/analysis/segment_stats.csv + collect_meta.json
  *
  * Usage:
  *   node --experimental-strip-types tools/analysis/collect_stats.mts
@@ -26,20 +41,23 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import {
-  placeBeaconsDP,
   polylineLengthFt,
   tuneDP,
+  CORNER_ANCHOR_DEG,
   EARTH_RADIUS_FT,
+  TURN_GAIN,
   type LonLat,
 } from "../../app/src/lib/beacon.ts";
+import { fetchRoute } from "../../app/src/lib/routing.ts";
 
-const DRIFT_FT = 5;
+const DRIFT_APP_FT = 5;
 const STEP_FT = 20;
-const OSRM_FOOT =
-  process.env.OSRM_FOOT_URL ?? "http://localhost:5001/route/v1/foot";
+/** Grid for the count-matched drift search. */
+const DRIFT_GRID = Array.from({ length: 29 }, (_, i) => 10 + i * 5); // 10..150
 
 const here = dirname(fileURLToPath(import.meta.url));
 const toolsDir = join(here, "..");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const DEG_TO_FT = (Math.PI / 180) * EARTH_RADIUS_FT;
 function haversineFt(a: LonLat, b: LonLat): number {
@@ -50,20 +68,20 @@ function haversineFt(a: LonLat, b: LonLat): number {
   );
 }
 
-function nn(russ: LonLat[], beacons: LonLat[]) {
-  const d = russ.map((p) => Math.min(...beacons.map((b) => haversineFt(p, b))));
+function nn(expert: LonLat[], beacons: LonLat[]) {
+  const d = expert.map((p) => Math.min(...beacons.map((b) => haversineFt(p, b))));
   return {
     mean: d.reduce((a, b) => a + b, 0) / d.length,
     max: Math.max(...d),
   };
 }
 
-/** Max distance from Russ's waypoints to the route polyline: large values
- *  mean he walked a different path, so beacon agreement is bounded by route
- *  choice, not placement. Used for the path-match sensitivity split. */
-function offRouteMaxFt(russ: LonLat[], coords: LonLat[]): number {
+/** Max distance from the expert's waypoints to the route polyline: large
+ *  values mean they walked a different path, so beacon agreement is bounded
+ *  by route choice, not placement. Used for the path-match sensitivity split. */
+function offRouteMaxFt(expert: LonLat[], coords: LonLat[]): number {
   let worst = 0;
-  for (const p of russ) {
+  for (const p of expert) {
     let best = Infinity;
     const lat0 = (p[1] * Math.PI) / 180;
     const sx = DEG_TO_FT * Math.cos(lat0);
@@ -88,105 +106,203 @@ function offRouteMaxFt(russ: LonLat[], coords: LonLat[]): number {
   return worst;
 }
 
-function beaconsAtDrift(coords: LonLat[]): LonLat[] {
-  return tuneDP(coords, DRIFT_FT, { stepFt: STEP_FT }).result.beacons.map(
-    (b) => [b[0], b[1]] as LonLat,
-  );
+type AnchorMap = Record<
+  string,
+  { forksAlongFt: number[]; crossingsAlongFt: number[] }
+>;
+
+function placeApp(
+  coords: LonLat[],
+  driftFt: number,
+  anchors: { forksAlongFt: number[]; crossingsAlongFt: number[] } | undefined,
+): LonLat[] {
+  const anchorsAlongFt = anchors
+    ? [...anchors.forksAlongFt, ...anchors.crossingsAlongFt]
+    : [];
+  return tuneDP(coords, driftFt, {
+    stepFt: STEP_FT,
+    turnGain: TURN_GAIN,
+    cornerThresholdDeg: CORNER_ANCHOR_DEG,
+    anchorsAlongFt,
+  }).result.beacons.map((b) => [b[0], b[1]] as LonLat);
 }
 
-function beaconsAtN(coords: LonLat[], n: number): LonLat[] {
-  return placeBeaconsDP(coords, { maxCount: n, stepFt: STEP_FT }).beacons.map(
-    (b) => [b[0], b[1]] as LonLat,
-  );
-}
-
-/** Length of Russ's suggested path, reconstructed by snapping the walk
- *  through his waypoints to the footpath network. Reference measurement of
- *  HIS route -- not a Pharos routing mode. */
-async function russPathLenFt(points: LonLat[]): Promise<number> {
-  const coordStr = points.map((p) => `${p[0]},${p[1]}`).join(";");
-  const url = `${OSRM_FOOT}/${coordStr}?overview=full&geometries=geojson&continue_straight=false`;
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`OSRM HTTP ${resp.status}`);
-  const data = await resp.json();
-  if (data.code !== "Ok" || !data.routes?.length) {
-    throw new Error(`OSRM error: ${data.message ?? data.code}`);
+/** Expert's own path: OSRM pedestrian route through their waypoints, summed
+ *  leg by leg — same measurement the original Russ collection used. */
+async function expertPathLenFt(waypoints: LonLat[]): Promise<number> {
+  let total = 0;
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const route = await fetchRoute(waypoints[i], waypoints[i + 1], "pedestrian");
+    total += polylineLengthFt(route.coords);
+    await sleep(200);
   }
-  const coords = (data.routes[0].geometry.coordinates as number[][]).map(
-    (c) => [c[0], c[1]] as LonLat,
-  );
-  return polylineLengthFt(coords);
+  return total;
+}
+
+interface ExpertSegment {
+  name: string;
+  park: string;
+  waypoints: Array<{ lat: number; lon: number }>;
+  expert: string;
+  dir: string;
 }
 
 async function main() {
-  const russAll: Array<{
-    name: string;
-    park: string;
-    waypoints: Array<{ lat: number; lon: number }>;
-  }> = JSON.parse(
-    await readFile(
-      join(toolsDir, "segments_constrained", "russ_waypoints.json"),
-      "utf8",
-    ),
+  const russAll: ExpertSegment[] = (
+    JSON.parse(
+      await readFile(
+        join(toolsDir, "segments_constrained", "russ_waypoints.json"),
+        "utf8",
+      ),
+    ) as Array<{ name: string; park: string; waypoints: Array<{ lat: number; lon: number }> }>
+  ).map((s) => ({ ...s, expert: "Russ", dir: "segments" }));
+  const sheldonAll: ExpertSegment[] = (
+    JSON.parse(
+      await readFile(join(toolsDir, "sheldon_waypoints.json"), "utf8"),
+    ) as Array<{ name: string; park: string; waypoints: Array<{ lat: number; lon: number }> }>
+  ).map((s) => ({ ...s, expert: "Sheldon", dir: "sheldon" }));
+  const expertAll = [...russAll, ...sheldonAll];
+
+  const anchorMap: AnchorMap = JSON.parse(
+    await readFile(join(toolsDir, "segment_anchors.json"), "utf8"),
   );
+
+  // Cached expert path lengths (route through their waypoints, via OSRM at
+  // collection time; routes and waypoints are unchanged). The pre-Sheldon CSV
+  // used the column name len_russ_path_ft.
+  const lenBySeg = new Map<string, string>();
+  try {
+    const prev = await readFile(join(here, "segment_stats.csv"), "utf8");
+    const prevRows = prev.trim().split("\n");
+    const prevHeader = prevRows[0].split(",");
+    const segIdx = prevHeader.indexOf("segment");
+    let lenIdx = prevHeader.indexOf("len_expert_path_ft");
+    if (lenIdx === -1) lenIdx = prevHeader.indexOf("len_russ_path_ft");
+    for (const r of prevRows.slice(1)) {
+      const f = r.split(",");
+      lenBySeg.set(f[segIdx], f[lenIdx]);
+    }
+  } catch {
+    /* cold cache: all lengths routed live */
+  }
+
+  // Load all segments once.
+  const segs = [];
+  for (const seg of expertAll) {
+    const out = JSON.parse(
+      await readFile(
+        join(toolsDir, seg.dir, `${seg.name}_app_output.json`),
+        "utf8",
+      ),
+    );
+    segs.push({
+      name: seg.name,
+      park: seg.park,
+      expert: seg.expert,
+      shortest: out.routeCoords as LonLat[],
+      smoothest: out.smoothRouteCoords as LonLat[],
+      expertPts: seg.waypoints.map((w) => [w.lon, w.lat] as LonLat),
+      aShort: anchorMap[`${seg.name}/shortest`],
+      aSmooth: anchorMap[`${seg.name}/smoothest`],
+    });
+  }
+
+  // ---- Per-expert grid search for the count-matched drift R ---------------
+  const experts = [...new Set(segs.map((s) => s.expert))];
+  const metaByExpert: Record<
+    string,
+    { driftRFt: number; meanExpertN: number; meanCountAtR: number }
+  > = {};
+  const rByExpert = new Map<string, number>();
+  for (const expert of experts) {
+    const es = segs.filter((s) => s.expert === expert);
+    const meanN = es.reduce((a, s) => a + s.expertPts.length, 0) / es.length;
+    let bestR = DRIFT_GRID[0];
+    let bestGap = Infinity;
+    let bestMean = 0;
+    for (const r of DRIFT_GRID) {
+      let total = 0;
+      for (const s of es) {
+        total += placeApp(s.shortest, r, s.aShort).length;
+        total += placeApp(s.smoothest, r, s.aSmooth).length;
+      }
+      const meanCount = total / (es.length * 2);
+      const gap = Math.abs(meanCount - meanN);
+      if (gap < bestGap) {
+        bestGap = gap;
+        bestR = r;
+        bestMean = meanCount;
+      }
+    }
+    rByExpert.set(expert, bestR);
+    metaByExpert[expert] = {
+      driftRFt: bestR,
+      meanExpertN: Number(meanN.toFixed(2)),
+      meanCountAtR: Number(bestMean.toFixed(2)),
+    };
+    process.stderr.write(
+      `${expert}: count-matched drift R = ${bestR} ft ` +
+        `(mean count ${bestMean.toFixed(1)} vs expert ${meanN.toFixed(1)})\n`,
+    );
+  }
 
   const rows: string[] = [
     [
       "segment",
+      "expert",
       "park",
-      "russ_n",
+      "expert_n",
       "len_shortest_ft",
       "len_smoothest_ft",
-      "len_russ_path_ft",
+      "len_expert_path_ft",
       "count_drift5_shortest",
       "count_drift5_smoothest",
+      "count_driftR_shortest",
+      "count_driftR_smoothest",
       "nn_mean_drift5_shortest",
       "nn_max_drift5_shortest",
       "nn_mean_drift5_smoothest",
       "nn_max_drift5_smoothest",
-      "nn_mean_matchN_shortest",
-      "nn_max_matchN_shortest",
-      "nn_mean_matchN_smoothest",
-      "nn_max_matchN_smoothest",
-      "russ_offroute_shortest_ft",
-      "russ_offroute_smoothest_ft",
+      "nn_mean_driftR_shortest",
+      "nn_max_driftR_shortest",
+      "nn_mean_driftR_smoothest",
+      "nn_max_driftR_smoothest",
+      "expert_offroute_shortest_ft",
+      "expert_offroute_smoothest_ft",
     ].join(","),
   ];
 
-  for (const seg of russAll) {
-    const out = JSON.parse(
-      await readFile(
-        join(toolsDir, "segments", `${seg.name}_app_output.json`),
-        "utf8",
-      ),
-    );
-    const shortest: LonLat[] = out.routeCoords;
-    const smooth: LonLat[] = out.smoothRouteCoords;
-    const russPts: LonLat[] = seg.waypoints.map(
-      (w) => [w.lon, w.lat] as LonLat,
-    );
-    const n = russPts.length;
+  for (const s of segs) {
+    const R = rByExpert.get(s.expert)!;
+    const d5short = placeApp(s.shortest, DRIFT_APP_FT, s.aShort);
+    const d5smooth = placeApp(s.smoothest, DRIFT_APP_FT, s.aSmooth);
+    const dRshort = placeApp(s.shortest, R, s.aShort);
+    const dRsmooth = placeApp(s.smoothest, R, s.aSmooth);
 
-    const d5short = beaconsAtDrift(shortest);
-    const d5smooth = beaconsAtDrift(smooth);
-    const nShort = beaconsAtN(shortest, n);
-    const nSmooth = beaconsAtN(smooth, n);
-
-    const nn1 = nn(russPts, d5short);
-    const nn2 = nn(russPts, d5smooth);
-    const nn3 = nn(russPts, nShort);
-    const nn4 = nn(russPts, nSmooth);
+    const nn1 = nn(s.expertPts, d5short);
+    const nn2 = nn(s.expertPts, d5smooth);
+    const nn3 = nn(s.expertPts, dRshort);
+    const nn4 = nn(s.expertPts, dRsmooth);
+    let expertLen = lenBySeg.get(s.name);
+    if (!expertLen) {
+      process.stderr.write(`  routing ${s.expert}'s path for ${s.name}...\n`);
+      expertLen = (await expertPathLenFt(s.expertPts)).toFixed(1);
+      lenBySeg.set(s.name, expertLen);
+    }
 
     rows.push(
       [
-        seg.name,
-        seg.park,
-        n,
-        polylineLengthFt(shortest).toFixed(1),
-        polylineLengthFt(smooth).toFixed(1),
-        (await russPathLenFt(russPts)).toFixed(1),
+        s.name,
+        s.expert,
+        s.park,
+        s.expertPts.length,
+        polylineLengthFt(s.shortest).toFixed(1),
+        polylineLengthFt(s.smoothest).toFixed(1),
+        expertLen,
         d5short.length,
         d5smooth.length,
+        dRshort.length,
+        dRsmooth.length,
         nn1.mean.toFixed(1),
         nn1.max.toFixed(1),
         nn2.mean.toFixed(1),
@@ -195,16 +311,31 @@ async function main() {
         nn3.max.toFixed(1),
         nn4.mean.toFixed(1),
         nn4.max.toFixed(1),
-        offRouteMaxFt(russPts, shortest).toFixed(1),
-        offRouteMaxFt(russPts, smooth).toFixed(1),
+        offRouteMaxFt(s.expertPts, s.shortest).toFixed(1),
+        offRouteMaxFt(s.expertPts, s.smoothest).toFixed(1),
       ].join(","),
     );
-    process.stderr.write(`  ok ${seg.name}\n`);
+    process.stderr.write(`  ok ${s.name}\n`);
   }
 
   await mkdir(here, { recursive: true });
   await writeFile(join(here, "segment_stats.csv"), rows.join("\n") + "\n");
-  process.stderr.write(`Wrote tools/analysis/segment_stats.csv (${rows.length - 1} segments)\n`);
+  await writeFile(
+    join(here, "collect_meta.json"),
+    JSON.stringify(
+      {
+        experts: metaByExpert,
+        stepFt: STEP_FT,
+        turnGain: TURN_GAIN,
+        cornerThresholdDeg: CORNER_ANCHOR_DEG,
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+  process.stderr.write(
+    `Wrote tools/analysis/segment_stats.csv (${rows.length - 1} segments) + collect_meta.json\n`,
+  );
 }
 
 main().catch((err) => {

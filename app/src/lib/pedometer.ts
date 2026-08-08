@@ -45,6 +45,25 @@ export const MISTRUST_MAX_MS = 15_000;
 export const STEPS_MAX_FT = 400;
 export const STEPS_MAX_MS = 90_000;
 
+/**
+ * Per-user stride calibration. CMPedometer's distance model is fit to
+ * sighted gait; low-vision walkers average ~30% shorter strides (and
+ * cane gait breaks the rhythm the model expects), so raw pedometer
+ * distance can run well ahead of reality — which would fire crossing
+ * warnings EARLY during substitution. Every clean anchor-to-anchor
+ * interval under healthy GPS yields (gps route distance) / (pedometer
+ * distance): that ratio IS this walker's correction. Learned via a
+ * clamped EMA; both deltas must clear a floor so noise doesn't teach.
+ */
+export const STRIDE_SCALE_MIN = 0.5;
+export const STRIDE_SCALE_MAX = 1.5;
+export const STRIDE_EMA_ALPHA = 0.15;
+export const CALIB_MIN_INTERVAL_FT = 20;
+/** Ratios outside this window are garbage (GPS jump slipped through,
+ *  pedometer stall) and must not teach. */
+export const CALIB_RATIO_MIN = 0.4;
+export const CALIB_RATIO_MAX = 2.0;
+
 const FT_PER_M = 3.28084;
 
 // --------------------------------------------------------------------------
@@ -64,6 +83,9 @@ export interface StepsFusionState {
   anchorAtMs: number;
   /** First moment a fresh fix started disagreeing with the estimate. */
   mistrustSinceMs: number | null;
+  /** Learned (gps distance)/(pedometer distance) ratio for THIS walker.
+   *  1.0 until taught; persisted by the caller across trips. */
+  strideScale: number;
 }
 
 export interface FusionResult {
@@ -74,12 +96,16 @@ export interface FusionResult {
   state: StepsFusionState;
 }
 
-export function initialStepsState(): StepsFusionState {
+export function initialStepsState(strideScale = 1.0): StepsFusionState {
   return {
     anchorAlongFt: null,
     anchorPedoFt: 0,
     anchorAtMs: 0,
     mistrustSinceMs: null,
+    strideScale: Math.min(
+      STRIDE_SCALE_MAX,
+      Math.max(STRIDE_SCALE_MIN, strideScale),
+    ),
   };
 }
 
@@ -94,7 +120,7 @@ export function fuseAlongRoute(
   pedoFt: number,
   nowMs: number,
 ): FusionResult {
-  const walkedFt = Math.max(0, pedoFt - state.anchorPedoFt);
+  const walkedFt = Math.max(0, (pedoFt - state.anchorPedoFt) * state.strideScale);
   const estimate =
     state.anchorAlongFt != null ? state.anchorAlongFt + walkedFt : null;
   const estimateValid =
@@ -127,7 +153,30 @@ export function fuseAlongRoute(
     }
     // Trusted fix: re-anchor (only when plausibly on-route — a far
     // off-route fix still WINS as the position, it just must not drag
-    // the steps anchor with it).
+    // the steps anchor with it). Clean forward intervals also teach the
+    // stride scale: (gps route delta) / (raw pedometer delta). Skipped
+    // when mistrust was active (contaminated interval).
+    let strideScale = state.strideScale;
+    if (
+      state.anchorAlongFt != null &&
+      state.mistrustSinceMs == null &&
+      gps.offRouteFt <= ANCHOR_MAX_OFFROUTE_FT
+    ) {
+      const gpsDeltaFt = gps.alongFt - state.anchorAlongFt;
+      const pedoDeltaFt = pedoFt - state.anchorPedoFt;
+      if (gpsDeltaFt >= CALIB_MIN_INTERVAL_FT && pedoDeltaFt >= CALIB_MIN_INTERVAL_FT) {
+        const ratio = gpsDeltaFt / pedoDeltaFt;
+        if (ratio >= CALIB_RATIO_MIN && ratio <= CALIB_RATIO_MAX) {
+          strideScale = Math.min(
+            STRIDE_SCALE_MAX,
+            Math.max(
+              STRIDE_SCALE_MIN,
+              strideScale + STRIDE_EMA_ALPHA * (ratio - strideScale),
+            ),
+          );
+        }
+      }
+    }
     const next: StepsFusionState =
       gps.offRouteFt <= ANCHOR_MAX_OFFROUTE_FT
         ? {
@@ -135,6 +184,7 @@ export function fuseAlongRoute(
             anchorPedoFt: pedoFt,
             anchorAtMs: nowMs,
             mistrustSinceMs: null,
+            strideScale,
           }
         : { ...state, mistrustSinceMs: null };
     return { source: "gps", alongFt: null, state: next };

@@ -386,7 +386,14 @@
   let pedoAvailable = $state(false);
   let stepsFallback = $state(false);
   let stepsSource = $state<"gps" | "steps" | "none">("gps");
-  let stepsState: StepsFusionState = initialStepsState();
+  // Learned per-walker stride correction (low-vision strides run ~30%
+  // shorter than the pedometer's sighted-gait model assumes; the fusion
+  // learns each walker's true ratio from GPS and we persist it).
+  function storedStrideScale(): number {
+    const v = Number(localStorage.getItem("pharos.strideScale"));
+    return Number.isFinite(v) && v > 0 ? v : 1.0;
+  }
+  let stepsState: StepsFusionState = initialStepsState(storedStrideScale());
   let pedoTotalFt = 0;
   let pedoHandle: PluginListenerHandle | null = null;
   let lastGpsProj: GpsProj | null = null;
@@ -501,7 +508,7 @@
     maxAlongFt = 0;
     lastProjAlongFt = null;
     lastBeaconAnnounceAlongFt = -Infinity;
-    stepsState = initialStepsState();
+    stepsState = initialStepsState(stepsState.strideScale);
     lastGpsProj = null;
     stepsSource = "gps";
   });
@@ -1167,8 +1174,12 @@
    *  the steps estimate should drive navigation this instant. */
   function stepsFusionTick(nowMs: number): LonLat | null {
     if (!stepsFallback || !trip || !routeCumFt.length) return null;
+    const prevScale = stepsState.strideScale;
     const r = fuseAlongRoute(stepsState, lastGpsProj, pedoTotalFt, nowMs);
     stepsState = r.state;
+    if (Math.abs(r.state.strideScale - prevScale) > 0.001) {
+      localStorage.setItem("pharos.strideScale", String(r.state.strideScale));
+    }
     noteStepsSource(r.source);
     if (r.source === "steps" && r.alongFt != null) {
       return pointAtAlongFt(trip.route.coords, routeCumFt, r.alongFt);
@@ -1187,7 +1198,7 @@
         return;
       }
       pedoTotalFt = 0;
-      stepsState = initialStepsState();
+      stepsState = initialStepsState(storedStrideScale());
       pedoHandle = await watchPedometer((s) => {
         pedoTotalFt = s.totalFt;
       });

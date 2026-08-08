@@ -1,0 +1,17 @@
+{
+  "experts": {
+    "Russ": {
+      "driftRFt": 140,
+      "meanExpertN": 5.13,
+      "meanCountAtR": 9.68
+    },
+    "Sheldon": {
+      "driftRFt": 115,
+      "meanExpertN": 6.5,
+      "meanCountAtR": 7.57
+    }
+  },
+  "stepFt": 20,
+  "turnGain": 2,
+  "cornerThresholdDeg": 30
+}
