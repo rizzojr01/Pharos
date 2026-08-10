@@ -346,11 +346,14 @@ function placeDP(coords, maxDriftFt, anchorsAlongFt) {
   }
   const forkIdx = (anchorsAlongFt ?? []).map(toIdx);
   const anchors = corner.filter(i => i >= 2 && i <= last - 2);
+  const cornerSeeds = [...anchors];
+  const forkSeeds = [];
   for (const idx of [...forkIdx].sort((a, b) => a - b)) {
     if (idx < 2 || idx > last - 2) continue;
     if (corner.some(c => Math.abs(c - idx) <= 5)) continue;
     if (anchors.some(a => Math.abs(a - idx) <= 2)) continue;
     anchors.push(idx);
+    forkSeeds.push(idx);
   }
   anchors.sort((a, b) => a - b);
   const seeds = [0, ...anchors, last];
@@ -371,7 +374,28 @@ function placeDP(coords, maxDriftFt, anchorsAlongFt) {
   for (const s of spans) if (s.dRaw > driftFt) driftFt = s.dRaw;
   return { samples, indices,
            beacons: indices.map(i => cornerExact.get(i) ?? [samples[i][0], samples[i][1]]),
-           driftFt };
+           driftFt, cornerSeeds, forkSeeds, snapIdx: [...cornerExact.keys()] };
+}
+
+// Why each placed beacon exists, for the hover tooltip. Placement-neutral:
+// derived from placeDP's seed metadata after the fact. Crossing wins so the
+// label always matches the amber render; interior beacons that were neither
+// mandatory anchors nor endpoints exist only because the drift budget was
+// exceeded on their span.
+function beaconReasons(r, kinds) {
+  const cornerSet = new Set(r.cornerSeeds);
+  const forkSet = new Set(r.forkSeeds);
+  const snapSet = new Set(r.snapIdx);
+  const last = r.samples.length - 1;
+  return r.indices.map((idx, n) => {
+    if (idx === 0) return "route start";
+    if (idx === last) return "route end";
+    if (kinds[n] === "crossing") return "street crossing — mandatory";
+    if (cornerSet.has(idx)) return "sharp corner (≥" + CORNER_ANCHOR_DEG + "°) — mandatory";
+    if (forkSet.has(idx)) return "walkway fork / decision point — mandatory";
+    if (snapSet.has(idx)) return "drift budget exceeded — snapped to corner apex";
+    return "drift budget exceeded";
+  });
 }
 
 // Beacons within 40 ft along-route of a street crossing render amber and
@@ -615,7 +639,9 @@ async function main() {
   high-drift budgets favor sharp corners over gentle arcs. Matching the app,
   sharp turns (&ge;${CORNER_ANCHOR_DEG}&deg;), walkway forks, and street
   crossings are MANDATORY beacons at any budget; crossing beacons render
-  <span style="color:#b45309;font-weight:bold">amber</span>. The slider runs
+  <span style="color:#b45309;font-weight:bold">amber</span>. <b>Hover any
+  Pharos beacon to see why it was placed</b> (start/end, sharp corner,
+  walkway fork, street crossing, or drift budget exceeded). The slider runs
   the app's real algorithm live; ~90 ft lands near the expert's beacon count
   on average. "Match the expert's N" is the benchmark mode: placement
   constrained to exactly the expert's beacon count for a 1:1 comparison (no
@@ -678,9 +704,11 @@ function placeAtDrift(coords, D, russPts, anchorsAlongFt, crossingsAlongFt) {
     for (const b of r.beacons) best = Math.min(best, distFt(p, b));
     nnSum += best; nnMax = Math.max(nnMax, best);
   }
+  const kinds = classifyClient(r.indices, crossingsAlongFt);
   return {
     beacons: r.beacons,
-    kinds: classifyClient(r.indices, crossingsAlongFt),
+    kinds,
+    reasons: beaconReasons(r, kinds),
     count: r.beacons.length,
     driftFt: Math.round(r.driftFt * 10) / 10,
     nnMeanFt: Math.round(nnSum / russPts.length),
@@ -709,12 +737,16 @@ function show() {
   const latlngs = r.coords.map(c => [c[1], c[0]]);
   layers.route = L.polyline(latlngs, { color: COLORS.route, weight: 3, opacity: 0.85 }).addTo(map);
   // few beacons (match-N / high drift): numbered like Russ's; many: dots
+  // Match-N has no seed metadata (pure count-constrained DP, no mandatory
+  // anchors): every interior pick is the next turn-weighted worst-drift apex.
+  const reasons = p.reasons ?? p.beacons.map((_, n) =>
+    n === 0 ? "route start" : n === p.count - 1 ? "route end"
+      : "count-constrained corner-first pick");
   layers.beacons = L.layerGroup(p.beacons.map((b, n) => {
     const crossing = p.kinds && p.kinds[n] === "crossing";
     const color = crossing ? COLORS.crossing : COLORS.beacons;
-    const tip = crossing
-      ? "Beacon " + (n + 1) + " of " + p.count + " — street crossing"
-      : (p.count <= 12 ? "Pharos #" + (n + 1) : "Beacon " + (n + 1) + " of " + p.count);
+    const tip = (p.count <= 12 ? "Pharos #" + (n + 1) : "Beacon " + (n + 1) + " of " + p.count) +
+      " — " + reasons[n];
     return p.count <= 12
       ? L.marker([b[1], b[0]], { icon: numIcon(n + 1, color), zIndexOffset: 500 })
           .bindTooltip(tip)
