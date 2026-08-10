@@ -381,17 +381,29 @@ function placeDP(coords, maxDriftFt, anchorsAlongFt) {
 // derived from placeDP's seed metadata after the fact. Crossing wins so the
 // label always matches the amber render; interior beacons that were neither
 // mandatory anchors nor endpoints exist only because the drift budget was
-// exceeded on their span.
-function beaconReasons(r, kinds) {
+// exceeded on their span. Forks are seeded only when no sharp corner sits
+// within 5 samples (the corner beacon covers the junction), so corner and
+// endpoint beacons note a co-located fork — without that, park routes
+// (where you usually turn AT the fork) would almost never show fork labels.
+function beaconReasons(r, kinds, forksAlongFt) {
   const cornerSet = new Set(r.cornerSeeds);
   const forkSet = new Set(r.forkSeeds);
   const snapSet = new Set(r.snapIdx);
   const last = r.samples.length - 1;
+  const rawForkIdx = (forksAlongFt ?? []).map(ft =>
+    Math.min(last - 1, Math.max(1, Math.round(ft / STEP_FT))));
+  const nearFork = (idx, tol) => rawForkIdx.some(f => Math.abs(f - idx) <= tol);
   return r.indices.map((idx, n) => {
-    if (idx === 0) return "route start";
-    if (idx === last) return "route end";
+    if (idx === 0 || idx === last) {
+      const which = idx === 0 ? "route start" : "route end";
+      return nearFork(idx, 2) ? which + " (also a walkway fork)" : which;
+    }
     if (kinds[n] === "crossing") return "street crossing — mandatory";
-    if (cornerSet.has(idx)) return "sharp corner (≥" + CORNER_ANCHOR_DEG + "°) — mandatory";
+    if (cornerSet.has(idx)) {
+      return nearFork(idx, 5)
+        ? "sharp corner at a walkway fork — mandatory"
+        : "sharp corner (≥" + CORNER_ANCHOR_DEG + "°) — mandatory";
+    }
     if (forkSet.has(idx)) return "walkway fork / decision point — mandatory";
     if (snapSet.has(idx)) return "drift budget exceeded — snapped to corner apex";
     return "drift budget exceeded";
@@ -696,7 +708,7 @@ function distFt(a, b) {
 
 // Live run of the app's placement (placeDP above is a self-tested port of
 // placeBeaconsDP) at the slider's drift budget, plus nearest-to-Russ stats.
-function placeAtDrift(coords, D, russPts, anchorsAlongFt, crossingsAlongFt) {
+function placeAtDrift(coords, D, russPts, anchorsAlongFt, crossingsAlongFt, forksAlongFt) {
   const r = placeDP(coords, D, anchorsAlongFt);
   let nnSum = 0, nnMax = 0;
   for (const p of russPts) {
@@ -708,7 +720,7 @@ function placeAtDrift(coords, D, russPts, anchorsAlongFt, crossingsAlongFt) {
   return {
     beacons: r.beacons,
     kinds,
-    reasons: beaconReasons(r, kinds),
+    reasons: beaconReasons(r, kinds, forksAlongFt),
     count: r.beacons.length,
     driftFt: Math.round(r.driftFt * 10) / 10,
     nnMeanFt: Math.round(nnSum / russPts.length),
@@ -732,7 +744,8 @@ function show() {
   const anchors = (r.forksAlongFt ?? []).concat(r.crossingsAlongFt ?? []);
   const p = countMode === "matchN"
     ? r.dpN
-    : placeAtDrift(r.coords, drift, russPts, anchors, r.crossingsAlongFt ?? []);
+    : placeAtDrift(r.coords, drift, russPts, anchors, r.crossingsAlongFt ?? [],
+        r.forksAlongFt ?? []);
   Object.values(layers).forEach(l => l && map.removeLayer(l));
   const latlngs = r.coords.map(c => [c[1], c[0]]);
   layers.route = L.polyline(latlngs, { color: COLORS.route, weight: 3, opacity: 0.85 }).addTo(map);
