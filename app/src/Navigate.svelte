@@ -100,6 +100,7 @@
     stopGeoFix,
     type VpsFix,
   } from "./lib/geoFix";
+  import { NearbyWatcher } from "./lib/nearby";
   import type { PluginListenerHandle } from "@capacitor/core";
   import { saveCurrentTrip, type Trip } from "./lib/storage";
   import RouteMap from "./RouteMap.svelte";
@@ -416,6 +417,65 @@
   let describeLatencyMs = $state<number | null>(null);
   let describeTicker: ReturnType<typeof setInterval> | null = null;
 
+  // Aware mode: a perception session with NO planned route. Sensors, wake
+  // lock, camera scanning, scene description, and the callout channels all
+  // run; beacon audio has no target and stays off until a trip is planned.
+  // Active exactly when a session is running without a trip.
+  const awareActive = $derived(running && !trip);
+
+  // Live callout menu: which channels may SPEAK. Scanning/haptics continue
+  // regardless (silence is a choice about the voice channel, not about
+  // perception). Persisted so the menu survives relaunches; effective
+  // immediately in both aware and navigation sessions.
+  let calloutObstacles = $state(
+    localStorage.getItem("pharos.callout.obstacles") !== "0",
+  );
+  let calloutCrossings = $state(
+    localStorage.getItem("pharos.callout.crossings") !== "0",
+  );
+  let calloutPois = $state(localStorage.getItem("pharos.callout.pois") !== "0");
+
+  // Location-radius crossing/place watcher (lib/nearby.ts). Only the
+  // channels the menu enables are fetched and spoken. In a navigation
+  // session the route pipeline owns crossing warnings (timed by
+  // along-route distance), so the nearby watcher only adds places there.
+  let nearby: NearbyWatcher | null = null;
+
+  function changeCallout(
+    channel: "obstacles" | "crossings" | "pois",
+    on: boolean,
+  ): void {
+    const labels = {
+      obstacles: "Obstacle callouts",
+      crossings: "Crossing callouts",
+      pois: "Place callouts",
+    } as const;
+    if (channel === "obstacles") calloutObstacles = on;
+    else if (channel === "crossings") calloutCrossings = on;
+    else calloutPois = on;
+    localStorage.setItem(`pharos.callout.${channel}`, on ? "1" : "0");
+    announce(`${labels[channel]} ${on ? "on" : "off"}.`, { dedupeMs: 500 });
+  }
+
+  function nearbyTick(pos: LonLat): void {
+    if (!nearby) return;
+    const wantCrossings = awareActive && calloutCrossings;
+    const wantPois = calloutPois;
+    if (!wantCrossings && !wantPois) return;
+    const hd = heading ? effectiveHeadingDeg(heading) : null;
+    for (const c of nearby.tick(pos, hd, {
+      crossings: wantCrossings,
+      pois: wantPois,
+    })) {
+      if (c.kind === "crossing") {
+        void crossingHaptic();
+        announce(c.message, { interrupt: true, dedupeMs: 3000 });
+      } else {
+        announce(c.message, { dedupeMs: 5000 });
+      }
+    }
+  }
+
   // Precise fix (VPS): optional ARCore Geospatial position/heading source.
   // Off by default; when on, fresh sub-10 m fixes replace raw GPS and
   // fresh sub-15 deg headings replace the compass (lib/geoFix.ts policy).
@@ -706,7 +766,10 @@
       const state = deriveGuidanceState(result);
       const worthwhile = shouldAnnounceGuidance(prevGuidanceState, state);
       prevGuidanceState = state;
-      if (worthwhile && now - lastScoutAnnounceAt >= PATH_SCOUT_INTERVAL_MS) {
+      // Callout menu: obstacles muted = scanning continues (preview, depth,
+      // reassurance haptics) but the voice channel stays silent.
+      if (worthwhile && calloutObstacles &&
+          now - lastScoutAnnounceAt >= PATH_SCOUT_INTERVAL_MS) {
         // Last-line defenses kept from the fixed-cadence era: never
         // restart a same-shaped sentence, never stomp our own in-flight
         // speech mid-clause (defer one cycle instead).
@@ -1443,6 +1506,7 @@
     proj: { distanceAlongRouteFt: number; offRouteFt: number } | null,
   ): void {
     if (!trip || !engine) return;
+    if (!calloutCrossings) return; // muted in the callout menu
     const crossings = trip.crossings;
     if (!crossings || !crossings.length) return;
     if (!proj) return;
@@ -1707,6 +1771,7 @@
           const hd = effectiveHeadingDeg(heading);
           if (hd != null) update(navPos, hd, true);
         }
+        nearbyTick(navPos); // place callouts (menu-gated) during navigation
       });
       unsubHeading = handle.heading.subscribe((h) => {
         if (!h) return;
@@ -1726,6 +1791,7 @@
       // 5. Wake lock.
       await acquireWakeLock();
 
+      nearby = new NearbyWatcher();
       running = true;
       if (glassesMode) void startGlassesScanning();
       // Fold the crossings count into the start announcement. Plan.svelte
@@ -1754,8 +1820,54 @@
     }
   }
 
+  /** Aware-mode start: the perception session without a route. Mirrors
+   *  start() minus everything that needs a beacon target -- no AudioEngine,
+   *  no update() loop. Sensors feed the nearby watcher (crossings/places by
+   *  proximity) and the status display; OpenPath, scene description, depth,
+   *  and glasses run exactly as they do in navigation. */
+  async function startAware(): Promise<void> {
+    if (running || trip) return;
+    error = null;
+    try {
+      if (glassesMode) void connectGlasses();
+      // Permissions must come from this user-gesture handler.
+      await requestOrientationPermission();
+
+      const handle = await startSensors();
+      stopSensors = handle.stop;
+      unsubPos = handle.position.subscribe((raw) => {
+        if (!raw) return;
+        const chosen = choosePosition(raw, vpsFix, Date.now());
+        usingVpsPosition = chosen.vps;
+        position = chosen.fix;
+        userMapPos = chosen.fix.position;
+        nearbyTick(chosen.fix.position);
+      });
+      unsubHeading = handle.heading.subscribe((h) => {
+        if (h) heading = h;
+      });
+
+      if (preciseFixEnabled) await startPreciseFix();
+      await acquireWakeLock();
+
+      nearby = new NearbyWatcher();
+      running = true;
+      if (glassesMode) void startGlassesScanning();
+      announce(
+        "Aware mode on. No route set. Callouts follow the menu on screen; " +
+          "lift the phone to scan ahead. Plan a trip any time for beacon guidance.",
+        { interrupt: true },
+      );
+    } catch (e) {
+      error = `Could not start: ${(e as Error).message}`;
+      announce(error, { interrupt: true });
+      await stop();
+    }
+  }
+
   async function stop(): Promise<void> {
     running = false;
+    nearby = null;
     if (engine) {
       await engine.stop();
       engine = null;
@@ -1866,154 +1978,42 @@
 <section class="screen" aria-labelledby="nav-title">
   <h1 id="nav-title">Navigate</h1>
 
-  {#if !trip}
-    <p>No trip planned.</p>
-    <button type="button" onclick={onExit}>Back to plan</button>
-  {:else}
-    <p class="route">
-      {trip.startLabel ?? "Start"} <span aria-hidden="true">→</span> {trip.endLabel ?? "End"}
-    </p>
+  <!-- Live callout menu: which channels may speak. Rendered in both aware
+       and navigation sessions; changes apply immediately. -->
+  {#snippet calloutMenu()}
+    <fieldset class="mode-switch">
+      <legend>Callout: obstacles (OpenPath)</legend>
+      <button type="button" class:selected={!calloutObstacles}
+              aria-pressed={!calloutObstacles}
+              onclick={() => changeCallout("obstacles", false)}>Off</button>
+      <button type="button" class:selected={calloutObstacles}
+              aria-pressed={calloutObstacles}
+              onclick={() => changeCallout("obstacles", true)}>On</button>
+    </fieldset>
+    <fieldset class="mode-switch">
+      <legend>Callout: street crossings</legend>
+      <button type="button" class:selected={!calloutCrossings}
+              aria-pressed={!calloutCrossings}
+              onclick={() => changeCallout("crossings", false)}>Off</button>
+      <button type="button" class:selected={calloutCrossings}
+              aria-pressed={calloutCrossings}
+              onclick={() => changeCallout("crossings", true)}>On</button>
+    </fieldset>
+    <fieldset class="mode-switch">
+      <legend>Callout: places of interest</legend>
+      <button type="button" class:selected={!calloutPois}
+              aria-pressed={!calloutPois}
+              onclick={() => changeCallout("pois", false)}>Off</button>
+      <button type="button" class:selected={calloutPois}
+              aria-pressed={calloutPois}
+              onclick={() => changeCallout("pois", true)}>On</button>
+    </fieldset>
+  {/snippet}
 
-    <RouteMap
-      routeCoords={trip.route.coords}
-      beacons={trip.tune.result.beacons}
-      beaconKinds={trip.beaconKinds ?? []}
-      nextBeaconIdx={beaconIdx}
-      userPos={userMapPos ?? position?.position ?? null}
-      accuracyM={position?.accuracyM ?? null}
-      arrivalRadiusFt={arrivalRadiusFt}
-      crossings={trip.crossings ?? []}
-      surface={trip.surface ?? []}
-    />
-
-    {#if !running && !arrived}
-      {#if error}
-        <p class="muted">Navigation could not start.</p>
-        <button type="button" class="primary big" onclick={() => void start()}>
-          Retry
-        </button>
-      {:else if autoStarted}
-        <p class="muted">Navigation paused.</p>
-        <button type="button" class="primary big" onclick={() => void start()}>
-          Resume
-        </button>
-      {:else}
-        <p class="muted">Starting navigation...</p>
-      {/if}
-    {:else if running}
-      <div class="status-grid" role="group" aria-label="Navigation status">
-        <div class="cell">
-          <span class="label">Beacon</span>
-          <span class="value">{beaconIdx} / {totalBeacons - 1}</span>
-        </div>
-        <div class="cell">
-          <span class="label">Distance</span>
-          <span class="value">
-            {distanceFt == null ? "--" : `${Math.round(distanceFt)} ft`}
-          </span>
-        </div>
-        <div class="cell wide">
-          <span class="label">Direction</span>
-          <span class="value">{fmtBearing(bearingDiff)}</span>
-        </div>
-        <div class="cell">
-          <span class="label">GPS</span>
-          <span class="value">
-            {position == null
-              ? "..."
-              : `±${usingVpsPosition && position.accuracyM < 1 ? position.accuracyM.toFixed(1) : Math.round(position.accuracyM)} m${usingVpsPosition ? " VPS" : ""}`}
-          </span>
-        </div>
-        <div class="cell">
-          <span class="label">Heading</span>
-          <span class="value">
-            {heading == null
-              ? "..."
-              : `${Math.round(heading.headingDeg)}° (${heading.source})`}
-          </span>
-        </div>
-      </div>
-
-      <fieldset class="mode-switch">
-        <legend>Audio mode</legend>
-        <button type="button" class:selected={mode === "continuous"}
-                aria-pressed={mode === "continuous"}
-                onclick={() => changeMode("continuous")}>Continuous</button>
-        <button type="button" class:selected={mode === "rhythmic"}
-                aria-pressed={mode === "rhythmic"}
-                onclick={() => changeMode("rhythmic")}>Rhythmic</button>
-      </fieldset>
-
-      <fieldset class="mode-switch rate-fieldset">
-        <legend>Beacon rate</legend>
-        <div class="rate-row">
-          <span class="rate-end" aria-hidden="true">Slow</span>
-          <input
-            type="range"
-            class="rate-slider"
-            min="0.5"
-            max="4"
-            step="0.1"
-            value={pulseHz}
-            disabled={mode !== "rhythmic"}
-            aria-label="Beacon pulse rate, pulses per second"
-            aria-valuetext={`${pulseHz.toFixed(1)} per second`}
-            oninput={(e) => setPulseRateLive(+e.currentTarget.value)}
-            onchange={(e) => announcePulseRate(+e.currentTarget.value)}
-          />
-          <span class="rate-end" aria-hidden="true">Fast</span>
-          <span class="rate-value" aria-hidden="true">{pulseHz.toFixed(1)}/s</span>
-        </div>
-        {#if mode !== "rhythmic"}
-          <p class="rate-hint">Rate applies in Rhythmic mode.</p>
-        {/if}
-      </fieldset>
-
-      <fieldset class="mode-switch rate-fieldset">
-        <legend>Beacon density</legend>
-        <label for="navDrift">
-          Maximum drift: <strong>{navDriftFt} ft</strong> &mdash; {trip?.tune.beaconCount ?? 0} beacons
-        </label>
-        <input id="navDrift" type="range" min="1" max="150" step="1"
-               value={navDriftFt}
-               aria-valuemin="1" aria-valuemax="150" aria-valuenow={navDriftFt}
-               aria-valuetext="{navDriftFt} feet"
-               oninput={(e) => retuneDrift(Number((e.target as HTMLInputElement).value))} />
-      </fieldset>
-
-      <fieldset class="mode-switch">
-        <legend>Beacon</legend>
-        <button type="button" class:selected={beaconSound === "tone"}
-                aria-pressed={beaconSound === "tone"}
-                onclick={() => changeBeaconSound("tone")}>Tone</button>
-        <button type="button" class:selected={beaconSound === "sonar"}
-                aria-pressed={beaconSound === "sonar"}
-                onclick={() => changeBeaconSound("sonar")}>Sonar</button>
-        <button type="button" class:selected={beaconSound === "tick"}
-                aria-pressed={beaconSound === "tick"}
-                onclick={() => changeBeaconSound("tick")}>Tick</button>
-      </fieldset>
-
-      <fieldset class="mode-switch">
-        <legend>Spatial</legend>
-        <button type="button" class:selected={panMode === "stereo"}
-                aria-pressed={panMode === "stereo"}
-                onclick={() => changePanMode("stereo")}>Stereo</button>
-        <button type="button" class:selected={panMode === "hrtf"}
-                aria-pressed={panMode === "hrtf"}
-                onclick={() => changePanMode("hrtf")}>HRTF</button>
-      </fieldset>
-
-      <fieldset class="mode-switch">
-        <legend>GPS</legend>
-        <button type="button" class:selected={!snapToRoute}
-                aria-pressed={!snapToRoute}
-                onclick={() => changeSnap(false)}>Raw</button>
-        <button type="button" class:selected={snapToRoute}
-                aria-pressed={snapToRoute}
-                onclick={() => changeSnap(true)}>Snap to route</button>
-      </fieldset>
-
+  <!-- Perception controls shared by aware and navigation sessions:
+       precise fix, glasses, voice, OpenPath (engine/preview/depth),
+       steps fallback (trips only), describer, describe button. -->
+  {#snippet perceptionControls()}
       {#if geoFixAvailable}
         <fieldset class="mode-switch">
           <legend>
@@ -2162,7 +2162,7 @@
             {/if}
           {/each}
         {/if}
-        {#if pedoAvailable}
+        {#if pedoAvailable && trip}
           <fieldset class="mode-switch">
             <legend>
               Steps fallback{#if stepsFallback && stepsSource === "steps"}&nbsp;(active){/if}
@@ -2237,7 +2237,204 @@
           {/if}
         </button>
       {/if}
+  {/snippet}
 
+  {#if !trip}
+    {#if !running}
+      <p class="muted">
+        No route set. Start aware mode for obstacle, crossing, and place
+        callouts plus scene description with no destination — or plan a
+        trip for beacon navigation.
+      </p>
+      <button type="button" class="primary big" onclick={() => void startAware()}>
+        {error ? "Retry aware mode" : "Start aware mode"}
+      </button>
+      <button type="button" class="big" onclick={onExit}>Plan a trip</button>
+    {:else}
+      <p class="route">Aware mode — no route set</p>
+      <div class="status-grid" role="group" aria-label="Aware status">
+        <div class="cell">
+          <span class="label">GPS</span>
+          <span class="value">
+            {position == null
+              ? "..."
+              : `±${usingVpsPosition && position.accuracyM < 1 ? position.accuracyM.toFixed(1) : Math.round(position.accuracyM)} m${usingVpsPosition ? " VPS" : ""}`}
+          </span>
+        </div>
+        <div class="cell">
+          <span class="label">Heading</span>
+          <span class="value">
+            {heading == null
+              ? "..."
+              : `${Math.round(heading.headingDeg)}° (${heading.source})`}
+          </span>
+        </div>
+        <div class="cell wide">
+          <span class="label">Scanning</span>
+          <span class="value">
+            {pathScoutActive
+              ? "scanning"
+              : glassesMode
+                ? glassesStatus
+                : "lift the phone"}
+          </span>
+        </div>
+      </div>
+      {@render calloutMenu()}
+      {@render perceptionControls()}
+      <button type="button" class="big" onclick={onExit}>
+        Add a destination (plan a trip)
+      </button>
+      <button type="button" class="danger big" onclick={stop}>Stop</button>
+    {/if}
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {:else}
+    <p class="route">
+      {trip.startLabel ?? "Start"} <span aria-hidden="true">→</span> {trip.endLabel ?? "End"}
+    </p>
+
+    <RouteMap
+      routeCoords={trip.route.coords}
+      beacons={trip.tune.result.beacons}
+      beaconKinds={trip.beaconKinds ?? []}
+      nextBeaconIdx={beaconIdx}
+      userPos={userMapPos ?? position?.position ?? null}
+      accuracyM={position?.accuracyM ?? null}
+      arrivalRadiusFt={arrivalRadiusFt}
+      crossings={trip.crossings ?? []}
+      surface={trip.surface ?? []}
+    />
+
+    {#if !running && !arrived}
+      {#if error}
+        <p class="muted">Navigation could not start.</p>
+        <button type="button" class="primary big" onclick={() => void start()}>
+          Retry
+        </button>
+      {:else if autoStarted}
+        <p class="muted">Navigation paused.</p>
+        <button type="button" class="primary big" onclick={() => void start()}>
+          Resume
+        </button>
+      {:else}
+        <p class="muted">Starting navigation...</p>
+      {/if}
+    {:else if running}
+      <div class="status-grid" role="group" aria-label="Navigation status">
+        <div class="cell">
+          <span class="label">Beacon</span>
+          <span class="value">{beaconIdx} / {totalBeacons - 1}</span>
+        </div>
+        <div class="cell">
+          <span class="label">Distance</span>
+          <span class="value">
+            {distanceFt == null ? "--" : `${Math.round(distanceFt)} ft`}
+          </span>
+        </div>
+        <div class="cell wide">
+          <span class="label">Direction</span>
+          <span class="value">{fmtBearing(bearingDiff)}</span>
+        </div>
+        <div class="cell">
+          <span class="label">GPS</span>
+          <span class="value">
+            {position == null
+              ? "..."
+              : `±${usingVpsPosition && position.accuracyM < 1 ? position.accuracyM.toFixed(1) : Math.round(position.accuracyM)} m${usingVpsPosition ? " VPS" : ""}`}
+          </span>
+        </div>
+        <div class="cell">
+          <span class="label">Heading</span>
+          <span class="value">
+            {heading == null
+              ? "..."
+              : `${Math.round(heading.headingDeg)}° (${heading.source})`}
+          </span>
+        </div>
+      </div>
+
+      <fieldset class="mode-switch">
+        <legend>Audio mode</legend>
+        <button type="button" class:selected={mode === "continuous"}
+                aria-pressed={mode === "continuous"}
+                onclick={() => changeMode("continuous")}>Continuous</button>
+        <button type="button" class:selected={mode === "rhythmic"}
+                aria-pressed={mode === "rhythmic"}
+                onclick={() => changeMode("rhythmic")}>Rhythmic</button>
+      </fieldset>
+
+      <fieldset class="mode-switch rate-fieldset">
+        <legend>Beacon rate</legend>
+        <div class="rate-row">
+          <span class="rate-end" aria-hidden="true">Slow</span>
+          <input
+            type="range"
+            class="rate-slider"
+            min="0.5"
+            max="4"
+            step="0.1"
+            value={pulseHz}
+            disabled={mode !== "rhythmic"}
+            aria-label="Beacon pulse rate, pulses per second"
+            aria-valuetext={`${pulseHz.toFixed(1)} per second`}
+            oninput={(e) => setPulseRateLive(+e.currentTarget.value)}
+            onchange={(e) => announcePulseRate(+e.currentTarget.value)}
+          />
+          <span class="rate-end" aria-hidden="true">Fast</span>
+          <span class="rate-value" aria-hidden="true">{pulseHz.toFixed(1)}/s</span>
+        </div>
+        {#if mode !== "rhythmic"}
+          <p class="rate-hint">Rate applies in Rhythmic mode.</p>
+        {/if}
+      </fieldset>
+
+      <fieldset class="mode-switch rate-fieldset">
+        <legend>Beacon density</legend>
+        <label for="navDrift">
+          Maximum drift: <strong>{navDriftFt} ft</strong> &mdash; {trip?.tune.beaconCount ?? 0} beacons
+        </label>
+        <input id="navDrift" type="range" min="1" max="150" step="1"
+               value={navDriftFt}
+               aria-valuemin="1" aria-valuemax="150" aria-valuenow={navDriftFt}
+               aria-valuetext="{navDriftFt} feet"
+               oninput={(e) => retuneDrift(Number((e.target as HTMLInputElement).value))} />
+      </fieldset>
+
+      <fieldset class="mode-switch">
+        <legend>Beacon</legend>
+        <button type="button" class:selected={beaconSound === "tone"}
+                aria-pressed={beaconSound === "tone"}
+                onclick={() => changeBeaconSound("tone")}>Tone</button>
+        <button type="button" class:selected={beaconSound === "sonar"}
+                aria-pressed={beaconSound === "sonar"}
+                onclick={() => changeBeaconSound("sonar")}>Sonar</button>
+        <button type="button" class:selected={beaconSound === "tick"}
+                aria-pressed={beaconSound === "tick"}
+                onclick={() => changeBeaconSound("tick")}>Tick</button>
+      </fieldset>
+
+      <fieldset class="mode-switch">
+        <legend>Spatial</legend>
+        <button type="button" class:selected={panMode === "stereo"}
+                aria-pressed={panMode === "stereo"}
+                onclick={() => changePanMode("stereo")}>Stereo</button>
+        <button type="button" class:selected={panMode === "hrtf"}
+                aria-pressed={panMode === "hrtf"}
+                onclick={() => changePanMode("hrtf")}>HRTF</button>
+      </fieldset>
+
+      <fieldset class="mode-switch">
+        <legend>GPS</legend>
+        <button type="button" class:selected={!snapToRoute}
+                aria-pressed={!snapToRoute}
+                onclick={() => changeSnap(false)}>Raw</button>
+        <button type="button" class:selected={snapToRoute}
+                aria-pressed={snapToRoute}
+                onclick={() => changeSnap(true)}>Snap to route</button>
+      </fieldset>
+
+      {@render calloutMenu()}
+      {@render perceptionControls()}
       <button type="button" class="danger big" onclick={stop}>Stop</button>
     {:else}
       <p class="ok big">Arrived.</p>
