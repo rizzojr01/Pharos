@@ -38,9 +38,11 @@
 
   interface Props {
     onPlanned: (trip: Trip) => void;
+    /** Enter aware mode: the perception session with no route. */
+    onAware?: () => void;
   }
 
-  let { onPlanned }: Props = $props();
+  let { onPlanned, onAware }: Props = $props();
 
   let startMode = $state<StartMode>("search");
   let endMode = $state<EndMode>("search");
@@ -389,6 +391,16 @@
 <section class="screen" aria-labelledby="plan-title">
   <h1 id="plan-title">Plan a trip</h1>
   <p class="muted">Enter where you're starting and where you're going.</p>
+
+  {#if onAware}
+    <button type="button" onclick={onAware}>
+      Explore without a route — aware mode
+    </button>
+    <p class="muted small">
+      Obstacle, crossing, and place callouts plus scene description, with no
+      destination set. You can plan a trip at any time for beacon guidance.
+    </p>
+  {/if}
 
   <fieldset>
     <legend>Describe your walk</legend>

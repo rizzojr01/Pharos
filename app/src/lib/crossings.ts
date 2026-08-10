@@ -380,7 +380,7 @@ function elementCenter(el: OverpassElement): LonLat | null {
   return null;
 }
 
-function parseKind(tags: Record<string, string>): CrossingKind {
+export function parseKind(tags: Record<string, string>): CrossingKind {
   // OSM has used both `crossing=*` and `crossing_ref=*` historically.
   const c = tags["crossing"] ?? tags["crossing_ref"];
   if (c == null) return "unknown";
@@ -406,7 +406,7 @@ function parseKind(tags: Record<string, string>): CrossingKind {
   return "unknown";
 }
 
-function parseBoolTag(v: string | undefined): boolean | null {
+export function parseBoolTag(v: string | undefined): boolean | null {
   if (v == null) return null;
   if (v === "yes" || v === "true" || v === "1") return true;
   if (v === "no" || v === "false" || v === "0") return false;

@@ -9,13 +9,17 @@
   let screen = $state<Screen>("plan");
   let trip = $state<Trip | null>(null);
   let live = $state("");
+  // Set when the user explicitly chose aware mode (no route). Guards the
+  // cold-boot rehydrate below so a slow storage read can't resurrect an
+  // old trip mid-aware-session and auto-start navigation.
+  let awareChosen = false;
 
   liveAnnouncement.subscribe((m) => (live = m));
 
   // Cold-boot: rehydrate the last cached trip so users returning to the app
   // see it on the Navigate tab.
   void loadCurrentTrip().then((t) => {
-    if (t && !trip) trip = t;
+    if (t && !trip && !awareChosen) trip = t;
   });
 </script>
 
@@ -28,7 +32,10 @@
   </nav>
 
   {#if screen === "plan"}
-    <Plan onPlanned={(t) => { trip = t; screen = "navigate"; }} />
+    <Plan
+      onPlanned={(t) => { awareChosen = false; trip = t; screen = "navigate"; }}
+      onAware={() => { awareChosen = true; trip = null; screen = "navigate"; }}
+    />
   {:else}
     <Navigate bind:trip onExit={() => (screen = "plan")} />
   {/if}
