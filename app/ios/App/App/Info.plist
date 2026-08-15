@@ -71,6 +71,7 @@
 		<string>audio</string>
 		<string>bluetooth-peripheral</string>
 		<string>external-accessory</string>
+		<string>location</string>
 	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>

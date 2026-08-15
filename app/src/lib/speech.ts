@@ -8,7 +8,7 @@
 
 import { SpeechRecognition } from "@capacitor-community/speech-recognition";
 
-import { announce } from "./a11y";
+import { announce, cancelSpeech } from "./a11y";
 
 export async function safeSpeechAvailable(): Promise<boolean> {
   try {
@@ -45,8 +45,9 @@ export async function startListening(
     return null;
   }
 
-  // The mic must not transcribe the app's own voice.
-  if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
+  // The mic must not transcribe the app's own voice (whichever TTS
+  // engine — native AVSpeechSynthesizer or WebKit — owns it).
+  cancelSpeech();
 
   let last = "";
   let done = false;

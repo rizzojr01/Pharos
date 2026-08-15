@@ -59,6 +59,8 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(PathScoutPlugin())
         bridge?.registerPluginInstance(GeoFixPlugin())
         bridge?.registerPluginInstance(MetaGlassesPlugin())
+        bridge?.registerPluginInstance(BackgroundLocationPlugin())
+        bridge?.registerPluginInstance(NativeSpeechPlugin())
     }
 }
 

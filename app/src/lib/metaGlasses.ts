@@ -47,7 +47,13 @@ export interface MetaGlassesPlugin {
   reregister(): Promise<{ registered: boolean }>;
   addListener(
     event: "glassesStatus",
-    cb: (data: { state: GlassesState; detail?: string }) => void,
+    cb: (data: {
+      state: GlassesState;
+      detail?: string;
+      /** Speakable cause of the last stream drop (thermal, battery,
+       *  transport...) riding along on "reconnecting" events. */
+      reason?: string;
+    }) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -111,7 +117,7 @@ export async function reregisterGlasses(): Promise<{ ok: boolean; error?: string
 }
 
 export async function watchGlassesStatus(
-  cb: (data: { state: GlassesState; detail?: string }) => void,
+  cb: (data: { state: GlassesState; detail?: string; reason?: string }) => void,
 ): Promise<PluginListenerHandle | null> {
   try {
     return await Native.addListener("glassesStatus", cb);

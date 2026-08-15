@@ -29,6 +29,7 @@
 		87D9F0252FD0001000CCAA50 /* MWDATCamera in Frameworks */ = {isa = PBXBuildFile; productRef = 87D9F0222FD0001000CCAA50 /* MWDATCamera */; };
 		87D9F0262FD0001000CCAA50 /* MWDATMockDevice in Frameworks */ = {isa = PBXBuildFile; productRef = 87D9F0232FD0001000CCAA50 /* MWDATMockDevice */; };
 		87D9F0282FD0001000CCAA50 /* GlassesFrameSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87D9F0272FD0001000CCAA50 /* GlassesFrameSource.swift */; };
+		87D9F0072FD0000200CCAAEE /* BackgroundNav.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87D9F0062FD0000200CCAAEE /* BackgroundNav.swift */; };
 		87D9F00D2FD0000300CCAA50 /* MLXHuggingFace in Frameworks */ = {isa = PBXBuildFile; productRef = 87D9F00A2FD0000300CCAA50 /* MLXHuggingFace */; };
 		87D9F00E2FD0000300CCAA50 /* HuggingFace in Frameworks */ = {isa = PBXBuildFile; productRef = 87D9F00B2FD0000300CCAA50 /* HuggingFace */; };
 		87D9F00F2FD0000300CCAA50 /* Tokenizers in Frameworks */ = {isa = PBXBuildFile; productRef = 87D9F00C2FD0000300CCAA50 /* Tokenizers */; };
@@ -55,6 +56,7 @@
 		87D9F0062FD0000200CCAACC /* FastVLM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FastVLM.swift; sourceTree = "<group>"; };
 		87D9F0102FD0000400CCAA50 /* GeoFixPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoFixPlugin.swift; sourceTree = "<group>"; };
 		87D9F0272FD0001000CCAA50 /* GlassesFrameSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassesFrameSource.swift; sourceTree = "<group>"; };
+		87D9F0062FD0000200CCAAEE /* BackgroundNav.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundNav.swift; sourceTree = "<group>"; };
 		AF277DCFFFF123FFC6DF26C7 /* Pods_App.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_App.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		AF51FD2D460BCFE21FA515B2 /* Pods-App.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.release.xcconfig"; path = "Pods/Target Support Files/Pods-App/Pods-App.release.xcconfig"; sourceTree = "<group>"; };
 		FC68EB0AF532CFC21C3344DD /* Pods-App.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.debug.xcconfig"; path = "Pods/Target Support Files/Pods-App/Pods-App.debug.xcconfig"; sourceTree = "<group>"; };
@@ -119,6 +121,7 @@
 				87D9F0062FD0000200CCAACC /* FastVLM.swift */,
 				87D9F0102FD0000400CCAA50 /* GeoFixPlugin.swift */,
 				87D9F0272FD0001000CCAA50 /* GlassesFrameSource.swift */,
+				87D9F0062FD0000200CCAAEE /* BackgroundNav.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -296,6 +299,7 @@
 				87D9F0072FD0000200CCAACC /* FastVLM.swift in Sources */,
 				87D9F0112FD0000400CCAA50 /* GeoFixPlugin.swift in Sources */,
 				87D9F0282FD0001000CCAA50 /* GlassesFrameSource.swift in Sources */,
+				87D9F0072FD0000200CCAAEE /* BackgroundNav.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -19,6 +19,11 @@
 import { Geolocation, type Position } from "@capacitor/geolocation";
 import { writable, type Readable } from "svelte/store";
 
+import {
+  safeBackgroundLocationAvailable,
+  startBackgroundLocation,
+  type BackgroundWatchHandle,
+} from "./backgroundLocation";
 import type { LonLat } from "./beacon";
 
 const MOVING_SPEED_MPS = 1.0;
@@ -124,8 +129,19 @@ export async function startSensors(): Promise<SensorHandle> {
   );
   window.addEventListener("deviceorientation", orientationListener);
 
-  // ---- Capacitor Geolocation watcher ------------------------------------- //
+  // ---- Position watcher --------------------------------------------------- //
+  // Prefer the native BackgroundLocation plugin: its CLLocationManager
+  // keeps delivering fixes (and keeps the whole process alive) with the
+  // screen off / app backgrounded, which Capacitor Geolocation's watch
+  // does not. Same CoreLocation authorization underneath, so the
+  // permission flow below covers both paths.
   let watchId: string | null = null;
+  let bgWatch: BackgroundWatchHandle | null = null;
+  const ingestFix = (fix: PositionFix) => {
+    lastFix = fix;
+    positionStore.set(fix);
+    recomputeHeading();
+  };
   try {
     const perm = await Geolocation.checkPermissions();
     if (perm.location !== "granted") {
@@ -134,26 +150,39 @@ export async function startSensors(): Promise<SensorHandle> {
         errorsStore.set("Location permission denied");
       }
     }
-    watchId = await Geolocation.watchPosition(
-      { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 },
-      (pos: Position | null, err) => {
-        if (err) {
-          errorsStore.set(err.message ?? String(err));
-          return;
-        }
-        if (!pos) return;
-        const fix: PositionFix = {
-          position: [pos.coords.longitude, pos.coords.latitude],
-          accuracyM: pos.coords.accuracy ?? Number.POSITIVE_INFINITY,
-          speedMps: pos.coords.speed,
-          courseDeg: pos.coords.heading,
-          timestamp: pos.timestamp,
-        };
-        lastFix = fix;
-        positionStore.set(fix);
-        recomputeHeading();
-      },
-    );
+    if (await safeBackgroundLocationAvailable()) {
+      bgWatch = await startBackgroundLocation(
+        (fix) => {
+          ingestFix({
+            position: [fix.longitude, fix.latitude],
+            accuracyM: fix.accuracy >= 0 ? fix.accuracy : Number.POSITIVE_INFINITY,
+            speedMps: fix.speed ?? null,
+            courseDeg: fix.course ?? null,
+            timestamp: fix.timestamp,
+          });
+        },
+        (message) => errorsStore.set(message),
+      );
+    }
+    if (!bgWatch) {
+      watchId = await Geolocation.watchPosition(
+        { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 },
+        (pos: Position | null, err) => {
+          if (err) {
+            errorsStore.set(err.message ?? String(err));
+            return;
+          }
+          if (!pos) return;
+          ingestFix({
+            position: [pos.coords.longitude, pos.coords.latitude],
+            accuracyM: pos.coords.accuracy ?? Number.POSITIVE_INFINITY,
+            speedMps: pos.coords.speed,
+            courseDeg: pos.coords.heading,
+            timestamp: pos.timestamp,
+          });
+        },
+      );
+    }
   } catch (e) {
     errorsStore.set(`Geolocation start failed: ${(e as Error).message}`);
   }
@@ -164,6 +193,10 @@ export async function startSensors(): Promise<SensorHandle> {
       orientationListener as EventListener,
     );
     window.removeEventListener("deviceorientation", orientationListener);
+    if (bgWatch) {
+      try { await bgWatch.stop(); } catch { /* ok */ }
+      bgWatch = null;
+    }
     if (watchId != null) {
       try { await Geolocation.clearWatch({ id: watchId }); } catch { /* ok */ }
       watchId = null;

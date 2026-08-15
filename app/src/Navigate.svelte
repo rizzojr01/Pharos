@@ -24,6 +24,7 @@
     arrivalHaptic,
     crossingHaptic,
     finalHaptic,
+    isSpeechActiveNow,
     isSpeechEnabled,
     releaseWakeLock,
     setSpeechEnabled,
@@ -625,6 +626,13 @@
     void watchGlassesStatus((s) => {
       const prev = glassesStatus;
       glassesStatus = s.state;
+      // Timestamped trail for field diagnosis of stream drops (pairs
+      // with the native [Glasses] NSLog lines in the device console).
+      console.info(
+        `[glasses] ${prev} -> ${s.state}` +
+          (s.detail ? ` | ${s.detail}` : "") +
+          (s.reason ? ` | reason: ${s.reason}` : ""),
+      );
       if (s.state === "streaming" && prev !== "streaming") {
         resetGuidancePolicy();
       }
@@ -644,7 +652,13 @@
           needsRegistration: "Glasses need setup in the Meta AI app.",
           permissionDenied: "Camera permission for the glasses was denied in Meta AI.",
         };
-        const msg = spoken[s.state];
+        // A drop with a known cause (glasses too hot, battery critical,
+        // Wi-Fi gone) says WHY — actionable for a blind walker in a way
+        // "connection lost" is not.
+        const msg =
+          s.state === "reconnecting" && s.reason
+            ? `Glasses connection lost. ${s.reason} Reconnecting.`
+            : spoken[s.state];
         // Reconnect attempts cycle states every few seconds during an
         // outage; say "Reconnecting" once, not once per attempt.
         const dedupeMs = s.state === "reconnecting" ? 20000 : 3000;
@@ -775,9 +789,7 @@
         // speech mid-clause (defer one cycle instead).
         const shape = (s: string) => s.replace(/\d+/g, "#");
         const scoutSpeechInFlight =
-          typeof speechSynthesis !== "undefined" &&
-          (speechSynthesis.speaking || speechSynthesis.pending) &&
-          now - lastScoutAnnounceAt < 12000;
+          isSpeechActiveNow() && now - lastScoutAnnounceAt < 12000;
         if (shape(result.guidance) === shape(lastScoutGuidance) &&
             now - lastScoutAnnounceAt < 9000) {
           // Same sentence shape, recently spoken: let it finish.
