@@ -6,9 +6,13 @@
  * which routes through the GNSS chip rather than network/wifi.
  *
  * Heading: blends two sources because neither is reliable on its own:
- *   - DeviceOrientation (compass) -- works while standing still, but on iOS
- *     it requires explicit permission and on Android the magnetometer is
- *     often miscalibrated indoors / near steel.
+ *   - Compass -- native CLLocationManager heading events when the
+ *     BackgroundLocation plugin runs (they keep flowing with the screen
+ *     off, where WebKit's deviceorientation goes silent and froze the
+ *     beacon pan/pitch), else webview DeviceOrientation. Works while
+ *     standing still, but on iOS the web path requires explicit
+ *     permission and on Android the magnetometer is often miscalibrated
+ *     indoors / near steel.
  *   - GPS course-over-ground -- robust and absolute, but only meaningful
  *     when the user is actually walking (speed > ~1 m/s).
  *
@@ -27,6 +31,10 @@ import {
 import type { LonLat } from "./beacon";
 
 const MOVING_SPEED_MPS = 1.0;
+/** While native heading fixes are at most this stale, webview
+ *  deviceorientation events are ignored (both read the same
+ *  magnetometer; alternating between them just adds jitter). */
+const NATIVE_HEADING_FRESH_MS = 3000;
 
 export interface PositionFix {
   position: LonLat;
@@ -82,6 +90,7 @@ export async function startSensors(): Promise<SensorHandle> {
   const errorsStore = writable<string | null>(null);
 
   let lastCompassDeg: number | null = null;
+  let lastNativeHeadingMs = 0;
   let lastFix: PositionFix | null = null;
 
   const recomputeHeading = () => {
@@ -107,6 +116,8 @@ export async function startSensors(): Promise<SensorHandle> {
 
   // ---- DeviceOrientation listener ---------------------------------------- //
   const orientationListener = (e: DeviceOrientationEvent) => {
+    // Native CLLocationManager heading takes precedence while flowing.
+    if (Date.now() - lastNativeHeadingMs < NATIVE_HEADING_FRESH_MS) return;
     // Prefer iOS's `webkitCompassHeading` (degrees clockwise from true north).
     const ios = (e as unknown as { webkitCompassHeading?: number })
       .webkitCompassHeading;
@@ -162,6 +173,14 @@ export async function startSensors(): Promise<SensorHandle> {
           });
         },
         (message) => errorsStore.set(message),
+        (h) => {
+          // Native compass fix: same fusion slot as the web compass, but
+          // keeps updating with the screen off / app backgrounded.
+          if (h.accuracy != null && h.accuracy < 0) return; // invalid per CoreLocation
+          lastCompassDeg = h.headingDeg;
+          lastNativeHeadingMs = Date.now();
+          recomputeHeading();
+        },
       );
     }
     if (!bgWatch) {

@@ -39,8 +39,39 @@
  *                   listenability preference), independent of alignment.
  */
 
+import { registerPlugin } from "@capacitor/core";
+
 import type { LonLat } from "./beacon";
 import { bearingDeg } from "./beacon";
+
+// Native engine (BeaconAudio.swift): the same graph on AVAudioEngine.
+// iOS interrupts the webview's AudioContext the moment the screen locks,
+// so on-device the AudioEngine class below acts as a thin controller that
+// computes pan/pitch/gain values and forwards them to the native plugin;
+// the Web Audio path remains the full implementation for web/Android.
+interface BeaconAudioNative {
+  available(): Promise<{ available: boolean }>;
+  configure(opts: {
+    mode: AudioMode; panMode: PanMode; beaconSound: BeaconSound;
+    masterGain: number; pulseHz: number;
+  }): Promise<void>;
+  start(): Promise<void>;
+  stop(): Promise<void>;
+  setPose(opts: {
+    eastM: number; northM: number; headingDeg: number;
+    pitchRate: number; distGain: number;
+  }): Promise<void>;
+  setAccuracyGain(opts: { gain: number }): Promise<void>;
+  setMode(opts: { mode: AudioMode }): Promise<void>;
+  setPulseRate(opts: { hz: number }): Promise<void>;
+  setBeaconSound(opts: { sound: BeaconSound }): Promise<void>;
+  setPanMode(opts: { panMode: PanMode }): Promise<void>;
+  playArrival(): Promise<void>;
+  playFinal(): Promise<void>;
+  playCrossing(): Promise<void>;
+}
+
+const NativeBeacon = registerPlugin<BeaconAudioNative>("BeaconAudio");
 
 const SMOOTH_TC = 0.15;          // seconds, AudioParam setTargetAtTime time const
 
@@ -67,6 +98,14 @@ const DEFAULT_PULSE_HZ = 1.5;
 export function alignmentToPitch(alignment: number): number {
   const a = Math.max(0, Math.min(1, alignment));
   return PITCH_OFF_AXIS + (PITCH_ON_AXIS - PITCH_OFF_AXIS) * a;
+}
+
+/** GPS accuracy (m) -> confidence gain [0..1]. Shared by both engines. */
+export function accuracyToGain(accuracyM: number): number {
+  if (!Number.isFinite(accuracyM) || accuracyM <= 0) return 0;
+  if (accuracyM <= ACC_FULL_M) return 1;
+  if (accuracyM >= ACC_MUTE_M) return 0;
+  return (ACC_MUTE_M - accuracyM) / (ACC_MUTE_M - ACC_FULL_M);
 }
 
 /** Clamp a requested pulse rate (pulses/sec) to the supported band. */
@@ -141,6 +180,9 @@ export class AudioEngine {
   private lastBeacon: LonLat | null = null;
   private lastHeading = 0;
   private running = false;
+  /** True when the native AVAudioEngine owns playback (survives screen
+   *  lock); the Web Audio graph below is then never built. */
+  private native = false;
 
   constructor(opts: AudioEngineOptions = {}) {
     this.mode = opts.mode ?? "continuous";
@@ -152,7 +194,24 @@ export class AudioEngine {
 
   /** Lazy-initialize the AudioContext. MUST be called from a user gesture. */
   async init(): Promise<void> {
-    if (this.ctx) return;
+    if (this.ctx || this.native) return;
+    // Prefer the native engine on device: web audio dies on screen lock.
+    try {
+      const probe = await NativeBeacon.available();
+      if (probe.available) {
+        await NativeBeacon.configure({
+          mode: this.mode,
+          panMode: this.panMode,
+          beaconSound: this.beaconSound,
+          masterGain: this.gateMasterGain,
+          pulseHz: this.pulseHz,
+        });
+        this.native = true;
+        return;
+      }
+    } catch {
+      /* plugin absent (web/Android): fall through to Web Audio */
+    }
     const Ctor: typeof AudioContext =
       (window as unknown as { webkitAudioContext?: typeof AudioContext })
         .webkitAudioContext ?? window.AudioContext;
@@ -193,6 +252,12 @@ export class AudioEngine {
 
   /** Begin guidance audio. Call after init() + setBeacon() + setUserPose(). */
   start(): void {
+    if (this.native) {
+      if (this.running) return;
+      this.running = true;
+      void NativeBeacon.start().catch(() => { this.running = false; });
+      return;
+    }
     if (!this.ctx || !this.gate || !this.toneBuf || this.running) return;
     this.toneSrc = this.ctx.createBufferSource();
     this.toneSrc.buffer = this.toneBuf;
@@ -207,13 +272,11 @@ export class AudioEngine {
 
   /** Update the user's GPS position and compass heading (deg from north). */
   setUserPose(userPos: LonLat, beaconPos: LonLat, headingDeg: number): void {
-    if (!this.ctx || !this.panner || !this.distanceGain) return;
+    if (!this.native && (!this.ctx || !this.panner || !this.distanceGain)) return;
 
     this.lastPos = userPos;
     this.lastBeacon = beaconPos;
     this.lastHeading = headingDeg;
-
-    const t = this.ctx.currentTime;
 
     // Off-axis angle in radians: 0 = beacon dead ahead, +pi/2 = beacon
     // directly to the user's right, -pi/2 = directly to the left, +/-pi
@@ -226,6 +289,31 @@ export class AudioEngine {
     const eastM =
       ((beaconPos[0] - userPos[0]) * Math.PI / 180) * 6_378_137 * Math.cos(lat0);
     const northM = ((beaconPos[1] - userPos[1]) * Math.PI / 180) * 6_378_137;
+
+    // Distance attenuation: gentle inverse curve so a 50-100 m beacon
+    // stays clearly audible; floors out past ~300 m.
+    const distM = Math.hypot(eastM, northM);
+    const dGain = Math.max(
+      DIST_GAIN_FLOOR,
+      REF_DIST_M / (REF_DIST_M + DIST_ROLLOFF * Math.max(0, distM - REF_DIST_M)),
+    );
+
+    // Alignment in [0, 1]: 1 = facing the beacon, 0 = facing exactly
+    // away. Drives the beacon PITCH (higher = on-target) in both modes.
+    this.alignment = Math.max(0, Math.cos(offRad));
+
+    if (this.native) {
+      // Native engine: ship the computed control values; spatialization
+      // (equal-power pan or HRTF per panMode) happens in AVAudioEngine.
+      void NativeBeacon.setPose({
+        eastM, northM, headingDeg,
+        pitchRate: alignmentToPitch(this.alignment),
+        distGain: dGain,
+      }).catch(() => { /* non-critical */ });
+      return;
+    }
+    if (!this.ctx || !this.panner || !this.distanceGain) return;
+    const t = this.ctx.currentTime;
 
     if (this.panner instanceof StereoPannerNode) {
       // Stereo pan: sin(off) maps front/back to 0 and the sides to +/-1.
@@ -268,18 +356,7 @@ export class AudioEngine {
       }
     }
 
-    // Distance attenuation: gentle inverse curve so a 50-100 m beacon
-    // stays clearly audible; floors out past ~300 m.
-    const distM = Math.hypot(eastM, northM);
-    const dg = Math.max(
-      DIST_GAIN_FLOOR,
-      REF_DIST_M / (REF_DIST_M + DIST_ROLLOFF * Math.max(0, distM - REF_DIST_M)),
-    );
-    setSmooth(this.distanceGain.gain, dg, t);
-
-    // Alignment in [0, 1]: 1 = facing the beacon, 0 = facing exactly
-    // away. Drives the beacon PITCH (higher = on-target) in both modes.
-    this.alignment = Math.max(0, Math.cos(offRad));
+    setSmooth(this.distanceGain.gain, dGain, t);
     this.applyAlignment(this.alignment);
   }
 
@@ -287,6 +364,10 @@ export class AudioEngine {
   setMode(mode: AudioMode): void {
     if (this.mode === mode) return;
     this.mode = mode;
+    if (this.native) {
+      void NativeBeacon.setMode({ mode }).catch(() => { /* ok */ });
+      return;
+    }
     this.stopRhythmScheduler();
     this.applyAlignment(this.alignment);
   }
@@ -299,6 +380,12 @@ export class AudioEngine {
    */
   setPulseRate(hz: number): void {
     this.pulseHz = clampPulseHz(hz);
+    if (this.native) {
+      // Native bakes pulses into the loop buffer (quantized to 0.5 Hz
+      // steps; the slider already moves in 0.5 steps).
+      void NativeBeacon.setPulseRate({ hz: this.pulseHz }).catch(() => { /* ok */ });
+      return;
+    }
     if (this.running && this.mode === "rhythmic") {
       this.stopRhythmScheduler();
       this.ensureRhythmScheduler();
@@ -314,6 +401,10 @@ export class AudioEngine {
   setBeaconSound(sound: BeaconSound): void {
     if (this.beaconSound === sound) return;
     this.beaconSound = sound;
+    if (this.native) {
+      void NativeBeacon.setBeaconSound({ sound }).catch(() => { /* ok */ });
+      return;
+    }
     if (!this.ctx) return;
     this.toneBuf = makeBeaconBuffer(this.ctx.sampleRate, sound);
     if (this.running && this.panner) {
@@ -335,6 +426,10 @@ export class AudioEngine {
   setPanMode(mode: PanMode): void {
     if (this.panMode === mode) return;
     this.panMode = mode;
+    if (this.native) {
+      void NativeBeacon.setPanMode({ panMode: mode }).catch(() => { /* ok */ });
+      return;
+    }
     if (!this.ctx || !this.distanceGain) return;
 
     if (this.toneSrc) {
@@ -371,16 +466,19 @@ export class AudioEngine {
 
   /** Play the per-beacon arrival chime. */
   playArrival(): void {
+    if (this.native) { void NativeBeacon.playArrival().catch(() => { /* ok */ }); return; }
     this.playOneShot(this.pingBuf);
   }
 
   /** Play the final-destination chord. */
   playFinal(): void {
+    if (this.native) { void NativeBeacon.playFinal().catch(() => { /* ok */ }); return; }
     this.playOneShot(this.finalBuf);
   }
 
   /** Play the crossing-warning chime. Always full volume (bypasses gate). */
   playCrossing(): void {
+    if (this.native) { void NativeBeacon.playCrossing().catch(() => { /* ok */ }); return; }
     this.playOneShot(this.crossingBuf);
   }
 
@@ -390,22 +488,22 @@ export class AudioEngine {
    * by ACC_MUTE_M. Pass +Infinity / NaN to fully mute.
    */
   setGpsAccuracy(accuracyM: number): void {
-    if (!this.ctx || !this.accuracyGain) return;
-    let gain: number;
-    if (!Number.isFinite(accuracyM) || accuracyM <= 0) {
-      gain = 0;
-    } else if (accuracyM <= ACC_FULL_M) {
-      gain = 1;
-    } else if (accuracyM >= ACC_MUTE_M) {
-      gain = 0;
-    } else {
-      gain = (ACC_MUTE_M - accuracyM) / (ACC_MUTE_M - ACC_FULL_M);
+    const gain = accuracyToGain(accuracyM);
+    if (this.native) {
+      void NativeBeacon.setAccuracyGain({ gain }).catch(() => { /* ok */ });
+      return;
     }
+    if (!this.ctx || !this.accuracyGain) return;
     setSmooth(this.accuracyGain.gain, gain, this.ctx.currentTime);
   }
 
   /** Stop all sound and disconnect; safe to call repeatedly. */
   async stop(): Promise<void> {
+    if (this.native) {
+      this.running = false;
+      try { await NativeBeacon.stop(); } catch { /* ok */ }
+      return;
+    }
     this.stopRhythmScheduler();
     if (this.toneSrc) {
       try { this.toneSrc.stop(); } catch { /* already stopped */ }

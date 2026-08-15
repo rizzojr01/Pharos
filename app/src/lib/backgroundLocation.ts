@@ -27,6 +27,15 @@ export interface BackgroundLocationFix {
   timestamp: number;
 }
 
+export interface BackgroundHeadingFix {
+  /** Degrees clockwise from true north (magnetic if true unavailable). */
+  headingDeg: number;
+  /** Reported accuracy in degrees; negative = invalid. */
+  accuracy: number;
+  /** Unix ms. */
+  timestamp: number;
+}
+
 export interface BackgroundLocationPlugin {
   available(): Promise<{ available: boolean }>;
   start(): Promise<void>;
@@ -34,6 +43,10 @@ export interface BackgroundLocationPlugin {
   addListener(
     event: "location",
     cb: (fix: BackgroundLocationFix) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    event: "heading",
+    cb: (fix: BackgroundHeadingFix) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     event: "locationError",
@@ -62,15 +75,21 @@ export interface BackgroundWatchHandle {
 export async function startBackgroundLocation(
   onFix: (fix: BackgroundLocationFix) => void,
   onError: (message: string) => void,
+  onHeading?: (fix: BackgroundHeadingFix) => void,
 ): Promise<BackgroundWatchHandle | null> {
   let fixSub: PluginListenerHandle | null = null;
+  let headingSub: PluginListenerHandle | null = null;
   let errSub: PluginListenerHandle | null = null;
   try {
     fixSub = await Native.addListener("location", onFix);
+    if (onHeading) {
+      headingSub = await Native.addListener("heading", onHeading);
+    }
     errSub = await Native.addListener("locationError", (e) => onError(e.message));
     await Native.start();
   } catch (e) {
     try { await fixSub?.remove(); } catch { /* ok */ }
+    try { await headingSub?.remove(); } catch { /* ok */ }
     try { await errSub?.remove(); } catch { /* ok */ }
     onError(`Background location start failed: ${(e as Error).message}`);
     return null;
@@ -79,6 +98,7 @@ export async function startBackgroundLocation(
     stop: async () => {
       try { await Native.stop(); } catch { /* ok */ }
       try { await fixSub?.remove(); } catch { /* ok */ }
+      try { await headingSub?.remove(); } catch { /* ok */ }
       try { await errSub?.remove(); } catch { /* ok */ }
     },
   };

@@ -124,18 +124,28 @@ describe("chooseHeadingGlasses (pocketed-phone heading)", () => {
     expect(r).toEqual({ headingDeg: 90, source: "gps-course" });
   });
 
-  it("holds the last accepted heading when the course is stale", () => {
+  it("falls back to the live compass when the course is stale", () => {
+    // Frozen-beacon regression: standing still (stale course) must NOT
+    // hold the last heading forever — turning in place has to move the
+    // beacon, so the compass drives once the course goes stale.
     const r = chooseHeadingGlasses(
       { headingDeg: 275, source: "compass" } as any,
       { headingDeg: 90, atMs: t - GLASSES_COURSE_MAX_AGE_MS - 1 }, 118, t,
     );
-    expect(r).toEqual({ headingDeg: 118, source: "last" });
+    expect(r).toEqual({ headingDeg: 275, source: "compass" });
   });
 
-  it("returns null when nothing trustworthy exists yet", () => {
+  it("uses the compass immediately when no course was ever seen", () => {
     const r = chooseHeadingGlasses(
       { headingDeg: 275, source: "compass" } as any, null, null, t,
     );
-    expect(r).toBeNull();
+    expect(r).toEqual({ headingDeg: 275, source: "compass" });
+  });
+
+  it("holds the last accepted heading when the incoming fix is neither course nor compass", () => {
+    const r = chooseHeadingGlasses(
+      { headingDeg: 275, source: "last" } as any, null, 118, t,
+    );
+    expect(r).toEqual({ headingDeg: 118, source: "last" });
   });
 });

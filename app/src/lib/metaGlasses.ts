@@ -135,11 +135,19 @@ export async function watchGlassesStatus(
 export const GLASSES_COURSE_MAX_AGE_MS = 8_000;
 
 /**
- * Heading selection while the phone is pocketed (glasses mode): the
- * compass reports the PHONE's orientation, which is body-random in a
- * pocket, so compass fixes are rejected outright. Prefer a recent
- * GPS-course heading (direction of travel); when stationary/slow, HOLD
- * the last accepted heading rather than jitter. Pure and unit-tested.
+ * Heading selection while the phone is pocketed (glasses mode). Prefer a
+ * recent GPS-course heading (direction of travel); with the course stale
+ * (stationary/slow), fall back to the COMPASS rather than freezing.
+ *
+ * The old policy rejected compass fixes outright ("the phone's
+ * orientation is body-random in a pocket") and held the last course
+ * forever — which froze the beacon pan/pitch at the last walking
+ * direction the moment the user stopped, with turning in place producing
+ * NO audio change at all. A pocketed phone still rotates WITH the body,
+ * so the compass tracks turns (possibly with a fixed pocket-orientation
+ * offset); a responsive-if-offset beacon beats a frozen one, and the
+ * offset self-corrects as soon as the user walks (course resumes).
+ * Pure and unit-tested.
  */
 export function chooseHeadingGlasses(
   incoming: HeadingFix,
@@ -150,9 +158,15 @@ export function chooseHeadingGlasses(
   if (incoming.source === "gps-course") {
     return { headingDeg: incoming.headingDeg, source: "gps-course" };
   }
-  // Compass while pocketed: meaningless. Substitute.
+  // Just stopped walking: replay the recent course briefly — it is more
+  // trustworthy than an unproven pocket-compass offset.
   if (lastCourse && nowMs - lastCourse.atMs <= GLASSES_COURSE_MAX_AGE_MS) {
     return { headingDeg: lastCourse.headingDeg, source: "gps-course" };
+  }
+  // Course stale: live compass (native CLHeading keeps these flowing
+  // even with the screen off) so turning in place stays audible.
+  if (incoming.source === "compass") {
+    return { headingDeg: incoming.headingDeg, source: "compass" };
   }
   if (lastAccepted != null) {
     return { headingDeg: lastAccepted, source: "last" };

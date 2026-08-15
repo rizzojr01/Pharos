@@ -11,7 +11,9 @@
 //     process alive, which also keeps the glasses stream supervisor and
 //     the webview guidance loop executing with the screen off. Location
 //     fixes are forwarded to JS as "location" events (sensors.ts prefers
-//     this plugin over Capacitor Geolocation when available).
+//     this plugin over Capacitor Geolocation when available). The same
+//     manager also streams compass fixes as "heading" events, because
+//     WebKit's deviceorientation goes silent whenever the page is hidden.
 //
 //  2. NativeSpeechPlugin - AVSpeechSynthesizer on a .playback audio
 //     session. WebKit speechSynthesis is tied to the webview's visible
@@ -103,6 +105,16 @@ public class BackgroundLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
         m.pausesLocationUpdatesAutomatically = false
         m.showsBackgroundLocationIndicator = true
         m.startUpdatingLocation()
+        // Native compass: WebKit stops delivering deviceorientation events
+        // the moment the page is hidden, so with the screen off the JS
+        // heading (and with it beacon pan/pitch) froze at its last value.
+        // CLLocationManager heading updates keep flowing in the background
+        // while a location watch is active; sensors.ts prefers these
+        // "heading" events over the webview compass whenever they're fresh.
+        if CLLocationManager.headingAvailable() {
+            m.headingFilter = 2 // degrees; ~compass-rate without event spam
+            m.startUpdatingHeading()
+        }
         Self.setKeepAlive(true)
         NSLog("[BgLoc] background location watch started")
     }
@@ -110,6 +122,7 @@ public class BackgroundLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
     @objc func stop(_ call: CAPPluginCall) {
         DispatchQueue.main.async { [self] in
             manager?.stopUpdatingLocation()
+            manager?.stopUpdatingHeading()
             manager?.allowsBackgroundLocationUpdates = false
             Self.setKeepAlive(false)
             NSLog("[BgLoc] background location watch stopped")
@@ -148,6 +161,20 @@ public class BackgroundLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
     }
 
     public func locationManager(_ manager: CLLocationManager,
+                                didUpdateHeading newHeading: CLHeading) {
+        // Prefer true north (needs location, which this manager has);
+        // CoreLocation encodes "invalid" as negative values.
+        let h = newHeading.trueHeading >= 0
+            ? newHeading.trueHeading : newHeading.magneticHeading
+        guard h >= 0 else { return }
+        notifyListeners("heading", data: [
+            "headingDeg": h,
+            "accuracy": newHeading.headingAccuracy,
+            "timestamp": newHeading.timestamp.timeIntervalSince1970 * 1000,
+        ])
+    }
+
+    public func locationManager(_ manager: CLLocationManager,
                                 didFailWithError error: Error) {
         notifyListeners("locationError",
                         data: ["message": error.localizedDescription])
@@ -168,9 +195,9 @@ public class NativeSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesize
     ]
 
     private let synthesizer = AVSpeechSynthesizer()
-    /// Serializes session activate/deactivate against delegate callbacks.
+    /// Serializes session acquire/release against delegate callbacks.
     private let speechQueue = DispatchQueue(label: "org.pharos.nativespeech")
-    private var sessionActive = false
+    private var holdingSession = false
 
     override public func load() {
         synthesizer.delegate = self
@@ -187,7 +214,10 @@ public class NativeSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesize
         }
         let interrupt = call.getBool("interrupt") ?? false
         speechQueue.async { [self] in
-            activateSessionIfNeeded()
+            if !holdingSession {
+                NavAudioSession.acquire("speech")
+                holdingSession = true
+            }
             if interrupt, synthesizer.isSpeaking {
                 synthesizer.stopSpeaking(at: .immediate)
             }
@@ -215,35 +245,15 @@ public class NativeSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesize
         }
     }
 
-    /// .playback + `audio` UIBackgroundMode is what lets callouts speak
-    /// with the screen off. .duckOthers lowers the user's music/podcast
-    /// under each callout instead of silencing it; .spokenAudio tells the
-    /// system this is speech-shaped audio.
-    private func activateSessionIfNeeded() {
-        guard !sessionActive else { return }
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.playback, mode: .spokenAudio,
-                                    options: [.duckOthers])
-            try session.setActive(true)
-            sessionActive = true
-        } catch {
-            NSLog("[Speech] audio session activation failed: \(error)")
-        }
-    }
-
-    /// Release the session (un-ducking other audio) once the queue drains.
-    private func deactivateSessionIfIdle() {
+    /// Release this plugin's hold on the shared session once the utterance
+    /// queue drains (NavAudioSession in BeaconAudio.swift only deactivates
+    /// — un-ducking other audio — when NO subsystem holds it, so speech
+    /// finishing never cuts off running beacon audio).
+    private func releaseSessionIfIdle() {
         speechQueue.async { [self] in
-            guard sessionActive, !synthesizer.isSpeaking else { return }
-            do {
-                try AVAudioSession.sharedInstance()
-                    .setActive(false, options: [.notifyOthersOnDeactivation])
-                sessionActive = false
-            } catch {
-                // Another subsystem (mic capture, beacon audio) may hold
-                // the session; leaving it active is harmless.
-            }
+            guard holdingSession, !synthesizer.isSpeaking else { return }
+            NavAudioSession.release("speech")
+            holdingSession = false
         }
     }
 
@@ -261,7 +271,7 @@ public class NativeSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesize
         if !s.isSpeaking {
             notifyListeners("speechState", data: ["speaking": false])
         }
-        deactivateSessionIfIdle()
+        releaseSessionIfIdle()
     }
 
     public func speechSynthesizer(_ s: AVSpeechSynthesizer,
@@ -269,6 +279,6 @@ public class NativeSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesize
         if !s.isSpeaking {
             notifyListeners("speechState", data: ["speaking": false])
         }
-        deactivateSessionIfIdle()
+        releaseSessionIfIdle()
     }
 }

@@ -47,7 +47,8 @@ export interface PathScoutPlugin {
     modelPath: string;
     engines?: EngineAvailability;
   }>;
-  start(): Promise<void>;
+  /** `tickMs` sets the native "scanTick" event cadence for this session. */
+  start(opts?: { tickMs?: number }): Promise<void>;
   stop(): Promise<void>;
   scan(opts?: {
     preview?: boolean;
@@ -108,6 +109,10 @@ export interface PathScoutPlugin {
   addListener(
     event: "pedometerUpdate",
     cb: (data: { totalM?: number; atMs?: number }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    event: "scanTick",
+    cb: (data: Record<string, never>) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -185,12 +190,31 @@ export async function availableEngines(): Promise<EngineAvailability> {
   }
 }
 
-export async function startCamera(): Promise<void> {
-  await Native.start();
+export async function startCamera(tickMs?: number): Promise<void> {
+  await Native.start(tickMs != null ? { tickMs } : undefined);
 }
 
 export async function stopCamera(): Promise<void> {
   try { await Native.stop(); } catch { /* ok */ }
+}
+
+/**
+ * Native background-safe scan cadence. WebKit freezes setTimeout chains
+ * whenever the page is hidden (screen locked / app backgrounded), which
+ * silently stopped the scan loop — and with it the obstacle and depth
+ * callouts — while the glasses kept streaming. The native side emits
+ * "scanTick" events for the lifetime of a camera session; each event
+ * wakes the webview the same way background location fixes do, so the
+ * caller can keep the loop running with the screen off.
+ */
+export async function watchScanTick(
+  cb: () => void,
+): Promise<PluginListenerHandle | null> {
+  try {
+    return await Native.addListener("scanTick", () => cb());
+  } catch {
+    return null; // web / Android: plugin absent
+  }
 }
 
 export async function scan(

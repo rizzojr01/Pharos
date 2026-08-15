@@ -116,6 +116,11 @@ final class GlassesFrameSource: @unchecked Sendable {
     /// the user hears WHY, and NSLog keeps a timestamped trail for field
     /// diagnosis of "random" restarts.
     private var lastDropReason: String?
+    /// Set by the errorPublisher; a fatal stream error (e.g.
+    /// videoStreamingError when iOS reclaims the hardware video decoder
+    /// from a backgrounded app) can arrive with NO state transition — the
+    /// stream keeps reporting .streaming while frames are dead forever.
+    private var streamFatalError = false
 
     /// Streaming AND the newest frame is fresher than 2 s (host clock).
     var isProvidingFrames: Bool {
@@ -123,6 +128,18 @@ final class GlassesFrameSource: @unchecked Sendable {
         defer { lock.unlock() }
         return streamState == .streaming
             && CFAbsoluteTimeGetCurrent() - lastFrameAt < 2.0
+    }
+
+    /// Seconds since the newest frame arrived; nil before the first frame.
+    /// PathScout refuses to scan a stale frame (screen-off diagnosis: the
+    /// stream can report .streaming while frame delivery has died, which
+    /// made scans re-analyze one frozen image — identical guidance every
+    /// cycle reads as "no change" to the announce policy, i.e. silence).
+    var frameAgeS: Double? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard lastFrameAt > 0 else { return nil }
+        return CFAbsoluteTimeGetCurrent() - lastFrameAt
     }
 
     /// Coarse state string for glassesAvailability.
@@ -216,8 +233,34 @@ final class GlassesFrameSource: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard stream != nil else { return false }
+        // Fatal error reported without a state transition (screen-off
+        // decoder reclaim): rebuild NOW, not after the staleness window.
+        if streamFatalError {
+            NSLog("[Glasses] stream reported a fatal error — rebuilding")
+            return false
+        }
         switch streamState {
-        case .streaming, .paused:
+        case .streaming:
+            // ".streaming" in name only: frame delivery can die while the
+            // state never transitions (observed screen-off/backgrounded —
+            // glasses LED on, zero new frames). Treat a stale frame flow
+            // as unhealthy so the supervisor rebuilds the stream instead
+            // of letting scans silently chew on one frozen image.
+            let now = CFAbsoluteTimeGetCurrent()
+            if lastFrameAt > 0, now - lastFrameAt > 10 {
+                lastDropReason = "Frames stopped arriving."
+                NSLog("[Glasses] state says streaming but newest frame is %.0f s old — rebuilding",
+                      now - lastFrameAt)
+                return false
+            }
+            if lastFrameAt == 0, now - streamStateAt > 15 {
+                lastDropReason = "The stream started but never delivered a frame."
+                NSLog("[Glasses] streaming %.0f s with no first frame — rebuilding",
+                      now - streamStateAt)
+                return false
+            }
+            return true
+        case .paused:
             return true
         case .stopping, .stopped:
             return false
@@ -621,6 +664,7 @@ final class GlassesFrameSource: @unchecked Sendable {
             NSLog("[Glasses] stream error: %@", raw)
             self.lock.lock()
             self.lastDropReason = speakable
+            self.streamFatalError = true
             self.lock.unlock()
             self.emitStatus("error", detail: speakable)
         })
@@ -655,6 +699,7 @@ final class GlassesFrameSource: @unchecked Sendable {
         self.latestVideoFrame = nil
         self.lastFrameAt = 0
         self.streamState = .stopped
+        self.streamFatalError = false
         lock.unlock()
         stream?.stop()
         session?.stop()
@@ -668,7 +713,10 @@ final class GlassesFrameSource: @unchecked Sendable {
         streamState = state
         streamStateAt = CFAbsoluteTimeGetCurrent()
         let expected = expectingStop
-        if state == .streaming { lastDropReason = nil }
+        if state == .streaming {
+            lastDropReason = nil
+            streamFatalError = false
+        }
         let reason = lastDropReason
         lock.unlock()
 
@@ -934,6 +982,7 @@ final class GlassesFrameSource {
     /// Always false without the SDK: PathScout never elects glasses frames.
     var glassesModeEnabled: Bool { false }
     var isProvidingFrames: Bool { false }
+    var frameAgeS: Double? { nil }
     func latestPortraitBGRAFrame() -> CVPixelBuffer? { nil }
     func setStreamActive(_ active: Bool) {}
     func stop() {}

@@ -53,6 +53,7 @@
     startCamera as pathScoutStartCamera,
     stopCamera as pathScoutStopCamera,
     watchPosture,
+    watchScanTick,
     safeDepthAvailability,
     downloadDepthModel,
     setDepthEnabled,
@@ -310,6 +311,16 @@
   let pathScoutActive = $state(false);  // currently scanning (phone vertical)
   let postureWatcher: PostureWatcher | null = null;
   let pathScoutLoopHandle: ReturnType<typeof setTimeout> | null = null;
+  // Reentrancy + staleness bookkeeping: the loop has two drivers (the
+  // setTimeout chain in the foreground, native scanTick events with the
+  // screen off) that must never run overlapping scans.
+  let pathScoutScanInFlight = false;
+  let lastScoutLoopRunAt = 0;
+  // Throttled field-debug breadcrumbs (Console.app, alongside the native
+  // [Glasses]/[PathScout] NSLog lines): who is driving the loop, and
+  // whether scans are failing. One line per ~30 s, not per cycle.
+  let lastTickDriveLogAt = 0;
+  let lastScanNullLogAt = 0;
   const PATH_SCOUT_FIRST_DELAY_MS = 700;
   // 2 s: cheap now that speech is event-driven (unchanged states are
   // silent), and hazards surface a second sooner.
@@ -673,6 +684,23 @@
     void watchVolumeTrigger(() => {
       void onDescribeScene();
     });
+    // Screen-off scan cadence: WebKit freezes the loop's setTimeout chain
+    // whenever the page is hidden, which stopped obstacle/depth callouts
+    // while the glasses kept streaming. The native side emits scanTick
+    // for the lifetime of a camera session; each event wakes the webview
+    // (like background location fixes do). The staleness guard keeps the
+    // foreground timer chain — which owns the fast preview cadence — as
+    // the primary driver, so ticks only step in when timers have stalled.
+    void watchScanTick(() => {
+      if (!pathScoutActive) return;
+      const now = Date.now();
+      if (now - lastScoutLoopRunAt < PATH_SCOUT_INTERVAL_MS - 100) return;
+      if (now - lastTickDriveLogAt > 30000) {
+        lastTickDriveLogAt = now;
+        console.info("[scout] loop driven by native scanTick (webview timers stalled)");
+      }
+      void runPathScoutLoop();
+    });
   });
 
   // Arm the volume-button gesture only while a scan session is live —
@@ -711,7 +739,7 @@
     void tickHaptic();
     announce("Scanning ahead.", { interrupt: true, dedupeMs: 1500 });
     try {
-      await pathScoutStartCamera();
+      await pathScoutStartCamera(PATH_SCOUT_INTERVAL_MS);
       // First scan after a short delay so autofocus has settled.
       pathScoutLoopHandle = setTimeout(() => void runPathScoutLoop(),
                                        PATH_SCOUT_FIRST_DELAY_MS);
@@ -740,7 +768,17 @@
   }
 
   async function runPathScoutLoop(): Promise<void> {
-    if (!pathScoutActive) return;
+    // describeBusy: onDescribeScene() pauses segmentation so the VLM
+    // doesn't compete for memory — native scanTicks must not restart it
+    // mid-describe (the describe path reschedules the loop itself).
+    if (!pathScoutActive || pathScoutScanInFlight || describeBusy) return;
+    // Collapse any pending timer: with two possible drivers (timer chain
+    // + native scanTicks) this stops chains from ever multiplying.
+    if (pathScoutLoopHandle) {
+      clearTimeout(pathScoutLoopHandle);
+      pathScoutLoopHandle = null;
+    }
+    lastScoutLoopRunAt = Date.now();
     // Glasses stream bring-up takes seconds (session + Bluetooth) and
     // drops during reconnects: idle-wait instead of hammering scan()
     // into "no camera frame" rejections.
@@ -752,6 +790,7 @@
       return;
     }
     const wantPreview = pathScoutPreview;
+    pathScoutScanInFlight = true;
     const result = await pathScoutScan({
       engine: pathScoutEngine,
       ...(wantPreview ? { preview: true } : {}),
@@ -760,6 +799,11 @@
       // (nano is ~20-50 ms; fine even at the 300 ms preview cadence.)
       depth: depthChoice !== "off",
     });
+    pathScoutScanInFlight = false;
+    if (!result && Date.now() - lastScanNullLogAt > 30000) {
+      lastScanNullLogAt = Date.now();
+      console.info("[scout] scan returned null (no/stale camera frame, or engine error)");
+    }
     if (result && typeof result.latencyMs === "number") {
       pathScoutLatencyMs = result.latencyMs;
     }
@@ -1028,7 +1072,7 @@
     pathScoutActive = true;
     resetGuidancePolicy();
     try {
-      await pathScoutStartCamera();
+      await pathScoutStartCamera(PATH_SCOUT_INTERVAL_MS);
       pathScoutLoopHandle = setTimeout(
         () => void runPathScoutLoop(),
         PATH_SCOUT_FIRST_DELAY_MS,
