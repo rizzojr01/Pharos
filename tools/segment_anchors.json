@@ -1211,13 +1211,13 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_02/smoothest": {
+ "russ_robbie__Route_02/smoothest": {
   "forksAlongFt": [
    637.0382576393097
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_03/smoothest": {
+ "russ_robbie__Route_03/smoothest": {
   "forksAlongFt": [
    134.86816353449274,
    1048.4693507929,
@@ -1231,7 +1231,7 @@
    2052.435814002262
   ]
  },
- "tas__Route_07/smoothest": {
+ "russ_robbie__Route_07/smoothest": {
   "forksAlongFt": [
    336.3157779821708,
    527.1815728417777,
@@ -1245,27 +1245,27 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_03/shortest": {
+ "russ_robbie__Route_03/shortest": {
   "forksAlongFt": [],
   "crossingsAlongFt": [
    1951.8789132006848
   ]
  },
- "tas__Route_11/smoothest": {
+ "russ_robbie__Route_11/smoothest": {
   "forksAlongFt": [
    630.9159362963443,
    765.0414603240488
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_13/smoothest": {
+ "russ_robbie__Route_13/smoothest": {
   "forksAlongFt": [
    131.8152713948601,
    193.44900582094556
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_07/shortest": {
+ "russ_robbie__Route_07/shortest": {
   "forksAlongFt": [
    80.7336584922249,
    355.87534855538365,
@@ -1280,7 +1280,7 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_08/shortest": {
+ "russ_robbie__Route_08/shortest": {
   "forksAlongFt": [
    198.93636352792342,
    470.40513202589597,
@@ -1293,7 +1293,7 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_10/shortest": {
+ "russ_robbie__Route_10/shortest": {
   "forksAlongFt": [
    404.25584693068015,
    508.51804871847105,
@@ -1315,7 +1315,7 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_10/smoothest": {
+ "russ_robbie__Route_10/smoothest": {
   "forksAlongFt": [
    404.25584693068015,
    508.51804871847105,
@@ -1337,14 +1337,14 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_11/shortest": {
+ "russ_robbie__Route_11/shortest": {
   "forksAlongFt": [
    630.9159362963443,
    765.0414603240488
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_12/shortest": {
+ "russ_robbie__Route_12/shortest": {
   "forksAlongFt": [
    44.76571454890551,
    127.83366652260283,
@@ -1357,7 +1357,7 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_15/shortest": {
+ "russ_robbie__Route_15/shortest": {
   "forksAlongFt": [
    334.09075056644616,
    627.3535493078327,
@@ -1367,7 +1367,7 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_01/shortest": {
+ "russ_robbie__Route_01/shortest": {
   "forksAlongFt": [
    55.0890910690368,
    230.57666053177542,
@@ -1377,7 +1377,7 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_01/smoothest": {
+ "russ_robbie__Route_01/smoothest": {
   "forksAlongFt": [
    55.0890910690368,
    230.57666053177542,
@@ -1386,21 +1386,21 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_02/shortest": {
+ "russ_robbie__Route_02/shortest": {
   "forksAlongFt": [
    637.0382576393097
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_04__p01-p02/shortest": {
+ "russ_robbie__Route_04__p01-p02/shortest": {
   "forksAlongFt": [],
   "crossingsAlongFt": []
  },
- "tas__Route_04__p01-p02/smoothest": {
+ "russ_robbie__Route_04__p01-p02/smoothest": {
   "forksAlongFt": [],
   "crossingsAlongFt": []
  },
- "tas__Route_04__p02-p06/shortest": {
+ "russ_robbie__Route_04__p02-p06/shortest": {
   "forksAlongFt": [
    390.4260392436868,
    804.7259720219894,
@@ -1413,7 +1413,7 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_04__p02-p06/smoothest": {
+ "russ_robbie__Route_04__p02-p06/smoothest": {
   "forksAlongFt": [
    390.4260392436868,
    804.7259720219894,
@@ -1426,21 +1426,21 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_05/shortest": {
+ "russ_robbie__Route_05/shortest": {
   "forksAlongFt": [
    760.0476117572447,
    1085.7844817558405
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_05/smoothest": {
+ "russ_robbie__Route_05/smoothest": {
   "forksAlongFt": [
    760.0476117572447,
    1085.7844817558405
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_06/shortest": {
+ "russ_robbie__Route_06/shortest": {
   "forksAlongFt": [
    110.55958094506705,
    148.34627109943398,
@@ -1449,7 +1449,7 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_06/smoothest": {
+ "russ_robbie__Route_06/smoothest": {
   "forksAlongFt": [
    110.55958094506705,
    148.34627109943398,
@@ -1458,7 +1458,7 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_08/smoothest": {
+ "russ_robbie__Route_08/smoothest": {
   "forksAlongFt": [
    198.93636352792342,
    470.40513202589597,
@@ -1471,7 +1471,7 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_09/shortest": {
+ "russ_robbie__Route_09/shortest": {
   "forksAlongFt": [
    72.45522625397365,
    113.47900331508583,
@@ -1482,7 +1482,7 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_09/smoothest": {
+ "russ_robbie__Route_09/smoothest": {
   "forksAlongFt": [
    72.45522625397365,
    113.47900331508583,
@@ -1493,7 +1493,7 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_12/smoothest": {
+ "russ_robbie__Route_12/smoothest": {
   "forksAlongFt": [
    44.76571454890551,
    127.83366652260283,
@@ -1505,14 +1505,14 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_13/shortest": {
+ "russ_robbie__Route_13/shortest": {
   "forksAlongFt": [
    131.8152713948601,
    193.44900582094556
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_14/shortest": {
+ "russ_robbie__Route_14/shortest": {
   "forksAlongFt": [
    77.51967628877034,
    510.18336579161826,
@@ -1520,7 +1520,7 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_14/smoothest": {
+ "russ_robbie__Route_14/smoothest": {
   "forksAlongFt": [
    77.51967628877034,
    510.18336579161826,
@@ -1528,7 +1528,7 @@
   ],
   "crossingsAlongFt": []
  },
- "tas__Route_15/smoothest": {
+ "russ_robbie__Route_15/smoothest": {
   "forksAlongFt": [
    334.09075056644616,
    627.3535493078327,

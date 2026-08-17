@@ -517,12 +517,12 @@ async function main() {
       await readFile(join(here, "sheldon_waypoints.json"), "utf8"),
     ) as Array<{ name: string; park: string; waypoints: RussWaypoint[] }>
   ).map((s) => ({ ...s, expert: "Sheldon", dir: "sheldon" }));
-  const tasAll: ExpertSegment[] = (
+  const russRobbieAll: ExpertSegment[] = (
     JSON.parse(
-      await readFile(join(here, "tas_waypoints.json"), "utf8"),
+      await readFile(join(here, "russ_robbie_waypoints.json"), "utf8"),
     ) as Array<{ name: string; park: string; waypoints: RussWaypoint[] }>
-  ).map((s) => ({ ...s, expert: "TAS", dir: "tas" }));
-  const expertAll = [...russAll, ...sheldonAll, ...tasAll];
+  ).map((s) => ({ ...s, expert: "Russ/Robbie", dir: "russ_robbie" }));
+  const expertAll = [...russAll, ...sheldonAll, ...russRobbieAll];
 
   let anchorCache: Record<string, RouteAnchors> = {};
   try {
@@ -650,7 +650,7 @@ async function main() {
   <p class="muted">Three expert sets: <b>Russ</b> (30 segments, 15 Central Park +
   15 Prospect Park), <b>Sheldon</b> (22 Central Park V2 segments — 16 test
   routes, the 6 longest split at a mid-route waypoint so a single path is
-  viable, matching how Russ's trails were segmented), and <b>TAS</b>
+  viable, matching how Russ's trails were segmented), and <b>Russ/Robbie</b>
   (16 Prospect Park comparison segments — 15 trail routes authored for the
   NYU&#8209;NIH grant, Route&nbsp;04 split at a mid-route waypoint by the same
   procedure).

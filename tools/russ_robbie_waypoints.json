@@ -1,0 +1,662 @@
+[
+ {
+  "name": "russ_robbie__Route_01",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.661828,
+    "lon": -73.965679,
+    "name": "start point trail 01 Prospect Park",
+    "description": "start trail 01 prospect park"
+   },
+   {
+    "lat": 40.661678,
+    "lon": -73.965744,
+    "name": "Waypoint 2 trail 01 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.661739,
+    "lon": -73.966371,
+    "name": "Waypoint 3 trail 01 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.661308,
+    "lon": -73.966291,
+    "name": "Waypoint 4 trail 01 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.660901,
+    "lon": -73.96621,
+    "name": "Waypoint 5 trail 01 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.660335,
+    "lon": -73.966908,
+    "name": "Waypoint 6 trail 01 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.660477,
+    "lon": -73.967342,
+    "name": "Waypoint 7 trail 01 prospect park",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "russ_robbie__Route_02",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.665495,
+    "lon": -73.971999,
+    "name": "starting point trail trip 02 Prospect Park",
+    "description": ""
+   },
+   {
+    "lat": 40.665043,
+    "lon": -73.972149,
+    "name": "Waypoint 2 Trail 2 Prospect Park",
+    "description": ""
+   },
+   {
+    "lat": 40.66418,
+    "lon": -73.973082,
+    "name": "Waypoint 3 trail 02 Prospect Park",
+    "description": ""
+   },
+   {
+    "lat": 40.663875,
+    "lon": -73.972846,
+    "name": "Waypoint 4 Trail 2 Prospect Park",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "russ_robbie__Route_03",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.658909,
+    "lon": -73.972729,
+    "name": "Starting point 01 trail trip 03 Prospect park",
+    "description": "trail trip 03 prospect park"
+   },
+   {
+    "lat": 40.658862,
+    "lon": -73.973415,
+    "name": "Waypoint 2 trail trip 03 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.660213,
+    "lon": -73.975689,
+    "name": "Waypoint 3 trail trip 03 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.661857,
+    "lon": -73.976655,
+    "name": "Waypoint 4 trail trip 03 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.662459,
+    "lon": -73.977792,
+    "name": "Waypoint 5 trail trip 03 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.663485,
+    "lon": -73.977149,
+    "name": "Waypoint 6 trail trip 03 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.664363,
+    "lon": -73.976784,
+    "name": "Waypoint 7 trail trip 03 prospect park",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "russ_robbie__Route_04__p01-p02",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.660473,
+    "lon": -73.967342,
+    "name": "starting point trail trip 04 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.660498,
+    "lon": -73.968276,
+    "name": "Waypoint 2 trail trip 04 prospect park",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "russ_robbie__Route_04__p02-p06",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.660498,
+    "lon": -73.968276,
+    "name": "Waypoint 2 trail trip 04 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.659656,
+    "lon": -73.969016,
+    "name": "Waypoint 3 trail trip 04 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.6581,
+    "lon": -73.969225,
+    "name": "Waypoint 4 trail trip 04 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.657694,
+    "lon": -73.969542,
+    "name": "Waypoint 5 trail trip 04 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.658219,
+    "lon": -73.969805,
+    "name": "Waypoint",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "russ_robbie__Route_05",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.666333,
+    "lon": -73.969681,
+    "name": "start point , trail trip 05 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.6653,
+    "lon": -73.969907,
+    "name": "Waypoint 2 trail trip 05",
+    "description": ""
+   },
+   {
+    "lat": 40.664372,
+    "lon": -73.970314,
+    "name": "Waypoint 3 trail trip 05",
+    "description": ""
+   },
+   {
+    "lat": 40.66347,
+    "lon": -73.970207,
+    "name": "Waypoint 4 trail trip 05",
+    "description": ""
+   },
+   {
+    "lat": 40.661881,
+    "lon": -73.97099,
+    "name": "Waypoint 5 trail trip 05",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "russ_robbie__Route_06",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.656827,
+    "lon": -73.970432,
+    "name": "start point 1 Trail Trip 06",
+    "description": "Trail Trip 06"
+   },
+   {
+    "lat": 40.656542,
+    "lon": -73.969724,
+    "name": "Waypoint 2 trail trip 06",
+    "description": ""
+   },
+   {
+    "lat": 40.65642,
+    "lon": -73.968083,
+    "name": "Waypoint 3 trail trip 06",
+    "description": ""
+   },
+   {
+    "lat": 40.656257,
+    "lon": -73.967096,
+    "name": "Waypoint 4 trail trip 06",
+    "description": ""
+   },
+   {
+    "lat": 40.656029,
+    "lon": -73.966849,
+    "name": "Waypoint 5 trail trip 06",
+    "description": ""
+   },
+   {
+    "lat": 40.655728,
+    "lon": -73.966924,
+    "name": "Waypoint 6 trail trip 06",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "russ_robbie__Route_07",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.65885,
+    "lon": -73.973458,
+    "name": "Starting point trail trip 07",
+    "description": "trail trip 07 prospect park"
+   },
+   {
+    "lat": 40.658931,
+    "lon": -73.973206,
+    "name": "Waypoint 2 trail trip 07",
+    "description": ""
+   },
+   {
+    "lat": 40.658829,
+    "lon": -73.972235,
+    "name": "Waypoint 3 trail trip 07",
+    "description": ""
+   },
+   {
+    "lat": 40.658678,
+    "lon": -73.971859,
+    "name": "Waypoint 4 trail trip 07",
+    "description": ""
+   },
+   {
+    "lat": 40.658927,
+    "lon": -73.971511,
+    "name": "Waypoint 5 trail trip 07",
+    "description": ""
+   },
+   {
+    "lat": 40.659017,
+    "lon": -73.97091,
+    "name": "Waypoint 8 trail trip 07",
+    "description": ""
+   },
+   {
+    "lat": 40.658768,
+    "lon": -73.970572,
+    "name": "Waypoint 7 trail trip 07",
+    "description": ""
+   },
+   {
+    "lat": 40.658826,
+    "lon": -73.969901,
+    "name": "Waypoint",
+    "description": ""
+   },
+   {
+    "lat": 40.65824,
+    "lon": -73.969767,
+    "name": "Waypoint",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "russ_robbie__Route_08",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.658487,
+    "lon": -73.967267,
+    "name": "starting point trail trip 08",
+    "description": ""
+   },
+   {
+    "lat": 40.658178,
+    "lon": -73.968276,
+    "name": "Waypoint 2 trail trip 08",
+    "description": ""
+   },
+   {
+    "lat": 40.657942,
+    "lon": -73.968823,
+    "name": "Waypoint 3 trail trip 08",
+    "description": ""
+   },
+   {
+    "lat": 40.657202,
+    "lon": -73.968662,
+    "name": "Waypoint 4 trail trip 08",
+    "description": ""
+   },
+   {
+    "lat": 40.657079,
+    "lon": -73.968018,
+    "name": "Waypoint 5 trail trip 08",
+    "description": ""
+   },
+   {
+    "lat": 40.656949,
+    "lon": -73.966548,
+    "name": "Waypoint",
+    "description": ""
+   },
+   {
+    "lat": 40.65678,
+    "lon": -73.965948,
+    "name": "Waypoint",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "russ_robbie__Route_09",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.659228,
+    "lon": -73.96422,
+    "name": "starting point 1 trail trip 09",
+    "description": ""
+   },
+   {
+    "lat": 40.659057,
+    "lon": -73.964483,
+    "name": "Waypoint 2 trail trip 09",
+    "description": ""
+   },
+   {
+    "lat": 40.658915,
+    "lon": -73.964462,
+    "name": "Waypoint 3 trail trip 09",
+    "description": ""
+   },
+   {
+    "lat": 40.658528,
+    "lon": -73.96481,
+    "name": "Waypoint 4 trail trip 09",
+    "description": ""
+   },
+   {
+    "lat": 40.658317,
+    "lon": -73.964982,
+    "name": "Waypoint 5 trail trip 09",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "russ_robbie__Route_10",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.669556,
+    "lon": -73.964317,
+    "name": "starting point trail trip 10",
+    "description": "trail trip 10"
+   },
+   {
+    "lat": 40.667961,
+    "lon": -73.964531,
+    "name": "Waypoint 2 trail trip 10",
+    "description": ""
+   },
+   {
+    "lat": 40.667473,
+    "lon": -73.96333,
+    "name": "Waypoint 3 trail trip 10",
+    "description": ""
+   },
+   {
+    "lat": 40.666839,
+    "lon": -73.962858,
+    "name": "Waypoint 4 trail trip 10",
+    "description": ""
+   },
+   {
+    "lat": 40.665682,
+    "lon": -73.962364,
+    "name": "Waypoint 5 Trail Trip 10",
+    "description": ""
+   },
+   {
+    "lat": 40.664494,
+    "lon": -73.961914,
+    "name": "Waypoint 6 trail trip 10",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "russ_robbie__Route_11",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.662435,
+    "lon": -73.972095,
+    "name": "starting point 1 trail trip 11",
+    "description": ""
+   },
+   {
+    "lat": 40.663062,
+    "lon": -73.971967,
+    "name": "Waypoint 2 trail trip 11",
+    "description": ""
+   },
+   {
+    "lat": 40.6639,
+    "lon": -73.972836,
+    "name": "Waypoint 3 trail trip 11",
+    "description": ""
+   },
+   {
+    "lat": 40.664184,
+    "lon": -73.973072,
+    "name": "finish point trail trip 11 prospect park",
+    "description": ""
+   },
+   {
+    "lat": 40.665039,
+    "lon": -73.972203,
+    "name": "Waypoint",
+    "description": ""
+   },
+   {
+    "lat": 40.665496,
+    "lon": -73.97202,
+    "name": "Waypoint",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "russ_robbie__Route_12",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.658357,
+    "lon": -73.972524,
+    "name": "starting point",
+    "description": ""
+   },
+   {
+    "lat": 40.658039,
+    "lon": -73.972342,
+    "name": "waypoint 2",
+    "description": ""
+   },
+   {
+    "lat": 40.658117,
+    "lon": -73.971505,
+    "name": "Waypoint 3",
+    "description": ""
+   },
+   {
+    "lat": 40.658016,
+    "lon": -73.971097,
+    "name": "way point 4",
+    "description": ""
+   },
+   {
+    "lat": 40.657844,
+    "lon": -73.970942,
+    "name": "Waypoint",
+    "description": ""
+   },
+   {
+    "lat": 40.658019,
+    "lon": -73.970572,
+    "name": "Waypoint",
+    "description": ""
+   },
+   {
+    "lat": 40.65796,
+    "lon": -73.969746,
+    "name": "Waypoint",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "russ_robbie__Route_13",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.667993,
+    "lon": -73.973705,
+    "name": "starting point trail trip 13",
+    "description": ""
+   },
+   {
+    "lat": 40.667655,
+    "lon": -73.973882,
+    "name": "Waypoint 2 trail trip 13",
+    "description": ""
+   },
+   {
+    "lat": 40.667627,
+    "lon": -73.973619,
+    "name": "Waypoint 3 trail trip  13",
+    "description": ""
+   },
+   {
+    "lat": 40.667505,
+    "lon": -73.973452,
+    "name": "Waypoint 4 trail trip 13",
+    "description": ""
+   },
+   {
+    "lat": 40.66707,
+    "lon": -73.973211,
+    "name": "Waypoint",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "russ_robbie__Route_14",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.664363,
+    "lon": -73.976591,
+    "name": "starting point trail trip 14",
+    "description": ""
+   },
+   {
+    "lat": 40.664136,
+    "lon": -73.976676,
+    "name": "Waypoint 2 trail trip 14",
+    "description": ""
+   },
+   {
+    "lat": 40.663232,
+    "lon": -73.977481,
+    "name": "Waypoint 3 trail trip 14",
+    "description": ""
+   },
+   {
+    "lat": 40.662801,
+    "lon": -73.977503,
+    "name": "Waypoint 4 trail trip 14",
+    "description": ""
+   },
+   {
+    "lat": 40.662427,
+    "lon": -73.977739,
+    "name": "finish point trail trip 14",
+    "description": ""
+   },
+   {
+    "lat": 40.662046,
+    "lon": -73.977331,
+    "name": "Waypoint",
+    "description": ""
+   }
+  ]
+ },
+ {
+  "name": "russ_robbie__Route_15",
+  "park": "prospect_park",
+  "waypoints": [
+   {
+    "lat": 40.66436,
+    "lon": -73.970346,
+    "name": "starting point trail trip 15",
+    "description": ""
+   },
+   {
+    "lat": 40.663476,
+    "lon": -73.970239,
+    "name": "Waypoint",
+    "description": ""
+   },
+   {
+    "lat": 40.663028,
+    "lon": -73.969467,
+    "name": "Waypoint",
+    "description": ""
+   },
+   {
+    "lat": 40.66258,
+    "lon": -73.96922,
+    "name": "Waypoint",
+    "description": ""
+   },
+   {
+    "lat": 40.662035,
+    "lon": -73.968791,
+    "name": "Waypoint",
+    "description": ""
+   },
+   {
+    "lat": 40.661791,
+    "lon": -73.968533,
+    "name": "finish point trail trip 15",
+    "description": ""
+   },
+   {
+    "lat": 40.661786,
+    "lon": -73.967364,
+    "name": "Waypoint",
+    "description": ""
+   }
+  ]
+ }
+]
