@@ -1280,19 +1280,6 @@
   ],
   "crossingsAlongFt": []
  },
- "russ_robbie__Route_08/shortest": {
-  "forksAlongFt": [
-   198.93636352792342,
-   470.40513202589597,
-   595.0777753146693,
-   680.9986379289497,
-   712.4194941948176,
-   895.8240768238344,
-   1404.1107566315795,
-   1826.9563675093857
-  ],
-  "crossingsAlongFt": []
- },
  "russ_robbie__Route_10/shortest": {
   "forksAlongFt": [
    404.25584693068015,
@@ -1458,19 +1445,6 @@
   ],
   "crossingsAlongFt": []
  },
- "russ_robbie__Route_08/smoothest": {
-  "forksAlongFt": [
-   198.93636352792342,
-   470.40513202589597,
-   595.0777753146693,
-   680.9986379289497,
-   712.4194941948176,
-   895.8240768238344,
-   1404.1107566315795,
-   1826.9563675093857
-  ],
-  "crossingsAlongFt": []
- },
  "russ_robbie__Route_09/shortest": {
   "forksAlongFt": [
    72.45522625397365,
@@ -1535,6 +1509,20 @@
    797.7264408995336,
    1027.5386809858433,
    1135.8433456210566
+  ],
+  "crossingsAlongFt": []
+ },
+ "russ_robbie__Route_08__p03-p07/shortest": {
+  "forksAlongFt": [
+   523.3341122827837,
+   946.1797231605901
+  ],
+  "crossingsAlongFt": []
+ },
+ "russ_robbie__Route_08__p03-p07/smoothest": {
+  "forksAlongFt": [
+   523.3341122827837,
+   946.1797231605901
   ],
   "crossingsAlongFt": []
  }

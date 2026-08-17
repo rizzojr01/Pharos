@@ -318,21 +318,9 @@
   ]
  },
  {
-  "name": "russ_robbie__Route_08",
+  "name": "russ_robbie__Route_08__p03-p07",
   "park": "prospect_park",
   "waypoints": [
-   {
-    "lat": 40.658487,
-    "lon": -73.967267,
-    "name": "starting point trail trip 08",
-    "description": ""
-   },
-   {
-    "lat": 40.658178,
-    "lon": -73.968276,
-    "name": "Waypoint 2 trail trip 08",
-    "description": ""
-   },
    {
     "lat": 40.657942,
     "lon": -73.968823,
@@ -541,12 +529,6 @@
     "lat": 40.667993,
     "lon": -73.973705,
     "name": "starting point trail trip 13",
-    "description": ""
-   },
-   {
-    "lat": 40.667655,
-    "lon": -73.973882,
-    "name": "Waypoint 2 trail trip 13",
     "description": ""
    },
    {
