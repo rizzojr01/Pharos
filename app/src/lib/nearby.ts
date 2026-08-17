@@ -19,6 +19,7 @@
  */
 
 import { bearingDeg, haversineFt, type LonLat } from "./beacon.ts";
+import { overpassElements } from "./overpass.ts";
 import { parseBoolTag, parseKind, type CrossingKind } from "./crossings.ts";
 
 export interface NearbyCrossing {
@@ -40,7 +41,6 @@ export interface NearbyCallout {
   kind: "crossing" | "poi";
 }
 
-const DEFAULT_OVERPASS_URL = "https://overpass-api.de/api/interpreter";
 const DEFAULT_TIMEOUT_MS = 8000;
 
 /** Fetch geometry: features within FETCH_RADIUS_M of the fetch center are
@@ -88,31 +88,15 @@ function elementPos(el: OverpassElement): LonLat | null {
 }
 
 async function overpass(
-  url: string,
+  url: string | undefined,
   query: string,
   timeoutMs: number,
 ): Promise<OverpassElement[]> {
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain;charset=UTF-8" },
-      body: query,
-      signal: ac.signal,
-    });
-    if (!res.ok) {
-      console.warn(`[nearby] Overpass returned HTTP ${res.status}`);
-      return [];
-    }
-    const data = (await res.json()) as { elements?: OverpassElement[] };
-    return data.elements ?? [];
-  } catch (e) {
-    console.warn(`[nearby] Overpass request failed: ${(e as Error).message}`);
-    return [];
-  } finally {
-    clearTimeout(timer);
-  }
+  const elements = await overpassElements<OverpassElement>(query, "nearby", {
+    overpassUrl: url,
+    timeoutMs,
+  });
+  return elements ?? [];
 }
 
 export async function fetchNearbyCrossings(
@@ -130,7 +114,7 @@ export async function fetchNearbyCrossings(
     "out tags center;",
   ].join("\n");
   const elements = await overpass(
-    opts.overpassUrl ?? DEFAULT_OVERPASS_URL,
+    opts.overpassUrl,
     query,
     opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   );
@@ -168,7 +152,7 @@ export async function fetchNearbyPois(
   ]);
   const query = ["[out:json][timeout:15];", "(", ...clauses, ");", "out tags center;"].join("\n");
   const elements = await overpass(
-    opts.overpassUrl ?? DEFAULT_OVERPASS_URL,
+    opts.overpassUrl,
     query,
     opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   );

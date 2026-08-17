@@ -1,0 +1,56 @@
+# Self-hosted Overpass API for Pharos (crossings, forks, nearby places,
+# surface tags) — removes the public-instance rate limits that starved both
+# in-app queries (HTTP 429 mid-navigation) and bulk page generation.
+#
+# Data: Geofabrik New York state extract, imported ONCE into the volume on
+# first boot (no diff updates; re-init to refresh — see README.md).
+#
+# NOTE first deploy: init takes ~30-60 min. Deploy with auto-stop DISABLED
+# (as configured here), watch `fly logs` until "Starting dispatcher" and a
+# test query answers, then flip the [http_service] block to the suspend
+# settings in README.md and redeploy.
+
+app = 'pharos-overpass'
+primary_region = 'ewr'
+
+[build]
+  image = 'wiktorn/overpass-api:latest'
+
+[env]
+  OVERPASS_MODE = 'init'
+  OVERPASS_PLANET_URL = 'https://download.geofabrik.de/north-america/us/new-york-latest.osm.pbf'
+  # The image's init pipes the planet file through bunzip2; Geofabrik ships
+  # .pbf. This hook (from the wiktorn/overpass-api README) converts it
+  # before import. Without it: "bzip2 error: read failed: -5" boot loop.
+  OVERPASS_PLANET_PREPROCESS = 'mv /db/planet.osm.bz2 /db/planet.osm.pbf && osmium cat -o /db/planet.osm.bz2 -f osm.bz2 /db/planet.osm.pbf && rm /db/planet.osm.pbf'
+  OVERPASS_META = 'no'
+  OVERPASS_USE_AREAS = 'false'          # no area queries in Pharos; saves RAM/CPU
+  OVERPASS_RULES_LOAD = '10'
+  OVERPASS_STOP_AFTER_INIT = 'false'    # serve immediately after import
+  OVERPASS_ALLOW_DUPLICATE_QUERIES = 'yes'
+  # Default flush size OOM-killed the import at 4 GB the moment
+  # update_database started (oom_killed=true in machine events). Smaller
+  # flushes trade import speed for bounded memory.
+  OVERPASS_FLUSH_SIZE = '4'
+
+# Import-time safety net alongside the RAM bump.
+swap_size_mb = 2048
+
+[[mounts]]
+  source = 'overpass_db'
+  destination = '/db'
+
+[http_service]
+  internal_port = 80
+  force_https = true
+  # Steady state: suspend when idle (pennies), wake on first query.
+  auto_stop_machines = 'suspend'
+  auto_start_machines = true
+  min_machines_running = 0
+
+# Steady state. For a data re-import, temporarily bump to performance-2x /
+# 8gb (see README) — update_database OOMs on small RAM.
+[[vm]]
+  memory = '2gb'
+  cpu_kind = 'shared'
+  cpus = 2

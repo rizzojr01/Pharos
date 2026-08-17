@@ -16,6 +16,7 @@
  */
 
 import { haversineFt, type LonLat } from "./beacon.ts";
+import { overpassElements } from "./overpass.ts";
 import {
   cumulativePolylineLengthsFt,
   projectPointOntoPolylineFt,
@@ -29,7 +30,6 @@ const NL_PROXY_URL =
   "https://pharos-nl.fly.dev";
 
 const PROXY_TIMEOUT_MS = 15_000;
-const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
 const OVERPASS_TIMEOUT_MS = 8_000;
 /** Nominatim fair use is 1 request/second; a plan issues up to 5 lookups. */
 const NOMINATIM_SPACING_MS = 1_100;
@@ -300,25 +300,10 @@ interface OverpassGeomElement {
 async function overpassJson(
   query: string,
 ): Promise<{ elements?: OverpassGeomElement[] } | null> {
-  try {
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), OVERPASS_TIMEOUT_MS);
-    let resp: Response;
-    try {
-      resp = await fetch(OVERPASS_URL, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=UTF-8" },
-        body: query,
-        signal: ac.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-    if (!resp.ok) return null;
-    return (await resp.json()) as { elements?: OverpassGeomElement[] };
-  } catch {
-    return null;
-  }
+  const elements = await overpassElements<OverpassGeomElement>(
+    query, "nlRoute", { timeoutMs: OVERPASS_TIMEOUT_MS },
+  );
+  return elements == null ? null : { elements };
 }
 
 /**

@@ -22,6 +22,7 @@
  */
 
 import { type LonLat } from "./beacon";
+import { overpassElements } from "./overpass.ts";
 import {
   cumulativePolylineLengthsFt,
   projectPointOntoPolylineFt,
@@ -62,11 +63,6 @@ interface OverpassElement {
   tags?: Record<string, string>;
 }
 
-interface OverpassResponse {
-  elements: OverpassElement[];
-}
-
-const DEFAULT_OVERPASS_URL = "https://overpass-api.de/api/interpreter";
 const DEFAULT_TIMEOUT_MS = 8000;
 // Looser than crossings' 6 m: the route is derived from these same ways, but
 // OSRM/Valhalla geometry is simplified/snapped, so the route centerline can
@@ -140,36 +136,22 @@ export async function fetchSurfaces(
 ): Promise<SurfaceSegment[]> {
   if (routeCoords.length < 2) return [];
 
-  const url = opts.overpassUrl ?? DEFAULT_OVERPASS_URL;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const matchBufferM = opts.matchBufferM ?? DEFAULT_MATCH_BUFFER_M;
 
   const bbox = boundingBox(routeCoords, matchBufferM * 2);
   const query = buildQuery(bbox);
 
-  let elements: OverpassElement[];
-  try {
-    const res = await fetchWithTimeout(url, query, timeoutMs);
-    if (!res.ok) {
-      console.warn(
-        `[surface] Overpass returned HTTP ${res.status} ${res.statusText}`,
-        { url, bbox },
-      );
-      return [];
-    }
-    const data = (await res.json()) as OverpassResponse;
-    elements = data.elements ?? [];
-    console.info(
-      `[surface] Overpass returned ${elements.length} raw elements`,
-      { url, bbox, routeCoordCount: routeCoords.length },
-    );
-  } catch (e) {
-    console.warn(
-      `[surface] Overpass request failed: ${(e as Error).message}`,
-      { url, bbox, error: e },
-    );
-    return [];
-  }
+  const fetched = await overpassElements<OverpassElement>(query, "surface", {
+    overpassUrl: opts.overpassUrl,
+    timeoutMs,
+  });
+  if (fetched == null) return []; // every endpoint failed; planning proceeds
+  const elements = fetched;
+  console.info(
+    `[surface] Overpass returned ${elements.length} raw elements`,
+    { bbox, routeCoordCount: routeCoords.length },
+  );
 
   // Build the candidate ways once: geometry, its cumulative lengths (for
   // projection), a bbox for cheap rejection, and the surface classification.
@@ -346,21 +328,3 @@ function buildQuery(bbox: BBox): string {
   ].join("\n");
 }
 
-async function fetchWithTimeout(
-  url: string,
-  body: string,
-  timeoutMs: number,
-): Promise<Response> {
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
-  try {
-    return await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain;charset=UTF-8" },
-      body,
-      signal: ac.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-}

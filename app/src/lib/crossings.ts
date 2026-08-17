@@ -18,6 +18,7 @@
  */
 
 import { EARTH_RADIUS_FT, haversineFt, type LonLat } from "./beacon.ts";
+import { overpassElements } from "./overpass.ts";
 
 export type CrossingKind = "marked" | "unmarked" | "signals" | "unknown";
 
@@ -45,12 +46,7 @@ interface OverpassElement {
   tags?: Record<string, string>;
 }
 
-interface OverpassResponse {
-  elements: OverpassElement[];
-}
-
 const FT_PER_DEG = (Math.PI / 180) * EARTH_RADIUS_FT; // ~365,221 ft/deg latitude
-const DEFAULT_OVERPASS_URL = "https://overpass-api.de/api/interpreter";
 const DEFAULT_TIMEOUT_MS = 8000;
 // Match buffer was 15 m, which kept "ghost" perpendicular crossings at
 // corners where the route turns but doesn't actually cross. 6 m only
@@ -84,7 +80,6 @@ export async function fetchCrossings(
 ): Promise<CrossingWaypoint[]> {
   if (routeCoords.length < 2) return [];
 
-  const url = opts.overpassUrl ?? DEFAULT_OVERPASS_URL;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const matchBufferM = opts.matchBufferM ?? DEFAULT_MATCH_BUFFER_M;
   const dedupeRadiusFt = opts.dedupeRadiusFt ?? DEFAULT_DEDUPE_RADIUS_FT;
@@ -92,32 +87,16 @@ export async function fetchCrossings(
   const bbox = boundingBox(routeCoords, matchBufferM * 2);
   const query = buildQuery(bbox);
 
-  let elements: OverpassElement[];
-  try {
-    const res = await fetchWithTimeout(url, query, timeoutMs);
-    if (!res.ok) {
-      // Log enough context to diagnose silent failures (rate limit, 504,
-      // ATS rejection, etc.). Without this the call site can't tell
-      // "real zero" from "network problem".
-      console.warn(
-        `[crossings] Overpass returned HTTP ${res.status} ${res.statusText}`,
-        { url, bbox },
-      );
-      return [];
-    }
-    const data = (await res.json()) as OverpassResponse;
-    elements = data.elements ?? [];
-    console.info(
-      `[crossings] Overpass returned ${elements.length} raw elements`,
-      { url, bbox, routeCoordCount: routeCoords.length },
-    );
-  } catch (e) {
-    console.warn(
-      `[crossings] Overpass request failed: ${(e as Error).message}`,
-      { url, bbox, error: e },
-    );
-    return [];
-  }
+  const fetched = await overpassElements<OverpassElement>(query, "crossings", {
+    overpassUrl: opts.overpassUrl,
+    timeoutMs,
+  });
+  if (fetched == null) return []; // every endpoint failed; planning proceeds
+  const elements = fetched;
+  console.info(
+    `[crossings] Overpass returned ${elements.length} raw elements`,
+    { bbox, routeCoordCount: routeCoords.length },
+  );
 
   const matchBufferFt = matchBufferM * 3.28084;
   const cumulative = cumulativePolylineLengthsFt(routeCoords);
@@ -426,21 +405,3 @@ function buildQuery(bbox: BBox): string {
   ].join("\n");
 }
 
-async function fetchWithTimeout(
-  url: string,
-  body: string,
-  timeoutMs: number,
-): Promise<Response> {
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
-  try {
-    return await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain;charset=UTF-8" },
-      body,
-      signal: ac.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-}
