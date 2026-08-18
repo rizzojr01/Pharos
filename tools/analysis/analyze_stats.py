@@ -46,11 +46,15 @@ EXPERT_SUBSETS: dict[str, list[tuple[str, str | None]]] = {
         ("Prospect Park", "prospect_park"),
     ],
     "Sheldon": [("Central Park V2", None)],
+    "Russ/Robbie": [("Prospect Park comparison", None)],
 }
 EXPERT_DESC = {
     "Russ": "30 segments (15 Central Park + 15 Prospect Park)",
     "Sheldon": "22 Central Park V2 segments (16 test routes; the 6 longest "
     "split at a mid-route waypoint so a single path is viable)",
+    "Russ/Robbie": "16 Prospect Park comparison segments (15 trail routes "
+    "authored for the NYU-NIH grant; Route 04 split at a mid-route waypoint "
+    "and Route 08 trimmed to its wp3-7 span)",
 }
 
 
@@ -210,7 +214,7 @@ def expert_section(df: pd.DataFrame, expert: str, out: list[str]) -> None:
     R = meta["driftRFt"]
     n = len(df)
     dof = n - 1
-    prefix = f"{expert.lower()}_"
+    prefix = f"{expert.lower().replace('/', '_')}_"  # "Russ/Robbie" -> filesystem-safe
 
     out.append("")
     out.append(f"# {expert} — {EXPERT_DESC[expert]}")

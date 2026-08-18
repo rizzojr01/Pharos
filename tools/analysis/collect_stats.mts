@@ -161,7 +161,12 @@ async function main() {
       await readFile(join(toolsDir, "sheldon_waypoints.json"), "utf8"),
     ) as Array<{ name: string; park: string; waypoints: Array<{ lat: number; lon: number }> }>
   ).map((s) => ({ ...s, expert: "Sheldon", dir: "sheldon" }));
-  const expertAll = [...russAll, ...sheldonAll];
+  const russRobbieAll: ExpertSegment[] = (
+    JSON.parse(
+      await readFile(join(toolsDir, "russ_robbie_waypoints.json"), "utf8"),
+    ) as Array<{ name: string; park: string; waypoints: Array<{ lat: number; lon: number }> }>
+  ).map((s) => ({ ...s, expert: "Russ/Robbie", dir: "russ_robbie" }));
+  const expertAll = [...russAll, ...sheldonAll, ...russRobbieAll];
 
   const anchorMap: AnchorMap = JSON.parse(
     await readFile(join(toolsDir, "segment_anchors.json"), "utf8"),

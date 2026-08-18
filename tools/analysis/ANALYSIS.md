@@ -5,6 +5,7 @@ parks, and count-matched drift budgets):
 
 - **Russ** — 30 segments (15 Central Park + 15 Prospect Park) (n = 30)
 - **Sheldon** — 22 Central Park V2 segments (16 test routes; the 6 longest split at a mid-route waypoint so a single path is viable) (n = 22)
+- **Russ/Robbie** — 16 Prospect Park comparison segments (15 trail routes authored for the NYU-NIH grant; Route 04 split at a mid-route waypoint and Route 08 trimmed to its wp3-7 span) (n = 16)
 
 All conditions are within-segment, so ANOVAs are one-way
 repeated-measures and t-tests are paired. Nearest = each expert waypoint
@@ -297,3 +298,130 @@ Bars = mean, whiskers = ±1 SD, dots = individual segments.
 | d5 × smooth | Central Park V2 | 22 | 19 | 7 | 19 | 6 | 33 |
 | d115 × short | Central Park V2 | 22 | 8 | 3 | 6 | 3 | 14 |
 | d115 × smooth | Central Park V2 | 22 | 7 | 2 | 6 | 3 | 13 |
+
+# Russ/Robbie — 16 Prospect Park comparison segments (15 trail routes authored for the NYU-NIH grant; Route 04 split at a mid-route waypoint and Route 08 trimmed to its wp3-7 span)
+
+Count-matched drift budget for this set: R = 115 ft.
+
+## Walking distance (route length, ft)
+
+Pharos routes come from start/end only. `Russ/Robbie's path` is the suggested
+route reconstructed through the expert's waypoints — a **reference
+measurement of what they proposed**, not a Pharos routing mode (their
+waypoints are never input to our algorithm).
+
+| route | mean ± SD |
+|---|---|
+| Pharos shortest | 1273 ± 738 |
+| Pharos smoothest | 1303 ± 752 |
+| Russ/Robbie's path (reference) | 1302 ± 769 |
+
+RM-ANOVA: F(2, 30) = 2.42, p = 0.11
+
+| comparison | mean Δ (ft) | t(15) | p | p (Holm) | Cohen's dz |
+|---|---|---|---|---|---|
+| Pharos shortest − Pharos smoothest | -30 | -1.72 | 0.11 | 0.21 | -0.43 |
+| Pharos shortest − Russ/Robbie's path (reference) | -29 | -2.76 | 0.014 | 0.043 **\*** | -0.69 |
+| Pharos smoothest − Russ/Robbie's path (reference) | +1 | 0.04 | 0.97 | 0.97 | +0.01 |
+
+## Nearest distance, Russ/Robbie waypoints → Pharos beacons (ft)
+
+| condition | per-segment mean ± SD | per-segment max ± SD |
+|---|---|---|
+| drift5 × shortest | 14 ± 10 | 46 ± 43 |
+| drift5 × smoothest | 19 ± 20 | 52 ± 56 |
+| drift115 × shortest | 25 ± 23 | 97 ± 105 |
+| drift115 × smoothest | 29 ± 27 | 101 ± 110 |
+
+RM-ANOVA (per-segment means): F(3, 45) = 3.10, p = 0.036
+
+| comparison | mean Δ (ft) | t(15) | p | p (Holm) | Cohen's dz |
+|---|---|---|---|---|---|
+| drift5 × shortest − drift5 × smoothest | -5 | -1.06 | 0.3 | 0.91 | -0.27 |
+| drift5 × shortest − drift115 × shortest | -11 | -2.33 | 0.034 | 0.18 | -0.58 |
+| drift5 × shortest − drift115 × smoothest | -15 | -2.41 | 0.029 | 0.18 | -0.60 |
+| drift5 × smoothest − drift115 × shortest | -6 | -0.92 | 0.37 | 0.91 | -0.23 |
+| drift5 × smoothest − drift115 × smoothest | -10 | -2.06 | 0.057 | 0.23 | -0.52 |
+| drift115 × shortest − drift115 × smoothest | -4 | -0.93 | 0.37 | 0.91 | -0.23 |
+
+## Beacon counts
+
+| method | mean ± SD |
+|---|---|
+| Russ/Robbie (hand-placed) | 6 ± 2 |
+| Pharos drift-5, shortest | 17 ± 7 |
+| Pharos drift-5, smoothest | 17 ± 7 |
+| Pharos drift-115, shortest | 8 ± 4 |
+| Pharos drift-115, smoothest | 8 ± 4 |
+
+Pharos drift-5 (shortest) vs Russ/Robbie's N: t(15) = 7.64, p = 1.5e-06 — the
+app intentionally places far more beacons (continuous guidance);
+Russ/Robbie marks decision points only. The sparse condition uses the drift
+budget (115 ft) whose mean count comes closest to the expert's: placement
+there is dominated by the app's MANDATORY safety anchors (corners,
+walkway forks, crossings), which floor the count at ~7.81
+vs Russ/Robbie's 5.69 — the app refuses to drop safety beacons
+even at maximum sparsity, so exact count parity is unreachable by design.
+
+## Sensitivity: path-matched segments only (off-route ≤ 150 ft)
+
+16/16 segments where the shortest route follows the same path
+Russ/Robbie walked. On the rest, nearest-distance is bounded by route choice,
+not placement quality.
+
+| condition | matched mean ± SD | all-16 mean ± SD |
+|---|---|---|
+| drift5 × shortest | 14 ± 10 | 14 ± 10 |
+| drift5 × smoothest | 19 ± 20 | 19 ± 20 |
+| drift115 × shortest | 25 ± 23 | 25 ± 23 |
+| drift115 × smoothest | 29 ± 27 | 29 ± 27 |
+
+RM-ANOVA (matched only): F(3, 45) = 3.10, p = 0.036
+
+## Descriptive statistics and plots
+
+Bars = mean, whiskers = ±1 SD, dots = individual segments.
+
+### Walking distance — Russ/Robbie
+
+![Walking distance — Russ/Robbie](figs/russ_robbie_route_length.png)
+
+| condition | subset | n | mean | SD | median | min | max |
+|---|---|---|---|---|---|---|---|
+| shortest | Prospect Park comparison | 16 | 1273 | 738 | 1206 | 276 | 3011 |
+| smoothest | Prospect Park comparison | 16 | 1303 | 752 | 1278 | 276 | 3112 |
+| Russ/Robbie's path | Prospect Park comparison | 16 | 1302 | 769 | 1216 | 276 | 3189 |
+
+### Nearest distance, Russ/Robbie waypoints → beacons (segment mean)
+
+![Nearest distance, Russ/Robbie waypoints → beacons (segment mean)](figs/russ_robbie_nn_mean.png)
+
+| condition | subset | n | mean | SD | median | min | max |
+|---|---|---|---|---|---|---|---|
+| d5 × short | Prospect Park comparison | 16 | 14 | 10 | 12 | 2 | 37 |
+| d5 × smooth | Prospect Park comparison | 16 | 19 | 20 | 12 | 2 | 77 |
+| d115 × short | Prospect Park comparison | 16 | 25 | 23 | 17 | 2 | 76 |
+| d115 × smooth | Prospect Park comparison | 16 | 29 | 27 | 17 | 2 | 77 |
+
+### Nearest distance, Russ/Robbie waypoints → beacons (segment max)
+
+![Nearest distance, Russ/Robbie waypoints → beacons (segment max)](figs/russ_robbie_nn_max.png)
+
+| condition | subset | n | mean | SD | median | min | max |
+|---|---|---|---|---|---|---|---|
+| d5 × short | Prospect Park comparison | 16 | 46 | 43 | 34 | 3 | 130 |
+| d5 × smooth | Prospect Park comparison | 16 | 52 | 56 | 34 | 3 | 203 |
+| d115 × short | Prospect Park comparison | 16 | 97 | 105 | 50 | 3 | 358 |
+| d115 × smooth | Prospect Park comparison | 16 | 101 | 110 | 49 | 3 | 358 |
+
+### Beacon counts — Russ/Robbie
+
+![Beacon counts — Russ/Robbie](figs/russ_robbie_beacon_count.png)
+
+| condition | subset | n | mean | SD | median | min | max |
+|---|---|---|---|---|---|---|---|
+| Russ/Robbie | Prospect Park comparison | 16 | 6 | 2 | 6 | 2 | 9 |
+| d5 × short | Prospect Park comparison | 16 | 17 | 7 | 18 | 5 | 29 |
+| d5 × smooth | Prospect Park comparison | 16 | 17 | 7 | 18 | 5 | 29 |
+| d115 × short | Prospect Park comparison | 16 | 8 | 4 | 7 | 2 | 18 |
+| d115 × smooth | Prospect Park comparison | 16 | 8 | 4 | 7 | 2 | 18 |

@@ -9,6 +9,11 @@
       "driftRFt": 115,
       "meanExpertN": 6.5,
       "meanCountAtR": 7.57
+    },
+    "Russ/Robbie": {
+      "driftRFt": 115,
+      "meanExpertN": 5.69,
+      "meanCountAtR": 7.81
     }
   },
   "stepFt": 20,

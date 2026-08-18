@@ -645,8 +645,8 @@ async function main() {
 
   <h3>Stats</h3>
   <table class="stats" id="stats"></table>
-  <p><a href="analysis.html" style="color:#2455c3">Aggregate statistics for the
-  Russ and Sheldon sets (means ± SD, ANOVAs, t-tests) &rarr;</a></p>
+  <p><a href="analysis.html" style="color:#2455c3">Aggregate statistics for all
+  three expert sets (means ± SD, ANOVAs, t-tests) &rarr;</a></p>
   <p class="muted">Three expert sets: <b>Russ</b> (30 segments, 15 Central Park +
   15 Prospect Park), <b>Sheldon</b> (22 Central Park V2 segments — 16 test
   routes, the 6 longest split at a mid-route waypoint so a single path is
