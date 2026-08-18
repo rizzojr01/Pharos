@@ -176,6 +176,23 @@ private func makeBeaconLoop(sound: String, pulsesPerLoop: Int) -> AVAudioPCMBuff
     }
 }
 
+/// Obstacle buzz: low 130 Hz fundamental + two harmonics with 28 Hz
+/// amplitude modulation ("roughness" band — harsh and attention-grabbing
+/// at any volume). Spectrally below every beacon sound so the channels
+/// never mask each other. All frequencies divide the 2 s loop cleanly.
+private func buzzSample(_ t: Double) -> Float {
+    let rough = 0.55 + 0.45 * sin(2 * .pi * 28 * t)
+    let s = 0.5 * sin(2 * .pi * 130 * t)
+        + 0.3 * sin(2 * .pi * 260 * t)
+        + 0.2 * sin(2 * .pi * 390 * t)
+    return Float(0.5 * rough * s)
+}
+
+private func makeObstacleLoop() -> AVAudioPCMBuffer? {
+    let n = Int(kLoopDur * kSampleRate)
+    return makeMonoBuffer(n) { _, t in buzzSample(t) }
+}
+
 /// One-shot chimes: summed sines, fast attack, exponential decay.
 private func makePing(freqs: [Double], decaySec: Double) -> AVAudioPCMBuffer? {
     let n = Int(decaySec * kSampleRate)
@@ -195,6 +212,16 @@ final class BeaconEngine {
     private let oneshotPlayer = AVAudioPlayerNode()
     private let envNode = AVAudioEnvironmentNode()
     private let varispeed = AVAudioUnitVarispeed()
+    // Obstacle channel: its own environment node so the beacon's
+    // alignment-pitch varispeed never touches it (the beacon's env output
+    // runs through that varispeed; sharing it would couple the buzz's
+    // pitch to how well the user faces the BEACON). Its own varispeed
+    // carries the proximity-urgency pitch instead. Listener orientation
+    // is mirrored from the beacon env on every pose update.
+    private let obstaclePlayer = AVAudioPlayerNode()
+    private let obstacleEnv = AVAudioEnvironmentNode()
+    private let obstacleVarispeed = AVAudioUnitVarispeed()
+    private var obstacleActive = false
 
     /// All state guarded by the plugin's serial queue (see BeaconAudioPlugin).
     private var sound = "tone"
@@ -205,6 +232,7 @@ final class BeaconEngine {
     private var running = false
 
     private var loopBuf: AVAudioPCMBuffer?
+    private let obstacleBuf = makeObstacleLoop()
     private let arrivalBuf = makePing(freqs: [659.25, 830.61], decaySec: 0.25)
     private let finalBuf = makePing(freqs: [523.25, 659.25, 783.99], decaySec: 0.6)
     private let crossingBuf = makePing(freqs: [440.0, 466.16], decaySec: 0.5)
@@ -214,6 +242,9 @@ final class BeaconEngine {
         engine.attach(oneshotPlayer)
         engine.attach(envNode)
         engine.attach(varispeed)
+        engine.attach(obstaclePlayer)
+        engine.attach(obstacleEnv)
+        engine.attach(obstacleVarispeed)
 
         let mono = AVAudioFormat(standardFormatWithSampleRate: kSampleRate, channels: 1)
         let stereo = AVAudioFormat(standardFormatWithSampleRate: kSampleRate, channels: 2)
@@ -221,6 +252,9 @@ final class BeaconEngine {
         engine.connect(envNode, to: varispeed, format: stereo)
         engine.connect(varispeed, to: engine.mainMixerNode, format: stereo)
         engine.connect(oneshotPlayer, to: engine.mainMixerNode, format: mono)
+        engine.connect(obstaclePlayer, to: obstacleEnv, format: mono)
+        engine.connect(obstacleEnv, to: obstacleVarispeed, format: stereo)
+        engine.connect(obstacleVarispeed, to: engine.mainMixerNode, format: stereo)
 
         // Distance attenuation is driven by our own distGain stage (as on
         // web, where the panner has rolloffFactor 0): a huge reference
@@ -230,6 +264,13 @@ final class BeaconEngine {
         envNode.outputVolume = 1
         beaconPlayer.renderingAlgorithm = .equalPowerPanning   // "stereo" default
         beaconPlayer.position = AVAudio3DPoint(x: 0, y: 0, z: -1)
+        // Obstacle env mirrors the beacon env's settings; volume rides the
+        // player (proximity gain computed in JS, like distGain does).
+        obstacleEnv.distanceAttenuationParameters.referenceDistance = 10_000
+        obstacleEnv.listenerPosition = AVAudio3DPoint(x: 0, y: 0, z: 0)
+        obstacleEnv.outputVolume = 1
+        obstaclePlayer.renderingAlgorithm = .equalPowerPanning
+        obstaclePlayer.position = AVAudio3DPoint(x: 0, y: 0, z: -1)
 
         // Interruptions (phone call, Siri): AVAudioEngine stops and does
         // not restart itself. Resume when the interruption ends.
@@ -280,8 +321,10 @@ final class BeaconEngine {
 
     func stop() {
         running = false
+        obstacleActive = false
         beaconPlayer.stop()
         oneshotPlayer.stop()
+        obstaclePlayer.stop()
         engine.stop()
         NavAudioSession.release("beacon")
     }
@@ -311,6 +354,7 @@ final class BeaconEngine {
         }
         oneshotPlayer.play()
         scheduleLoop()
+        if obstacleActive { scheduleObstacleLoop() }
     }
 
     // Pose / gains ---------------------------------------------------------
@@ -322,6 +366,11 @@ final class BeaconEngine {
         // compass heading is clockwise, hence the sign flip).
         beaconPlayer.position = AVAudio3DPoint(x: eastM, y: 0, z: -northM)
         envNode.listenerAngularOrientation =
+            AVAudio3DAngularOrientation(yaw: -headingDeg, pitch: 0, roll: 0)
+        // The obstacle is world-anchored: its position only changes on
+        // setObstacle, but its listener must rotate with every heading
+        // update so the buzz stays pinned to the obstacle's real bearing.
+        obstacleEnv.listenerAngularOrientation =
             AVAudio3DAngularOrientation(yaw: -headingDeg, pitch: 0, roll: 0)
         varispeed.rate = min(max(pitchRate, 0.25), 4.0)
         self.distGain = distGain
@@ -359,8 +408,39 @@ final class BeaconEngine {
     }
 
     func setPanMode(_ p: String) {
-        beaconPlayer.renderingAlgorithm =
+        let algo: AVAudio3DMixingRenderingAlgorithm =
             p == "hrtf" ? .HRTFHQ : .equalPowerPanning
+        beaconPlayer.renderingAlgorithm = algo
+        obstaclePlayer.renderingAlgorithm = algo
+    }
+
+    // Obstacle channel --------------------------------------------------------
+
+    /// Place/refresh the obstacle buzz at a world-frame offset from the
+    /// listener (same east/north mapping as the beacon). `gain` and `rate`
+    /// carry the proximity urgency, both computed in JS (single source of
+    /// truth shared with the web engine).
+    func setObstacle(eastM: Float, northM: Float, gain: Float, rate: Float) {
+        guard running else { return }
+        obstaclePlayer.position = AVAudio3DPoint(x: eastM, y: 0, z: -northM)
+        obstaclePlayer.volume = max(0, min(1, gain))
+        obstacleVarispeed.rate = min(max(rate, 0.25), 4.0)
+        if !obstacleActive {
+            obstacleActive = true
+            scheduleObstacleLoop()
+        }
+    }
+
+    func clearObstacle() {
+        obstacleActive = false
+        obstaclePlayer.stop()
+    }
+
+    private func scheduleObstacleLoop() {
+        guard let obstacleBuf, engine.isRunning else { return }
+        obstaclePlayer.stop()
+        obstaclePlayer.scheduleBuffer(obstacleBuf, at: nil, options: .loops)
+        obstaclePlayer.play()
     }
 
     // One-shots ------------------------------------------------------------
@@ -393,6 +473,8 @@ public class BeaconAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setPulseRate",    returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setBeaconSound",  returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setPanMode",      returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setObstacle",     returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clearObstacle",   returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "playArrival",     returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "playFinal",       returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "playCrossing",    returnType: CAPPluginReturnPromise),
@@ -492,6 +574,24 @@ public class BeaconAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         let panMode = call.getString("panMode") ?? "stereo"
         queue.async { [self] in
             engine?.setPanMode(panMode)
+            call.resolve()
+        }
+    }
+
+    @objc func setObstacle(_ call: CAPPluginCall) {
+        let eastM = Float(call.getDouble("eastM") ?? 0)
+        let northM = Float(call.getDouble("northM") ?? 0)
+        let gain = Float(call.getDouble("gain") ?? 0)
+        let rate = Float(call.getDouble("rate") ?? 1)
+        queue.async { [self] in
+            engine?.setObstacle(eastM: eastM, northM: northM, gain: gain, rate: rate)
+            call.resolve()
+        }
+    }
+
+    @objc func clearObstacle(_ call: CAPPluginCall) {
+        queue.async { [self] in
+            engine?.clearObstacle()
             call.resolve()
         }
     }

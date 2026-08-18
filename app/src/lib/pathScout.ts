@@ -322,6 +322,51 @@ export function shouldAnnounceGuidance(
 }
 
 // --------------------------------------------------------------------------- //
+// Obstacle sonification (the "sound" guidance variants)                       //
+// --------------------------------------------------------------------------- //
+
+/** Camera-frame thirds -> relative azimuth. The scan camera runs portrait
+ *  VGA (~50 deg horizontal FOV), so the left/right third centres sit
+ *  roughly 25 deg off the camera axis. */
+export const OBSTACLE_OFFSET_DEG = 25;
+
+export function obstacleDirectionToOffsetDeg(direction: string): number {
+  if (direction === "left") return -OBSTACLE_OFFSET_DEG;
+  if (direction === "right") return OBSTACLE_OFFSET_DEG;
+  return 0;
+}
+
+export interface ObstacleSignal {
+  distFt: number;
+  /** Azimuth relative to the camera axis (deg; negative = left). */
+  offsetDeg: number;
+}
+
+/** The single obstacle worth sonifying from a scan, or null. Prefers the
+ *  ground-conditioned depth detection (it carries a direction); the
+ *  segmentation-phrase obstacle distance is a centre-corridor fallback. */
+export function obstacleFromScan(r: ScanResult): ObstacleSignal | null {
+  if (r.depthObstacleDistFt != null) {
+    return {
+      distFt: r.depthObstacleDistFt,
+      offsetDeg: obstacleDirectionToOffsetDeg(r.depthObstacleDirection ?? ""),
+    };
+  }
+  if (r.obstacleDistFt != null) {
+    return { distFt: r.obstacleDistFt, offsetDeg: 0 };
+  }
+  return null;
+}
+
+/** States that must stay SPOKEN even when the sound variants own the
+ *  obstacle channel: curbs (step hazard), being on the road, and losing
+ *  the path entirely — semantics a buzz cannot carry. Everything else
+ *  (clear/narrow/obstacle/turn) is absorbed by the spatial audio. */
+export function safetyCriticalGuidance(s: GuidanceState): boolean {
+  return s.curbUp || s.curbDown || s.category === "road" || s.category === "lost";
+}
+
+// --------------------------------------------------------------------------- //
 // Depth (YOLO26-depth + LiDAR)                                                //
 // --------------------------------------------------------------------------- //
 

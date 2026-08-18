@@ -37,6 +37,24 @@
  *   - "continuous" (default): always-on, unbroken tone.
  *   - "rhythmic"  : tone gated into pulses at a USER-CHOSEN rate (a
  *                   listenability preference), independent of alignment.
+ *
+ * OBSTACLE CHANNEL: a second, independent spatialized source — a low
+ * rough buzz — that plays FROM the obstacle's world position while
+ * OpenPath sees something solid in the walker's path. It shares the
+ * listener (heading rotation) with the beacon but has its own panner and
+ * gain, so the beacon's alignment pitch and pulse gating never touch it:
+ *
+ *     [BuzzBuffer] -> [ObstSource] -> [ObstPanner] -> [ObstGain] -> [Master]
+ *
+ * The obstacle is WORLD-ANCHORED: setObstacle() takes a compass bearing
+ * + distance, and each pose tick re-derives the relative direction from
+ * the current heading. Camera detections vanish the moment the user
+ * turns (the obstacle leaves the field of view), so the anchor is held
+ * for OBSTACLE_HOLD_MS after the last sighting and then fades out —
+ * turning away moves the buzz aside in auditory space instead of
+ * cutting it dead, which is exactly the cue the walker needs.
+ * Proximity drives loudness and a slight pitch rise (urgency); GPS
+ * accuracy does NOT attenuate it (the camera, not the GPS, saw it).
  */
 
 import { registerPlugin } from "@capacitor/core";
@@ -66,6 +84,10 @@ interface BeaconAudioNative {
   setPulseRate(opts: { hz: number }): Promise<void>;
   setBeaconSound(opts: { sound: BeaconSound }): Promise<void>;
   setPanMode(opts: { panMode: PanMode }): Promise<void>;
+  setObstacle(opts: {
+    eastM: number; northM: number; gain: number; rate: number;
+  }): Promise<void>;
+  clearObstacle(): Promise<void>;
   playArrival(): Promise<void>;
   playFinal(): Promise<void>;
   playCrossing(): Promise<void>;
@@ -98,6 +120,32 @@ const DEFAULT_PULSE_HZ = 1.5;
 export function alignmentToPitch(alignment: number): number {
   const a = Math.max(0, Math.min(1, alignment));
   return PITCH_OFF_AXIS + (PITCH_ON_AXIS - PITCH_OFF_AXIS) * a;
+}
+
+// Obstacle channel. Proximity is the whole message: full level inside
+// OBST_NEAR_FT, silent beyond OBST_FAR_FT (which doubles as the sonify
+// cutoff — beyond it the detection is too far to be worth a sound).
+// The buzz is deliberately quieter than the beacon at its loudest so the
+// primary guidance always wins when both are close.
+export const OBSTACLE_MAX_FT = 50;
+const OBST_NEAR_FT = 8;
+const OBSTACLE_LEVEL = 0.8;          // peak gain relative to the beacon path
+const OBSTACLE_HOLD_MS = 5000;       // world-anchor persistence after last sighting
+
+/** Obstacle proximity -> gain [0..1]: 1 inside OBST_NEAR_FT, 0 at/past
+ *  OBSTACLE_MAX_FT, linear between. */
+export function obstacleDistToGain(distFt: number): number {
+  if (!Number.isFinite(distFt) || distFt < 0) return 0;
+  if (distFt <= OBST_NEAR_FT) return 1;
+  if (distFt >= OBSTACLE_MAX_FT) return 0;
+  return (OBSTACLE_MAX_FT - distFt) / (OBSTACLE_MAX_FT - OBST_NEAR_FT);
+}
+
+/** Obstacle proximity -> buzz playbackRate: a slight pitch rise as the
+ *  object nears (urgency cue), small enough to never read as the beacon's
+ *  alignment octave. */
+export function obstacleRate(distFt: number): number {
+  return 0.9 + 0.5 * obstacleDistToGain(distFt);
 }
 
 /** GPS accuracy (m) -> confidence gain [0..1]. Shared by both engines. */
@@ -165,6 +213,14 @@ export class AudioEngine {
   private gate: GainNode | null = null;        // alignment / rhythm gate
   private toneSrc: AudioBufferSourceNode | null = null;
   private toneBuf: AudioBuffer | null = null;
+  // Obstacle channel (independent source + panner + gain; see header).
+  private obstacleSrc: AudioBufferSourceNode | null = null;
+  private obstaclePanner: StereoPannerNode | PannerNode | null = null;
+  private obstacleGain: GainNode | null = null;
+  private obstacleBuf: AudioBuffer | null = null;
+  private obstacle: {
+    bearingDeg: number; distFt: number; lastSeenMs: number;
+  } | null = null;
   private pingBuf: AudioBuffer | null = null;
   private finalBuf: AudioBuffer | null = null;
   private crossingBuf: AudioBuffer | null = null;
@@ -238,9 +294,19 @@ export class AudioEngine {
     this.panner = this.createPanner(this.panMode);
     this.panner.connect(this.distanceGain);
 
+    // Obstacle channel: its own panner + gain straight into master, so
+    // neither the rhythm gate nor the distance/accuracy stages (both
+    // beacon concerns) ever touch it.
+    this.obstacleGain = this.ctx.createGain();
+    this.obstacleGain.gain.value = 0;
+    this.obstacleGain.connect(this.master);
+    this.obstaclePanner = this.createPanner(this.panMode);
+    this.obstaclePanner.connect(this.obstacleGain);
+
     // Synthesize buffers up front (cheap, all <1s).
     const sr = this.ctx.sampleRate;
     this.toneBuf = makeBeaconBuffer(sr, this.beaconSound);
+    this.obstacleBuf = makeObstacleBuffer(sr);
     this.pingBuf = makePingBuffer(this.ctx, sr, [659.25, 830.61], 0.25);   // E5 + G#5 (arrival, ascending)
     this.finalBuf = makePingBuffer(this.ctx, sr, [523.25, 659.25, 783.99], 0.6); // C5 E5 G5 (final chord)
     // Crossing alert: A4 + A#4 (minor 2nd, deliberately dissonant) so
@@ -301,6 +367,10 @@ export class AudioEngine {
     // Alignment in [0, 1]: 1 = facing the beacon, 0 = facing exactly
     // away. Drives the beacon PITCH (higher = on-target) in both modes.
     this.alignment = Math.max(0, Math.cos(offRad));
+
+    // Obstacle world-anchor upkeep: expire a stale sighting, or re-derive
+    // its relative direction from the heading we just stored.
+    this.tickObstacle();
 
     if (this.native) {
       // Native engine: ship the computed control values; spatialization
@@ -443,6 +513,20 @@ export class AudioEngine {
     if (this.toneSrc && this.running) {
       this.toneSrc.connect(this.panner);
     }
+    // Obstacle panner swaps in lockstep so both channels always use the
+    // same spatialization model.
+    if (this.obstacleGain) {
+      if (this.obstacleSrc) {
+        try { this.obstacleSrc.disconnect(); } catch { /* not connected */ }
+      }
+      if (this.obstaclePanner) {
+        try { this.obstaclePanner.disconnect(); } catch { /* not connected */ }
+      }
+      this.obstaclePanner = this.createPanner(mode);
+      this.obstaclePanner.connect(this.obstacleGain);
+      if (this.obstacleSrc) this.obstacleSrc.connect(this.obstaclePanner);
+      this.applyObstacle();
+    }
     if (this.lastPos && this.lastBeacon) {
       this.setUserPose(this.lastPos, this.lastBeacon, this.lastHeading);
     }
@@ -497,14 +581,76 @@ export class AudioEngine {
     setSmooth(this.accuracyGain.gain, gain, this.ctx.currentTime);
   }
 
+  /**
+   * Report a solid obstacle at a world compass bearing (deg from north)
+   * and distance. Starts/refreshes the spatialized buzz at that world
+   * position; the anchor persists OBSTACLE_HOLD_MS past the last report
+   * (camera detections vanish the moment the user turns away), then
+   * fades out. Call again each scan that still sees it.
+   */
+  setObstacle(bearingDeg: number, distFt: number): void {
+    if (!this.running || !Number.isFinite(bearingDeg) || !Number.isFinite(distFt)) {
+      return;
+    }
+    this.obstacle = { bearingDeg, distFt, lastSeenMs: Date.now() };
+    if (this.native) {
+      // Floor the range so a zero-distance detection can't collapse the
+      // source onto the listener (undefined azimuth).
+      const distM = Math.max(0.5, distFt * 0.3048);
+      const b = (bearingDeg * Math.PI) / 180;
+      void NativeBeacon.setObstacle({
+        eastM: Math.sin(b) * distM,
+        northM: Math.cos(b) * distM,
+        gain: OBSTACLE_LEVEL * obstacleDistToGain(distFt),
+        rate: obstacleRate(distFt),
+      }).catch(() => { /* non-critical */ });
+      return;
+    }
+    this.ensureObstacleSource();
+    this.applyObstacle();
+  }
+
+  /** Drop the obstacle anchor and fade the buzz out. Idempotent. */
+  clearObstacle(): void {
+    if (!this.obstacle && !this.obstacleSrc) return;
+    this.obstacle = null;
+    if (this.native) {
+      void NativeBeacon.clearObstacle().catch(() => { /* ok */ });
+      return;
+    }
+    if (this.ctx && this.obstacleGain) {
+      setSmooth(this.obstacleGain.gain, 0, this.ctx.currentTime);
+    }
+    // Let the fade (~3 time constants) finish before killing the source.
+    const src = this.obstacleSrc;
+    this.obstacleSrc = null;
+    if (src) {
+      window.setTimeout(() => {
+        try { src.stop(); } catch { /* already stopped */ }
+        try { src.disconnect(); } catch { /* not connected */ }
+      }, 600);
+    }
+  }
+
   /** Stop all sound and disconnect; safe to call repeatedly. */
   async stop(): Promise<void> {
+    this.obstacle = null;
     if (this.native) {
       this.running = false;
       try { await NativeBeacon.stop(); } catch { /* ok */ }
       return;
     }
     this.stopRhythmScheduler();
+    if (this.obstacleSrc) {
+      try { this.obstacleSrc.stop(); } catch { /* already stopped */ }
+      try { this.obstacleSrc.disconnect(); } catch { /* not connected */ }
+      this.obstacleSrc = null;
+    }
+    if (this.obstacleGain && this.ctx) {
+      const t = this.ctx.currentTime;
+      this.obstacleGain.gain.cancelScheduledValues(t);
+      this.obstacleGain.gain.setValueAtTime(0, t);
+    }
     if (this.toneSrc) {
       try { this.toneSrc.stop(); } catch { /* already stopped */ }
       this.toneSrc.disconnect();
@@ -522,6 +668,57 @@ export class AudioEngine {
   }
 
   // ----------------------------------------------------------------------- //
+
+  /** Per-pose upkeep of the obstacle anchor: expire it after the hold
+   *  window, otherwise re-derive the relative direction from the heading
+   *  stored by setUserPose. Runs for both native and web engines. */
+  private tickObstacle(): void {
+    const o = this.obstacle;
+    if (!o) return;
+    if (Date.now() - o.lastSeenMs > OBSTACLE_HOLD_MS) {
+      this.clearObstacle();
+      return;
+    }
+    // Native and web-HRTF anchor the source in world coordinates, so the
+    // listener rotation shipped with the beacon pose already moves it;
+    // only web-stereo needs its pan recomputed against the new heading.
+    if (!this.native) this.applyObstacle();
+  }
+
+  private ensureObstacleSource(): void {
+    if (this.obstacleSrc || !this.ctx || !this.obstacleBuf || !this.obstaclePanner) {
+      return;
+    }
+    this.obstacleSrc = this.ctx.createBufferSource();
+    this.obstacleSrc.buffer = this.obstacleBuf;
+    this.obstacleSrc.loop = true;
+    this.obstacleSrc.connect(this.obstaclePanner);
+    this.obstacleSrc.start();
+  }
+
+  private applyObstacle(): void {
+    const o = this.obstacle;
+    if (!o || !this.ctx || !this.obstacleGain || !this.obstaclePanner) return;
+    const t = this.ctx.currentTime;
+    const distM = Math.max(0.5, o.distFt * 0.3048);
+    const bRad = (o.bearingDeg * Math.PI) / 180;
+
+    if (this.obstaclePanner instanceof StereoPannerNode) {
+      const rel = (((o.bearingDeg - this.lastHeading) % 360) + 540) % 360 - 180;
+      setSmooth(this.obstaclePanner.pan, Math.sin((rel * Math.PI) / 180), t);
+    } else {
+      // World-frame position; the shared listener orientation (set by the
+      // beacon pose updates) handles the rotation.
+      const p = this.obstaclePanner;
+      setSmooth(p.positionX, Math.sin(bRad) * distM, t);
+      setSmooth(p.positionY, 0, t);
+      setSmooth(p.positionZ, -Math.cos(bRad) * distM, t);
+    }
+    setSmooth(this.obstacleGain.gain, OBSTACLE_LEVEL * obstacleDistToGain(o.distFt), t);
+    if (this.obstacleSrc) {
+      setSmooth(this.obstacleSrc.playbackRate, obstacleRate(o.distFt), t);
+    }
+  }
 
   private applyAlignment(a: number): void {
     if (!this.gate || !this.ctx || !this.running) return;
@@ -683,6 +880,30 @@ function makeTickBuffer(sr: number): AudioBuffer {
       ? tInTick / attack
       : Math.exp(-(tInTick - attack) / decayTC);
     data[i] = 0.55 * env * (Math.random() * 2 - 1);
+  }
+  return buf;
+}
+
+function makeObstacleBuffer(sr: number): AudioBuffer {
+  // 2-second loop: a low rough buzz. Fundamental at 130 Hz with two
+  // harmonics, amplitude-modulated at 28 Hz — the AM lands in the
+  // "roughness" band of hearing (~20-70 Hz), which reads as harsh and
+  // attention-grabbing at any volume. Spectrally well below the beacon
+  // sounds (tone 440 Hz, sonar 700-1400 Hz, tick broadband clicks) so
+  // the two never mask each other. All component frequencies are
+  // integer multiples of 0.5 Hz, so the 2 s loop closes without a click.
+  const dur = 2.0;
+  const n = Math.floor(dur * sr);
+  const buf = new AudioBuffer({ numberOfChannels: 1, length: n, sampleRate: sr });
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const rough = 0.55 + 0.45 * Math.sin(2 * Math.PI * 28 * t);
+    const s =
+      0.5 * Math.sin(2 * Math.PI * 130 * t) +
+      0.3 * Math.sin(2 * Math.PI * 260 * t) +
+      0.2 * Math.sin(2 * Math.PI * 390 * t);
+    data[i] = 0.5 * rough * s;
   }
   return buf;
 }

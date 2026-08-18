@@ -177,6 +177,21 @@ export async function tickHaptic(): Promise<void> {
   fallbackVibrate(40);
 }
 
+/**
+ * Proximity ramp for the obstacle channel (the "sound + haptics" guidance
+ * variant): impact strength scales with the obstacle's distance bucket
+ * (0 = closest, see pathScout.distBucket). Single impacts, so the pattern
+ * never collides with the double-heavy crossing signature.
+ */
+export async function obstacleHaptic(bucket: number): Promise<void> {
+  const style =
+    bucket <= 0 ? ImpactStyle.Heavy :
+    bucket === 1 ? ImpactStyle.Medium :
+    ImpactStyle.Light;
+  try { await Haptics.impact({ style }); } catch { /* web fallback below */ }
+  fallbackVibrate(bucket <= 0 ? 80 : bucket === 1 ? 60 : 40);
+}
+
 export async function arrivalHaptic(): Promise<void> {
   try { await Haptics.impact({ style: ImpactStyle.Medium }); } catch { /* */ }
   fallbackVibrate([60, 40, 60]);

@@ -8,6 +8,7 @@
   } from "./lib/beacon";
   import {
     AudioEngine,
+    OBSTACLE_MAX_FT,
     type AudioMode,
     type BeaconSound,
     type PanMode,
@@ -26,6 +27,7 @@
     finalHaptic,
     isSpeechActiveNow,
     isSpeechEnabled,
+    obstacleHaptic,
     releaseWakeLock,
     setSpeechEnabled,
     tickHaptic,
@@ -48,6 +50,9 @@
     availableEngines as pathScoutEngines,
     scan as pathScoutScan,
     deriveGuidanceState,
+    distBucket,
+    obstacleFromScan,
+    safetyCriticalGuidance,
     shouldAnnounceGuidance,
     type GuidanceState,
     startCamera as pathScoutStartCamera,
@@ -447,6 +452,44 @@
   );
   let calloutPois = $state(localStorage.getItem("pharos.callout.pois") !== "0");
 
+  // Obstacle guidance variants (field A/B): "speech" is today's spoken
+  // sentences; "sound" replaces the continuous obstacle/path speech with
+  // a world-anchored spatial buzz layered into the beacon audio (curb /
+  // road / lost-path warnings stay spoken — see safetyCriticalGuidance);
+  // "sound-haptics" adds a proximity-ramped impact on top. The sound
+  // variants need the beacon AudioEngine, so aware mode (no engine)
+  // falls back to speech regardless of the setting.
+  type ObstacleGuidanceMode = "speech" | "sound" | "sound-haptics";
+  let obstacleGuidance = $state<ObstacleGuidanceMode>(
+    ((): ObstacleGuidanceMode => {
+      const saved = localStorage.getItem("pharos.obstacleGuidance");
+      return saved === "sound" || saved === "sound-haptics" ? saved : "speech";
+    })(),
+  );
+  // Haptic-ramp bookkeeping: re-fire on approach (bucket drop) or after a
+  // per-bucket repeat gap, so a stationary obstacle doesn't buzz the hand
+  // every scan but a nearing one is unmissable.
+  let lastObstacleHapticBucket = 9;
+  let lastObstacleHapticAt = 0;
+  const OBSTACLE_HAPTIC_GAP_MS: Record<number, number> = { 0: 1800, 1: 3500, 2: 7000 };
+
+  function changeObstacleGuidance(m: ObstacleGuidanceMode): void {
+    if (obstacleGuidance === m) return;
+    obstacleGuidance = m;
+    localStorage.setItem("pharos.obstacleGuidance", m);
+    if (m === "speech") {
+      engine?.clearObstacle();
+      lastObstacleHapticBucket = 9;
+    }
+    const labels: Record<ObstacleGuidanceMode, string> = {
+      speech: "Obstacles spoken.",
+      sound: "Obstacles as spatial sound. Curbs and roads still spoken.",
+      "sound-haptics":
+        "Obstacles as spatial sound with haptics. Curbs and roads still spoken.",
+    };
+    announce(labels[m], { dedupeMs: 500 });
+  }
+
   // Location-radius crossing/place watcher (lib/nearby.ts). Only the
   // channels the menu enables are fetched and spoken. In a navigation
   // session the route pipeline owns crossing warnings (timed by
@@ -754,6 +797,10 @@
     if (!pathScoutActive) return;
     pathScoutActive = false;
     pathScoutPreviewSrc = null;
+    // Camera down = no more sightings; cut the obstacle buzz now rather
+    // than letting the world-anchor hold fade it out seconds later.
+    engine?.clearObstacle();
+    lastObstacleHapticBucket = 9;
     if (pathScoutLoopHandle) {
       clearTimeout(pathScoutLoopHandle);
       pathScoutLoopHandle = null;
@@ -765,6 +812,7 @@
     prevGuidanceState = null;
     lastScoutGuidance = "";
     lastScoutSignalAt = Date.now();
+    lastObstacleHapticBucket = 9;
   }
 
   async function runPathScoutLoop(): Promise<void> {
@@ -822,7 +870,45 @@
       // a soft haptic tick every ~20 s says "still scanning, still clear".
       const now = Date.now();
       const state = deriveGuidanceState(result);
-      const worthwhile = shouldAnnounceGuidance(prevGuidanceState, state);
+
+      // Obstacle sonification variants: feed the detection into the
+      // beacon engine's spatial obstacle channel instead of speaking it.
+      // World-anchor the detection at (current heading + camera offset)
+      // so the buzz stays pinned to the obstacle while the user turns;
+      // the engine holds and fades the anchor when it leaves the frame.
+      // Needs a live engine (navigation) and a usable heading; otherwise
+      // this cycle falls back to speech.
+      const hd = heading ? effectiveHeadingDeg(heading) : null;
+      const sonifying =
+        obstacleGuidance !== "speech" && engine != null && hd != null;
+      if (sonifying) {
+        const obst = obstacleFromScan(result);
+        if (obst && obst.distFt <= OBSTACLE_MAX_FT) {
+          const bearing = (((hd + obst.offsetDeg) % 360) + 360) % 360;
+          engine?.setObstacle(bearing, obst.distFt);
+          // The buzz IS the signal; keep the reassurance tick quiet.
+          lastScoutSignalAt = now;
+          const bucket = distBucket(obst.distFt);
+          if (obstacleGuidance === "sound-haptics" && bucket <= 2) {
+            const gap = OBSTACLE_HAPTIC_GAP_MS[bucket] ?? Infinity;
+            if (bucket < lastObstacleHapticBucket ||
+                now - lastObstacleHapticAt >= gap) {
+              lastObstacleHapticAt = now;
+              void obstacleHaptic(bucket);
+            }
+          }
+          lastObstacleHapticBucket = bucket;
+        } else {
+          engine?.clearObstacle();
+          lastObstacleHapticBucket = 9;
+        }
+      }
+
+      // While sonifying, only safety-critical states (curbs, on-road,
+      // path lost) still speak; the spatial channel absorbs the rest.
+      const worthwhile =
+        shouldAnnounceGuidance(prevGuidanceState, state) &&
+        (!sonifying || safetyCriticalGuidance(state));
       prevGuidanceState = state;
       // Callout menu: obstacles muted = scanning continues (preview, depth,
       // reassurance haptics) but the voice channel stays silent.
@@ -2155,6 +2241,27 @@
           rebuilt on a device. It is inactive until then.
         </p>
       {:else}
+        <fieldset class="mode-switch">
+          <legend>Obstacle guidance</legend>
+          <button type="button" class:selected={obstacleGuidance === "speech"}
+                  aria-pressed={obstacleGuidance === "speech"}
+                  onclick={() => changeObstacleGuidance("speech")}>Speech</button>
+          <button type="button" class:selected={obstacleGuidance === "sound"}
+                  aria-pressed={obstacleGuidance === "sound"}
+                  onclick={() => changeObstacleGuidance("sound")}>Sound</button>
+          <button type="button" class:selected={obstacleGuidance === "sound-haptics"}
+                  aria-pressed={obstacleGuidance === "sound-haptics"}
+                  onclick={() => changeObstacleGuidance("sound-haptics")}>Sound + haptics</button>
+        </fieldset>
+        {#if obstacleGuidance !== "speech"}
+          <p class="muted scout-note">
+            Obstacles play as a low buzz from their real direction, blended
+            with the beacon audio — louder and higher as they get closer;
+            step or turn until it moves aside. Curb, road, and lost-path
+            warnings are still spoken. In aware mode (no route), obstacles
+            stay spoken.
+          </p>
+        {/if}
         <fieldset class="mode-switch">
           <legend>
             Engine{#if pathScoutLatencyMs != null} ({pathScoutLatencyMs.toFixed(0)} ms){/if}
