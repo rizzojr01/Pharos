@@ -148,14 +148,6 @@ interface ExpertSegment {
 }
 
 async function main() {
-  const russAll: ExpertSegment[] = (
-    JSON.parse(
-      await readFile(
-        join(toolsDir, "segments_constrained", "russ_waypoints.json"),
-        "utf8",
-      ),
-    ) as Array<{ name: string; park: string; waypoints: Array<{ lat: number; lon: number }> }>
-  ).map((s) => ({ ...s, expert: "Russ", dir: "segments" }));
   const sheldonAll: ExpertSegment[] = (
     JSON.parse(
       await readFile(join(toolsDir, "sheldon_waypoints.json"), "utf8"),
@@ -166,7 +158,13 @@ async function main() {
       await readFile(join(toolsDir, "russ_robbie_waypoints.json"), "utf8"),
     ) as Array<{ name: string; park: string; waypoints: Array<{ lat: number; lon: number }> }>
   ).map((s) => ({ ...s, expert: "Russ/Robbie", dir: "russ_robbie" }));
-  const expertAll = [...russAll, ...sheldonAll, ...russRobbieAll];
+  const survivors = new Set(
+    (JSON.parse(await readFile(join(toolsDir, "ruleset_survivors.json"), "utf8")) as
+      { survivors: string[] }).survivors,
+  );
+  const expertAll = [...sheldonAll, ...russRobbieAll].filter((s) =>
+    survivors.has(s.name),
+  );
 
   const anchorMap: AnchorMap = JSON.parse(
     await readFile(join(toolsDir, "segment_anchors.json"), "utf8"),

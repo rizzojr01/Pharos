@@ -504,14 +504,6 @@ interface ExpertSegment {
 }
 
 async function main() {
-  const russAll: ExpertSegment[] = (
-    JSON.parse(
-      await readFile(
-        join(here, "segments_constrained", "russ_waypoints.json"),
-        "utf8",
-      ),
-    ) as Array<{ name: string; park: string; waypoints: RussWaypoint[] }>
-  ).map((s) => ({ ...s, expert: "Russ", dir: "segments" }));
   const sheldonAll: ExpertSegment[] = (
     JSON.parse(
       await readFile(join(here, "sheldon_waypoints.json"), "utf8"),
@@ -522,7 +514,16 @@ async function main() {
       await readFile(join(here, "russ_robbie_waypoints.json"), "utf8"),
     ) as Array<{ name: string; park: string; waypoints: RussWaypoint[] }>
   ).map((s) => ({ ...s, expert: "Russ/Robbie", dir: "russ_robbie" }));
-  const expertAll = [...russAll, ...sheldonAll, ...russRobbieAll];
+  // Ruleset filter (Giles): only routes conforming to the route-creation
+  // ruleset are published (tools/ruleset_conformance.mts). Russ's original
+  // 30 segments are excluded from publication by decision.
+  const survivors = new Set(
+    (JSON.parse(await readFile(join(here, "ruleset_survivors.json"), "utf8")) as
+      { survivors: string[] }).survivors,
+  );
+  const expertAll = [...sheldonAll, ...russRobbieAll].filter((s) =>
+    survivors.has(s.name),
+  );
 
   let anchorCache: Record<string, RouteAnchors> = {};
   try {
@@ -645,15 +646,15 @@ async function main() {
 
   <h3>Stats</h3>
   <table class="stats" id="stats"></table>
-  <p><a href="analysis.html" style="color:#2455c3">Aggregate statistics for all
-  three expert sets (means ± SD, ANOVAs, t-tests) &rarr;</a></p>
-  <p class="muted">Three expert sets: <b>Russ</b> (30 segments, 15 Central Park +
-  15 Prospect Park), <b>Sheldon</b> (22 Central Park V2 segments — 16 test
-  routes, the 6 longest split at a mid-route waypoint so a single path is
-  viable, matching how Russ's trails were segmented), and <b>Russ/Robbie</b>
-  (16 Prospect Park comparison segments — 15 trail routes authored for the
-  NYU&#8209;NIH grant, Route&nbsp;04 split at a mid-route waypoint by the same
-  procedure).
+  <p><a href="analysis.html" style="color:#2455c3">Aggregate statistics for both
+  expert sets (means ± SD, ANOVAs, t-tests) &rarr;</a></p>
+  <p class="muted">Two expert sets, filtered by the route-creation ruleset
+  (A&#8209;to&#8209;B; shortest reasonably-smooth path; beacons at decision
+  points, POIs, and large curves; least beacons necessary):
+  <b>Sheldon</b> (19 of 22 Central Park V2 segments) and <b>Russ/Robbie</b>
+  (14 of 16 Prospect Park comparison segments — trail routes authored for
+  the NYU&#8209;NIH grant). Non-conformant routes are excluded
+  (per-route verdicts in tools/ruleset_survivors.json).
   Placement is corner-first, the app's only mode (drift
   ${DRIFT_FT} ft, step ${STEP_FT} ft defaults), turn-weighted so sparse
   high-drift budgets favor sharp corners over gentle arcs. Matching the app,
