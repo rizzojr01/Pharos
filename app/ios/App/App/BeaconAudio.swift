@@ -70,9 +70,17 @@ enum NavAudioSession {
         let isEmpty = holders.isEmpty
         lock.unlock()
         guard isEmpty else { return }
+        // Only deactivate a session WE still own. The speech recognizer
+        // (route dictation mic) reconfigures the shared session to
+        // .playAndRecord underneath us; a trailing release here — e.g. the
+        // "Listening..." utterance's didCancel landing after the mic tap
+        // went live — would setActive(false) under the recognizer and kill
+        // capture after a brief window. If the category is no longer the
+        // .playback we configured, someone else owns the session: leave it.
+        let session = AVAudioSession.sharedInstance()
+        guard session.category != .playAndRecord else { return }
         do {
-            try AVAudioSession.sharedInstance()
-                .setActive(false, options: [.notifyOthersOnDeactivation])
+            try session.setActive(false, options: [.notifyOthersOnDeactivation])
         } catch {
             // The mic or another subsystem may still hold the OS session;
             // leaving it active is harmless.

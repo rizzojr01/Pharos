@@ -25,7 +25,7 @@
     startListening,
     type ListenHandle,
   } from "./lib/speech";
-  import { announce } from "./lib/a11y";
+  import { announce, tickHaptic } from "./lib/a11y";
   import PickPointMap from "./PickPointMap.svelte";
 
   type StartMode = "search" | "coords" | "current";
@@ -371,7 +371,14 @@
       return;
     }
     prewarmNlProxy();
-    announce("Listening. Tap again when you're done.", { interrupt: true });
+    // Haptic + aria-live only, deliberately NOT spoken: a spoken prompt
+    // here holds the shared audio session, gets cancelled milliseconds
+    // later by startListening's own cancelSpeech(), and its trailing
+    // session release raced the recognizer's mic activation — dictation
+    // died after a brief window whenever the release landed second.
+    void tickHaptic();
+    announce("Listening. Tap again when you're done.",
+             { interrupt: true, silent: true });
     listening = true;
     listenHandle = await startListening(
       (partial) => (nlText = partial),

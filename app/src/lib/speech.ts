@@ -8,7 +8,28 @@
 
 import { SpeechRecognition } from "@capacitor-community/speech-recognition";
 
-import { announce, cancelSpeech } from "./a11y";
+import { announce, cancelSpeech, isSpeechActiveNow } from "./a11y";
+
+/**
+ * Wait for a cancelled/finishing utterance to fully settle before the
+ * recognizer takes the mic. The native TTS releases the shared
+ * AVAudioSession asynchronously after its didCancel/didFinish delegate
+ * fires; starting the recognizer while that release is still in flight
+ * loses a race where setActive(false) lands on the live mic session and
+ * kills capture after a brief window. The native side also guards
+ * against this (NavAudioSession.release skips foreign sessions), but
+ * ordering here means the race is never even run. Bounded so a stuck
+ * "speaking" flag can't wedge the mic button.
+ */
+async function waitForSpeechToSettle(maxMs = 1500): Promise<void> {
+  const t0 = Date.now();
+  while (isSpeechActiveNow() && Date.now() - t0 < maxMs) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  // Grace for the trailing native session release, which runs on a
+  // serial queue after the delegate reports "not speaking".
+  await new Promise((r) => setTimeout(r, 150));
+}
 
 export async function safeSpeechAvailable(): Promise<boolean> {
   try {
@@ -46,8 +67,11 @@ export async function startListening(
   }
 
   // The mic must not transcribe the app's own voice (whichever TTS
-  // engine — native AVSpeechSynthesizer or WebKit — owns it).
+  // engine — native AVSpeechSynthesizer or WebKit — owns it), and the
+  // cancelled utterance must be fully torn down before the recognizer
+  // touches the audio session (see waitForSpeechToSettle).
   cancelSpeech();
+  await waitForSpeechToSettle();
 
   let last = "";
   let done = false;
