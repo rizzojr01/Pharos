@@ -127,18 +127,25 @@ export function alignmentToPitch(alignment: number): number {
 // cutoff — beyond it the detection is too far to be worth a sound).
 // The buzz is deliberately quieter than the beacon at its loudest so the
 // primary guidance always wins when both are close.
-export const OBSTACLE_MAX_FT = 50;
+export const OBSTACLE_MAX_FT = 40;
 const OBST_NEAR_FT = 8;
 const OBSTACLE_LEVEL = 0.8;          // peak gain relative to the beacon path
-const OBSTACLE_HOLD_MS = 5000;       // world-anchor persistence after last sighting
+const OBSTACLE_HOLD_MS = 3500;       // world-anchor persistence after last sighting
+// Scans land every ~2 s, so a fast smoothing constant turns each new
+// distance into an audible loudness STEP. ~0.8 s glides one scan's update
+// into the next and the steps fuse into a continuous crescendo/decrescendo.
+const OBSTACLE_GAIN_TC = 0.8;
 
 /** Obstacle proximity -> gain [0..1]: 1 inside OBST_NEAR_FT, 0 at/past
- *  OBSTACLE_MAX_FT, linear between. */
+ *  OBSTACLE_MAX_FT. Squared (perceptual) rather than linear so distant
+ *  objects sit near the noise floor and loudness climbs steeply only as
+ *  the object becomes actionable. */
 export function obstacleDistToGain(distFt: number): number {
   if (!Number.isFinite(distFt) || distFt < 0) return 0;
   if (distFt <= OBST_NEAR_FT) return 1;
   if (distFt >= OBSTACLE_MAX_FT) return 0;
-  return (OBSTACLE_MAX_FT - distFt) / (OBSTACLE_MAX_FT - OBST_NEAR_FT);
+  const lin = (OBSTACLE_MAX_FT - distFt) / (OBSTACLE_MAX_FT - OBST_NEAR_FT);
+  return lin * lin;
 }
 
 /** Obstacle proximity -> buzz playbackRate: a slight pitch rise as the
@@ -619,7 +626,9 @@ export class AudioEngine {
       return;
     }
     if (this.ctx && this.obstacleGain) {
-      setSmooth(this.obstacleGain.gain, 0, this.ctx.currentTime);
+      // Gentle decrescendo rather than a cut — the obstacle didn't
+      // vanish, the walker moved past it / it aged out of the hold.
+      setSmooth(this.obstacleGain.gain, 0, this.ctx.currentTime, 0.4);
     }
     // Let the fade (~3 time constants) finish before killing the source.
     const src = this.obstacleSrc;
@@ -628,7 +637,7 @@ export class AudioEngine {
       window.setTimeout(() => {
         try { src.stop(); } catch { /* already stopped */ }
         try { src.disconnect(); } catch { /* not connected */ }
-      }, 600);
+      }, 1500);
     }
   }
 
@@ -714,9 +723,10 @@ export class AudioEngine {
       setSmooth(p.positionY, 0, t);
       setSmooth(p.positionZ, -Math.cos(bRad) * distM, t);
     }
-    setSmooth(this.obstacleGain.gain, OBSTACLE_LEVEL * obstacleDistToGain(o.distFt), t);
+    setSmooth(this.obstacleGain.gain, OBSTACLE_LEVEL * obstacleDistToGain(o.distFt),
+              t, OBSTACLE_GAIN_TC);
     if (this.obstacleSrc) {
-      setSmooth(this.obstacleSrc.playbackRate, obstacleRate(o.distFt), t);
+      setSmooth(this.obstacleSrc.playbackRate, obstacleRate(o.distFt), t, OBSTACLE_GAIN_TC);
     }
   }
 

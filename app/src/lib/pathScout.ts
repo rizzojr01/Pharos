@@ -19,6 +19,8 @@
  */
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
+import { OBSTACLE_MAX_FT } from "./audio";
+
 /** Inference engines the native plugin can run the same model through. */
 export type PathScoutEngine = "coreml" | "onnx";
 
@@ -342,17 +344,34 @@ export interface ObstacleSignal {
   offsetDeg: number;
 }
 
+/** Side-third detections are usually the streetscape itself — fences,
+ *  hedges, parked cars, walls running alongside the sidewalk — not
+ *  something in the walker's path. Only sonify them once they're close
+ *  enough to matter for shoulders/elbows (same 15 ft threshold the
+ *  speech policy uses for its side-object clauses). */
+export const SIDE_OBSTACLE_MAX_FT = 15;
+
 /** The single obstacle worth sonifying from a scan, or null. Prefers the
  *  ground-conditioned depth detection (it carries a direction); the
- *  segmentation-phrase obstacle distance is a centre-corridor fallback. */
+ *  segmentation-phrase obstacle distance is a centre-corridor fallback.
+ *  Applies the directional range gates: centre <= OBSTACLE_MAX_FT,
+ *  sides <= SIDE_OBSTACLE_MAX_FT. */
 export function obstacleFromScan(r: ScanResult): ObstacleSignal | null {
   if (r.depthObstacleDistFt != null) {
-    return {
-      distFt: r.depthObstacleDistFt,
-      offsetDeg: obstacleDirectionToOffsetDeg(r.depthObstacleDirection ?? ""),
-    };
+    const dir = r.depthObstacleDirection ?? "";
+    const maxFt = dir === "left" || dir === "right"
+      ? SIDE_OBSTACLE_MAX_FT
+      : OBSTACLE_MAX_FT;
+    if (r.depthObstacleDistFt <= maxFt) {
+      return {
+        distFt: r.depthObstacleDistFt,
+        offsetDeg: obstacleDirectionToOffsetDeg(dir),
+      };
+    }
+    // An out-of-gate side detection can still coexist with a real
+    // centre-corridor obstacle from segmentation; fall through.
   }
-  if (r.obstacleDistFt != null) {
+  if (r.obstacleDistFt != null && r.obstacleDistFt <= OBSTACLE_MAX_FT) {
     return { distFt: r.obstacleDistFt, offsetDeg: 0 };
   }
   return null;
@@ -364,6 +383,57 @@ export function obstacleFromScan(r: ScanResult): ObstacleSignal | null {
  *  (clear/narrow/obstacle/turn) is absorbed by the spatial audio. */
 export function safetyCriticalGuidance(s: GuidanceState): boolean {
   return s.curbUp || s.curbDown || s.category === "road" || s.category === "lost";
+}
+
+/** Mirror of the native quantizeFeetForSpeech (PathScoutPlugin.swift):
+ *  >60 ft is not worth saying; <8 ft to the nearest foot; <=20 ft to the
+ *  nearest 2; else nearest 5. */
+export function quantizeFeetForSpeech(ft: number | null | undefined): number | null {
+  if (ft == null || !Number.isFinite(ft) || ft > 60 || ft < 0) return null;
+  if (ft < 8) return Math.max(1, Math.round(ft));
+  if (ft <= 20) return Math.round(ft / 2) * 2;
+  return Math.round(ft / 5) * 5;
+}
+
+/**
+ * Spoken text for the safety-critical states while a sound variant owns
+ * the obstacle channel. The native composeGuidance sentence appends
+ * object-distance clauses ("Object ahead, about N feet...") after curb
+ * warnings, and the lost-path sentence embeds one too — redundant (and
+ * confusing) when the spatial buzz is already carrying exactly that
+ * information. This recomposes speech from the structured fields with
+ * every object clause stripped: curb distances stay (a step hazard is
+ * about feet), object distances go. Returns null for non-safety states.
+ */
+export function composeSafetySpeech(r: ScanResult, s: GuidanceState): string | null {
+  const parts: string[] = [];
+  if (s.curbUp) {
+    const q = quantizeFeetForSpeech(r.curbUpDistFt);
+    parts.push(q != null
+      ? `Curb up ${q} feet ahead, step up cautiously.`
+      : "Curb up ahead, step up cautiously.");
+  } else if (s.curbDown) {
+    const q = quantizeFeetForSpeech(r.curbDownDistFt);
+    parts.push(q != null
+      ? `Curb down ${q} feet ahead, step down cautiously.`
+      : "Curb down ahead, step down cautiously.");
+  }
+  if (s.category === "road") {
+    parts.push("You appear to be on the road. Step back to the sidewalk.");
+  } else if (s.category === "lost") {
+    if (r.sidewalkArea < 0.02 && r.roadArea < 0.02 && !s.curbUp && !s.curbDown) {
+      // Nothing recognisable in view. The buzz says where/how far the
+      // blocker is; speech only needs to say the path itself is gone.
+      parts.push(r.depthObstacleDistFt != null
+        ? "No clear path."
+        : "No path detected. Point the phone forward and try again.");
+    } else if (r.sidewalkArea < 0.10) {
+      parts.push("Sidewalk hard to see ahead. Sweep the phone left and right.");
+    } else {
+      parts.push("Path unclear. Proceed slowly.");
+    }
+  }
+  return parts.length ? parts.join(" ") : null;
 }
 
 // --------------------------------------------------------------------------- //

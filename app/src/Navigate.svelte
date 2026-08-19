@@ -8,7 +8,6 @@
   } from "./lib/beacon";
   import {
     AudioEngine,
-    OBSTACLE_MAX_FT,
     type AudioMode,
     type BeaconSound,
     type PanMode,
@@ -49,6 +48,7 @@
     safeIsAvailable as pathScoutIsAvailable,
     availableEngines as pathScoutEngines,
     scan as pathScoutScan,
+    composeSafetySpeech,
     deriveGuidanceState,
     distBucket,
     obstacleFromScan,
@@ -471,6 +471,11 @@
   // every scan but a nearing one is unmissable.
   let lastObstacleHapticBucket = 9;
   let lastObstacleHapticAt = 0;
+  // Onset debounce: the buzz starts only on the SECOND consecutive scan
+  // that sees an obstacle, so a single-frame depth false positive (glare,
+  // ground-plane miss) never sounds. Loss is handled by the engine's
+  // world-anchor hold + fade, deliberately NOT debounced here.
+  let obstacleSightings = 0;
   const OBSTACLE_HAPTIC_GAP_MS: Record<number, number> = { 0: 1800, 1: 3500, 2: 7000 };
 
   function changeObstacleGuidance(m: ObstacleGuidanceMode): void {
@@ -801,6 +806,7 @@
     // than letting the world-anchor hold fade it out seconds later.
     engine?.clearObstacle();
     lastObstacleHapticBucket = 9;
+    obstacleSightings = 0;
     if (pathScoutLoopHandle) {
       clearTimeout(pathScoutLoopHandle);
       pathScoutLoopHandle = null;
@@ -813,6 +819,7 @@
     lastScoutGuidance = "";
     lastScoutSignalAt = Date.now();
     lastObstacleHapticBucket = 9;
+    obstacleSightings = 0;
   }
 
   async function runPathScoutLoop(): Promise<void> {
@@ -883,36 +890,47 @@
         obstacleGuidance !== "speech" && engine != null && hd != null;
       if (sonifying) {
         const obst = obstacleFromScan(result);
-        if (obst && obst.distFt <= OBSTACLE_MAX_FT) {
-          const bearing = (((hd + obst.offsetDeg) % 360) + 360) % 360;
-          engine?.setObstacle(bearing, obst.distFt);
-          // The buzz IS the signal; keep the reassurance tick quiet.
-          lastScoutSignalAt = now;
-          const bucket = distBucket(obst.distFt);
-          if (obstacleGuidance === "sound-haptics" && bucket <= 2) {
-            const gap = OBSTACLE_HAPTIC_GAP_MS[bucket] ?? Infinity;
-            if (bucket < lastObstacleHapticBucket ||
-                now - lastObstacleHapticAt >= gap) {
-              lastObstacleHapticAt = now;
-              void obstacleHaptic(bucket);
+        if (obst) {
+          obstacleSightings++;
+          if (obstacleSightings >= 2) {
+            const bearing = (((hd + obst.offsetDeg) % 360) + 360) % 360;
+            engine?.setObstacle(bearing, obst.distFt);
+            // The buzz IS the signal; keep the reassurance tick quiet.
+            lastScoutSignalAt = now;
+            const bucket = distBucket(obst.distFt);
+            if (obstacleGuidance === "sound-haptics" && bucket <= 2) {
+              const gap = OBSTACLE_HAPTIC_GAP_MS[bucket] ?? Infinity;
+              if (bucket < lastObstacleHapticBucket ||
+                  now - lastObstacleHapticAt >= gap) {
+                lastObstacleHapticAt = now;
+                void obstacleHaptic(bucket);
+              }
             }
+            lastObstacleHapticBucket = bucket;
           }
-          lastObstacleHapticBucket = bucket;
         } else {
-          engine?.clearObstacle();
+          // No sighting this scan: DON'T cut the buzz — the engine's
+          // world-anchor hold keeps it placed and fades it out, which is
+          // the natural decrescendo for walking past / turning away.
+          obstacleSightings = 0;
           lastObstacleHapticBucket = 9;
         }
       }
 
       // While sonifying, only safety-critical states (curbs, on-road,
-      // path lost) still speak; the spatial channel absorbs the rest.
+      // path lost) still speak — recomposed WITHOUT object-distance
+      // clauses (the buzz carries those); the spatial channel absorbs
+      // everything else.
+      const spokenText = sonifying
+        ? composeSafetySpeech(result, state)
+        : result.guidance;
       const worthwhile =
         shouldAnnounceGuidance(prevGuidanceState, state) &&
         (!sonifying || safetyCriticalGuidance(state));
       prevGuidanceState = state;
       // Callout menu: obstacles muted = scanning continues (preview, depth,
       // reassurance haptics) but the voice channel stays silent.
-      if (worthwhile && calloutObstacles &&
+      if (worthwhile && spokenText && calloutObstacles &&
           now - lastScoutAnnounceAt >= PATH_SCOUT_INTERVAL_MS) {
         // Last-line defenses kept from the fixed-cadence era: never
         // restart a same-shaped sentence, never stomp our own in-flight
@@ -920,7 +938,7 @@
         const shape = (s: string) => s.replace(/\d+/g, "#");
         const scoutSpeechInFlight =
           isSpeechActiveNow() && now - lastScoutAnnounceAt < 12000;
-        if (shape(result.guidance) === shape(lastScoutGuidance) &&
+        if (shape(spokenText) === shape(lastScoutGuidance) &&
             now - lastScoutAnnounceAt < 9000) {
           // Same sentence shape, recently spoken: let it finish.
         } else if (scoutSpeechInFlight) {
@@ -928,8 +946,8 @@
         } else {
           lastScoutAnnounceAt = now;
           lastScoutSignalAt = now;
-          lastScoutGuidance = result.guidance;
-          announce(result.guidance, { interrupt: true, dedupeMs: 2500 });
+          lastScoutGuidance = spokenText;
+          announce(spokenText, { interrupt: true, dedupeMs: 2500 });
         }
       } else if (now - lastScoutSignalAt >= 20000) {
         // Reassurance: silence is a feature, not a crash.

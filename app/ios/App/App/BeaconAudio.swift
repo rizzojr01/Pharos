@@ -222,6 +222,17 @@ final class BeaconEngine {
     private let obstacleEnv = AVAudioEnvironmentNode()
     private let obstacleVarispeed = AVAudioUnitVarispeed()
     private var obstacleActive = false
+    // Volume/rate ramp toward the latest scan's targets. Scans land every
+    // ~2 s and AVAudioPlayerNode.volume has no built-in smoothing, so raw
+    // assignment produces audible loudness STEPS. A 50 ms one-pole ramp
+    // (tau ~0.8 s, matching the web engine's setTargetAtTime constant)
+    // fuses them into a continuous crescendo/decrescendo. Runs on the
+    // plugin's serial queue — same isolation as every other engine touch.
+    private let queue: DispatchQueue
+    private var obstacleRampTimer: DispatchSourceTimer?
+    private var obstacleTargetVolume: Float = 0
+    private var obstacleTargetRate: Float = 1
+    private var obstacleStopping = false
 
     /// All state guarded by the plugin's serial queue (see BeaconAudioPlugin).
     private var sound = "tone"
@@ -237,7 +248,8 @@ final class BeaconEngine {
     private let finalBuf = makePing(freqs: [523.25, 659.25, 783.99], decaySec: 0.6)
     private let crossingBuf = makePing(freqs: [440.0, 466.16], decaySec: 0.5)
 
-    init() {
+    init(queue: DispatchQueue) {
+        self.queue = queue
         engine.attach(beaconPlayer)
         engine.attach(oneshotPlayer)
         engine.attach(envNode)
@@ -322,6 +334,8 @@ final class BeaconEngine {
     func stop() {
         running = false
         obstacleActive = false
+        obstacleStopping = false
+        stopObstacleRamp()
         beaconPlayer.stop()
         oneshotPlayer.stop()
         obstaclePlayer.stop()
@@ -419,21 +433,29 @@ final class BeaconEngine {
     /// Place/refresh the obstacle buzz at a world-frame offset from the
     /// listener (same east/north mapping as the beacon). `gain` and `rate`
     /// carry the proximity urgency, both computed in JS (single source of
-    /// truth shared with the web engine).
+    /// truth shared with the web engine); the ramp below glides toward
+    /// them instead of stepping.
     func setObstacle(eastM: Float, northM: Float, gain: Float, rate: Float) {
         guard running else { return }
         obstaclePlayer.position = AVAudio3DPoint(x: eastM, y: 0, z: -northM)
-        obstaclePlayer.volume = max(0, min(1, gain))
-        obstacleVarispeed.rate = min(max(rate, 0.25), 4.0)
+        obstacleTargetVolume = max(0, min(1, gain))
+        obstacleTargetRate = min(max(rate, 0.25), 4.0)
+        obstacleStopping = false
         if !obstacleActive {
             obstacleActive = true
+            obstaclePlayer.volume = 0            // ramp in from silence
+            obstacleVarispeed.rate = obstacleTargetRate
             scheduleObstacleLoop()
         }
+        ensureObstacleRamp()
     }
 
+    /// Fade the buzz out (gentle decrescendo), then stop the player.
     func clearObstacle() {
-        obstacleActive = false
-        obstaclePlayer.stop()
+        guard obstacleActive else { return }
+        obstacleStopping = true
+        obstacleTargetVolume = 0
+        ensureObstacleRamp()
     }
 
     private func scheduleObstacleLoop() {
@@ -441,6 +463,43 @@ final class BeaconEngine {
         obstaclePlayer.stop()
         obstaclePlayer.scheduleBuffer(obstacleBuf, at: nil, options: .loops)
         obstaclePlayer.play()
+    }
+
+    private func ensureObstacleRamp() {
+        guard obstacleRampTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 0.05, repeating: 0.05)
+        timer.setEventHandler { [weak self] in self?.obstacleRampTick() }
+        timer.resume()
+        obstacleRampTimer = timer
+    }
+
+    private func stopObstacleRamp() {
+        obstacleRampTimer?.cancel()
+        obstacleRampTimer = nil
+    }
+
+    private func obstacleRampTick() {
+        // One-pole toward the targets: alpha = 1 - exp(-0.05 / 0.8).
+        let alpha: Float = 0.0606
+        let v = obstaclePlayer.volume
+        let nv = v + (obstacleTargetVolume - v) * alpha
+        obstaclePlayer.volume = nv
+        let r = obstacleVarispeed.rate
+        obstacleVarispeed.rate = r + (obstacleTargetRate - r) * alpha
+        if obstacleStopping && nv < 0.005 {
+            obstaclePlayer.stop()
+            obstacleActive = false
+            obstacleStopping = false
+            stopObstacleRamp()
+        } else if !obstacleStopping &&
+                    abs(nv - obstacleTargetVolume) < 0.002 &&
+                    abs(obstacleVarispeed.rate - obstacleTargetRate) < 0.002 {
+            // Settled on the targets; idle the timer until the next scan.
+            obstaclePlayer.volume = obstacleTargetVolume
+            obstacleVarispeed.rate = obstacleTargetRate
+            stopObstacleRamp()
+        }
     }
 
     // One-shots ------------------------------------------------------------
@@ -495,7 +554,7 @@ public class BeaconAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         let master = Float(call.getDouble("masterGain") ?? 0.85)
         let pulseHz = call.getDouble("pulseHz") ?? 1.5
         queue.async { [self] in
-            let e = engine ?? BeaconEngine()
+            let e = engine ?? BeaconEngine(queue: queue)
             engine = e
             e.configure(mode: mode, panMode: panMode, sound: sound,
                         masterGain: master, pulseHz: pulseHz)
