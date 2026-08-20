@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
+
   import { Geolocation } from "@capacitor/geolocation";
 
   import {
@@ -317,6 +319,10 @@
 
   async function understand() {
     if (!nlText.trim() || nlBusy) return;
+    // Tapping Understand while dictating is a normal flow (the partials
+    // already filled the field). End the mic first so the recognizer
+    // doesn't outlive planning and doesn't transcribe our own TTS.
+    await stopListeningNow();
     nlBusy = true;
     nlPlan = null;
     error = null;
@@ -377,12 +383,29 @@
     }, 2500);
   }
 
+  /**
+   * Stop an in-flight dictation NOW, on whatever path leaves it behind.
+   * Since build 29 the recognizer survives indefinitely (pre-29 a session
+   * race killed it within ~1 s, which accidentally guaranteed it never
+   * outlived this screen). An un-stopped recognizer keeps the shared
+   * audio session in .playAndRecord — mic live (orange indicator), every
+   * sound routed to the phone speaker instead of the glasses — for the
+   * entire navigation that follows. So: stop it on mic-button toggle, on
+   * Understand, and on unmount; startListening's finish() then restores
+   * the session to playback.
+   */
+  async function stopListeningNow(): Promise<void> {
+    listening = false;
+    const h = listenHandle;
+    listenHandle = null;
+    await h?.stop();
+  }
+
+  onDestroy(() => { void stopListeningNow(); });
+
   async function toggleListening() {
     if (listening) {
-      listening = false;
-      const h = listenHandle;
-      listenHandle = null;
-      await h?.stop();
+      await stopListeningNow();
       refreshRouteDebug();
       return;
     }
