@@ -583,6 +583,7 @@ public class BeaconAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setObstacle",     returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearObstacle",   returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "restoreSession",  returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "debugRoute",      returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "playArrival",     returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "playFinal",       returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "playCrossing",    returnType: CAPPluginReturnPromise),
@@ -711,6 +712,26 @@ public class BeaconAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             NavAudioSession.restoreAfterMic()
             call.resolve()
         }
+    }
+
+    /// Ground-truth debug: the shared session's live category and the
+    /// actual hardware route. Used to diagnose audio playing from the
+    /// phone speaker while glasses are connected.
+    @objc func debugRoute(_ call: CAPPluginCall) {
+        let s = AVAudioSession.sharedInstance()
+        let outs = s.currentRoute.outputs
+            .map { "\($0.portType.rawValue)(\($0.portName))" }
+            .joined(separator: "+")
+        let ins = s.currentRoute.inputs
+            .map { $0.portType.rawValue }
+            .joined(separator: "+")
+        NSLog("[NavAudio] debugRoute cat=\(s.category.rawValue) opts=\(s.categoryOptions.rawValue) out=\(outs) in=\(ins)")
+        call.resolve([
+            "category": s.category.rawValue,
+            "options": Int(s.categoryOptions.rawValue),
+            "outputs": outs,
+            "inputs": ins,
+        ])
     }
 
     @objc func playArrival(_ call: CAPPluginCall) {

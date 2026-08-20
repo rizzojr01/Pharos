@@ -26,6 +26,7 @@
     type ListenHandle,
   } from "./lib/speech";
   import { announce, tickHaptic } from "./lib/a11y";
+  import { debugAudioRoute } from "./lib/audio";
   import PickPointMap from "./PickPointMap.svelte";
 
   type StartMode = "search" | "coords" | "current";
@@ -362,12 +363,27 @@
     announce("Cancelled.", { interrupt: true });
   }
 
+  // Routing debug: live session category + hardware route, sampled right
+  // after dictation and again once the restore/announcements settle.
+  // Diagnoses "audio from the phone speaker with glasses connected".
+  let audioRouteDebug = $state<string | null>(null);
+
+  function refreshRouteDebug(): void {
+    void debugAudioRoute().then((s) => { if (s) audioRouteDebug = s; });
+    setTimeout(() => {
+      void debugAudioRoute().then((s) => {
+        if (s) audioRouteDebug = s;
+      });
+    }, 2500);
+  }
+
   async function toggleListening() {
     if (listening) {
       listening = false;
       const h = listenHandle;
       listenHandle = null;
       await h?.stop();
+      refreshRouteDebug();
       return;
     }
     prewarmNlProxy();
@@ -385,6 +401,7 @@
       (finalText) => {
         listening = false;
         listenHandle = null;
+        refreshRouteDebug();
         if (finalText) {
           nlText = finalText;
           void understand();
@@ -422,6 +439,9 @@
       Use the keyboard's microphone key to dictate. Loops and landmarks work:
       "around the reservoir and back".
     </p>
+    {#if audioRouteDebug}
+      <p class="muted small">Audio route: {audioRouteDebug}</p>
+    {/if}
     <div class="tabs">
       {#if micAvailable}
         <button type="button" onclick={toggleListening} aria-pressed={listening}>

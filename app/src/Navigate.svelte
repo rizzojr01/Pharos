@@ -8,6 +8,7 @@
   } from "./lib/beacon";
   import {
     AudioEngine,
+    debugAudioRoute,
     type AudioMode,
     type BeaconSound,
     type PanMode,
@@ -433,6 +434,21 @@
   let describeBusy = $state(false);
   let describeLatencyMs = $state<number | null>(null);
   let describeTicker: ReturnType<typeof setInterval> | null = null;
+
+  // Routing debug: live audio-session category + hardware route, polled
+  // while a session runs. Diagnoses "audio from the phone speaker with
+  // glasses connected" in the field without needing a tethered console.
+  let audioRouteDebug = $state<string | null>(null);
+  $effect(() => {
+    if (!running) {
+      audioRouteDebug = null;
+      return;
+    }
+    const t = setInterval(() => {
+      void debugAudioRoute().then((s) => { if (s) audioRouteDebug = s; });
+    }, 3000);
+    return () => clearInterval(t);
+  });
 
   // Aware mode: a perception session with NO planned route. Sensors, wake
   // lock, camera scanning, scene description, and the callout channels all
@@ -2461,6 +2477,9 @@
           </span>
         </div>
       </div>
+      {#if audioRouteDebug}
+        <p class="muted small">Audio route: {audioRouteDebug}</p>
+      {/if}
       {@render calloutMenu()}
       {@render perceptionControls()}
       <button type="button" class="big" onclick={onExit}>
@@ -2533,6 +2552,9 @@
           </span>
         </div>
       </div>
+      {#if audioRouteDebug}
+        <p class="muted small">Audio route: {audioRouteDebug}</p>
+      {/if}
 
       <fieldset class="mode-switch">
         <legend>Audio mode</legend>

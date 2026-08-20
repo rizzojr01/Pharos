@@ -89,6 +89,9 @@ interface BeaconAudioNative {
   }): Promise<void>;
   clearObstacle(): Promise<void>;
   restoreSession(): Promise<void>;
+  debugRoute(): Promise<{
+    category: string; options: number; outputs: string; inputs: string;
+  }>;
   playArrival(): Promise<void>;
   playFinal(): Promise<void>;
   playCrossing(): Promise<void>;
@@ -109,6 +112,19 @@ export async function restoreAudioSessionAfterMic(): Promise<void> {
     await NativeBeacon.restoreSession();
   } catch {
     /* plugin absent (web/Android): nothing to restore */
+  }
+}
+
+/** One-line human-readable dump of the live iOS audio session category
+ *  and hardware route, for the on-screen routing debug readouts. Null on
+ *  web/Android. */
+export async function debugAudioRoute(): Promise<string | null> {
+  try {
+    const r = await NativeBeacon.debugRoute();
+    const mic = r.inputs ? ` | mic ${r.inputs}` : "";
+    return `${r.category} → ${r.outputs || "none"}${mic}`;
+  } catch {
+    return null;
   }
 }
 
