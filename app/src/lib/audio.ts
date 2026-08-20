@@ -88,12 +88,29 @@ interface BeaconAudioNative {
     eastM: number; northM: number; gain: number; rate: number;
   }): Promise<void>;
   clearObstacle(): Promise<void>;
+  restoreSession(): Promise<void>;
   playArrival(): Promise<void>;
   playFinal(): Promise<void>;
   playCrossing(): Promise<void>;
 }
 
 const NativeBeacon = registerPlugin<BeaconAudioNative>("BeaconAudio");
+
+/**
+ * Hand the shared iOS audio session back to playback after the speech
+ * recognizer (route dictation) releases the mic. The recognizer leaves
+ * the session in .playAndRecord + defaultToSpeaker — phone-speaker
+ * routing, no Bluetooth A2DP — so until this runs, beacon audio and
+ * callouts play from the phone even with glasses connected. No-op on
+ * web/Android where the plugin is absent.
+ */
+export async function restoreAudioSessionAfterMic(): Promise<void> {
+  try {
+    await NativeBeacon.restoreSession();
+  } catch {
+    /* plugin absent (web/Android): nothing to restore */
+  }
+}
 
 const SMOOTH_TC = 0.15;          // seconds, AudioParam setTargetAtTime time const
 

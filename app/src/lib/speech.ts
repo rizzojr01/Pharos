@@ -9,6 +9,7 @@
 import { SpeechRecognition } from "@capacitor-community/speech-recognition";
 
 import { announce, cancelSpeech, isSpeechActiveNow } from "./a11y";
+import { restoreAudioSessionAfterMic } from "./audio";
 
 /**
  * Wait for a cancelled/finishing utterance to fully settle before the
@@ -79,6 +80,11 @@ export async function startListening(
     if (done) return;
     done = true;
     void SpeechRecognition.removeAllListeners();
+    // The recognizer never restores the audio session it re-categorized
+    // (.playAndRecord routes everything to the phone speaker, killing
+    // glasses audio for the rest of the session). Hand it back on every
+    // exit path: tap-stop, silence/final result, error, failed start.
+    void restoreAudioSessionAfterMic();
     onDone(text);
   };
 

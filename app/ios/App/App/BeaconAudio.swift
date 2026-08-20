@@ -87,6 +87,46 @@ enum NavAudioSession {
         }
     }
 
+    /// Explicit hand-back after the speech recognizer (route dictation)
+    /// is done with the mic. The recognizer plugin leaves the shared
+    /// session in .playAndRecord + defaultToSpeaker — phone-speaker
+    /// routing, no Bluetooth A2DP — and never restores it. Neither
+    /// acquire (configures only when the holder set was empty) nor
+    /// release (deliberately refuses to touch a mic-owned session) will
+    /// repair that, so without this call, beacon audio and callouts stay
+    /// stranded on the phone speaker for the rest of the session even
+    /// with glasses connected. Called from JS on every dictation exit
+    /// path. One retry: the recognizer's engine teardown is async and a
+    /// category change can race it.
+    static func restoreAfterMic() {
+        restoreAfterMicAttempt(retry: true)
+    }
+
+    private static func restoreAfterMicAttempt(retry: Bool) {
+        lock.lock()
+        let held = !holders.isEmpty
+        lock.unlock()
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default,
+                                    options: [.duckOthers])
+            if held {
+                try session.setActive(true)
+            } else {
+                // Nothing is playing: leave the category corrected for
+                // the next acquire, but give the hardware back.
+                try session.setActive(false, options: [.notifyOthersOnDeactivation])
+            }
+        } catch {
+            NSLog("[NavAudio] restore after mic failed: \(error)")
+            if retry {
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
+                    restoreAfterMicAttempt(retry: false)
+                }
+            }
+        }
+    }
+
     /// Re-assert category + active after an interruption ended (a phone
     /// call deactivates the session underneath the holders).
     static func reassert() {
@@ -542,6 +582,7 @@ public class BeaconAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setPanMode",      returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setObstacle",     returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearObstacle",   returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "restoreSession",  returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "playArrival",     returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "playFinal",       returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "playCrossing",    returnType: CAPPluginReturnPromise),
@@ -659,6 +700,15 @@ public class BeaconAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func clearObstacle(_ call: CAPPluginCall) {
         queue.async { [self] in
             engine?.clearObstacle()
+            call.resolve()
+        }
+    }
+
+    /// Session-level repair; deliberately does not require a configured
+    /// engine — dictation can run before any navigation has started.
+    @objc func restoreSession(_ call: CAPPluginCall) {
+        queue.async {
+            NavAudioSession.restoreAfterMic()
             call.resolve()
         }
     }
