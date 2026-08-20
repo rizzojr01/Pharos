@@ -108,6 +108,16 @@
     stopGeoFix,
     type VpsFix,
   } from "./lib/geoFix";
+  import {
+    choosePocketHeading,
+    HEAD_YAW_MAX_AGE_MS,
+    HEADING_DIM_GAIN,
+  } from "./lib/headingPolicy";
+  import {
+    HeadYawCalibrator,
+    startHeadTracking,
+    type HeadTrackingHandle,
+  } from "./lib/headTracking";
   import { NearbyWatcher } from "./lib/nearby";
   import type { PluginListenerHandle } from "@capacitor/core";
   import { saveCurrentTrip, type Trip } from "./lib/storage";
@@ -428,6 +438,16 @@
   let glassesStatus = $state<GlassesState>("idle");
   let lastCourse: { headingDeg: number; atMs: number } | null = null;
   let lastGlassesHeading: number | null = null;
+  // Pocket-heading policy state (normal mode; glasses mode keeps its own
+  // policy). lastPocketHeading feeds hold-last; headingConfidence drives
+  // the beacon's trust dimming; the calibrator + yaw pair make AirPods
+  // head tracking usable once its arbitrary reference is learned.
+  let lastPocketHeading: number | null = null;
+  let headingConfidence = 1;
+  let headYawDeg: number | null = null;
+  let headYawAtMs = 0;
+  const headCalibrator = new HeadYawCalibrator();
+  let headTrackHandle: HeadTrackingHandle | null = null;
   let depthDownloading = $state<DepthVariant | null>(null);
   let depthSource = $state<string>("none");
   let depthLatencyMs = $state<number | null>(null);
@@ -572,6 +592,9 @@
     if (glassesMode) {
       // Phone held out with VPS on: a fresh, accurate VPS heading beats
       // everything. Pocketed (no fresh VPS): course/hold policy.
+      // Deliberately NOT the pocket policy below — glasses behavior is
+      // unchanged, including full beacon volume.
+      headingConfidence = 1;
       const v = chooseHeading(h, vpsFix, now);
       if (v.vps) {
         lastGlassesHeading = v.fix.headingDeg;
@@ -582,7 +605,41 @@
       lastGlassesHeading = g.headingDeg;
       return g.headingDeg;
     }
-    return chooseHeading(h, vpsFix, now).fix.headingDeg;
+    // Normal mode: Soundscape-style priority policy — calibrated head
+    // yaw > fresh course > recent-course replay > flat-gated compass >
+    // hold-last dimmed. A fresh VPS heading still beats everything.
+    const v = chooseHeading(h, vpsFix, now);
+    if (v.vps) {
+      headingConfidence = 1;
+      lastPocketHeading = v.fix.headingDeg;
+      return v.fix.headingDeg;
+    }
+    const picked = choosePocketHeading({
+      incoming: h,
+      lastCourse,
+      lastAccepted: lastPocketHeading,
+      headYawDeg,
+      headYawAtMs,
+      headOffsetDeg: headCalibrator.offsetDeg(),
+      nowMs: now,
+    });
+    if (!picked) {
+      headingConfidence = HEADING_DIM_GAIN;
+      return null;
+    }
+    headingConfidence = picked.confidence;
+    lastPocketHeading = picked.headingDeg;
+    // Head-yaw calibration: pair a fresh yaw with a trusted absolute
+    // reference (walking course, or a compass fix the posture gate
+    // actually validated).
+    if (headYawDeg != null && now - headYawAtMs <= HEAD_YAW_MAX_AGE_MS) {
+      if (picked.source === "gps-course") {
+        headCalibrator.addSample(picked.headingDeg, headYawDeg, "course");
+      } else if (picked.source === "compass" && h.flat === true) {
+        headCalibrator.addSample(picked.headingDeg, headYawDeg, "compass");
+      }
+    }
+    return picked.headingDeg;
   }
 
   async function startPreciseFix(): Promise<void> {
@@ -1537,6 +1594,9 @@
     diff = ((diff + 540) % 360) - 180;
     bearingDiff = diff;
 
+    // Heading-trust dimming (set by effectiveHeadingDeg just before this
+    // tick): full volume on a real source, softened on hold-last.
+    engine.setHeadingConfidence(headingConfidence);
     engine.setUserPose(effPos, target, headingDeg);
 
     // Everything below this line depends on a NEW position; skip on
@@ -1961,6 +2021,19 @@
       // 4. Optional VPS session (time-shares the camera with PathScout).
       if (preciseFixEnabled) await startPreciseFix();
 
+      // AirPods head tracking (normal mode only): becomes the facing
+      // source once the yaw offset calibrates against course/compass.
+      // Resolves to null silently when no motion-capable headphones.
+      if (!glassesMode) {
+        headCalibrator.reset();
+        headYawDeg = null;
+        lastPocketHeading = null;
+        void startHeadTracking((yaw, at) => {
+          headYawDeg = yaw;
+          headYawAtMs = at;
+        }).then((h) => { headTrackHandle = h; });
+      }
+
       // 5. Audio loop.
       engine.start();
 
@@ -2044,6 +2117,13 @@
   async function stop(): Promise<void> {
     running = false;
     nearby = null;
+    if (headTrackHandle) {
+      const h = headTrackHandle;
+      headTrackHandle = null;
+      void h.stop();
+    }
+    headYawDeg = null;
+    headingConfidence = 1;
     if (engine) {
       await engine.stop();
       engine = null;

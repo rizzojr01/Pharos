@@ -268,6 +268,11 @@ export class AudioEngine {
   private mode: AudioMode;
   private panMode: PanMode;
   private beaconSound: BeaconSound;
+  // Confidence gain = GPS-accuracy factor x heading-trust factor, both
+  // applied through the single accuracy gain stage (web) / native
+  // setAccuracyGain (the native side needs no new API).
+  private accFactor = 1;
+  private headingFactor = 1;
   private gateMasterGain = 1;
   private pulseHz = DEFAULT_PULSE_HZ;   // user listenability setting
   private rhythmTimer: number | null = null;
@@ -612,13 +617,32 @@ export class AudioEngine {
    * by ACC_MUTE_M. Pass +Infinity / NaN to fully mute.
    */
   setGpsAccuracy(accuracyM: number): void {
-    const gain = accuracyToGain(accuracyM);
+    this.accFactor = accuracyToGain(accuracyM);
+    this.applyConfidenceGain();
+  }
+
+  /**
+   * Heading-trust factor [0..1] multiplied into the same confidence gain
+   * stage as GPS accuracy. Soundscape's "dim the beacon" behavior: when
+   * no heading source is trustworthy (pocketed phone, standing still)
+   * the beacon softens instead of confidently panning to a wrong facing;
+   * full volume returns the moment a real source comes back.
+   */
+  setHeadingConfidence(gain: number): void {
+    const g = Math.max(0, Math.min(1, Number.isFinite(gain) ? gain : 1));
+    if (g === this.headingFactor) return;
+    this.headingFactor = g;
+    this.applyConfidenceGain();
+  }
+
+  private applyConfidenceGain(): void {
+    const g = this.accFactor * this.headingFactor;
     if (this.native) {
-      void NativeBeacon.setAccuracyGain({ gain }).catch(() => { /* ok */ });
+      void NativeBeacon.setAccuracyGain({ gain: g }).catch(() => { /* ok */ });
       return;
     }
     if (!this.ctx || !this.accuracyGain) return;
-    setSmooth(this.accuracyGain.gain, gain, this.ctx.currentTime);
+    setSmooth(this.accuracyGain.gain, g, this.ctx.currentTime);
   }
 
   /**

@@ -48,6 +48,12 @@ export interface HeadingFix {
   headingDeg: number;
   source: "gps-course" | "compass" | "last";
   timestamp: number;
+  /** Compass fixes only: device posture. true = held roughly flat (the
+   *  compass measures facing), false = tilted/pocketed (it measures the
+   *  phone's lean). Undefined when posture is unknown (web fallback with
+   *  no orientation events, or native motion unavailable) — consumers
+   *  should keep legacy behavior (trust) in that case. */
+  flat?: boolean;
 }
 
 interface SensorStores {
@@ -90,6 +96,7 @@ export async function startSensors(): Promise<SensorHandle> {
   const errorsStore = writable<string | null>(null);
 
   let lastCompassDeg: number | null = null;
+  let lastCompassFlat: boolean | undefined;
   let lastNativeHeadingMs = 0;
   let lastFix: PositionFix | null = null;
 
@@ -110,6 +117,7 @@ export async function startSensors(): Promise<SensorHandle> {
         headingDeg: lastCompassDeg,
         source: "compass",
         timestamp: now,
+        ...(lastCompassFlat !== undefined ? { flat: lastCompassFlat } : {}),
       });
     }
   };
@@ -131,6 +139,12 @@ export async function startSensors(): Promise<SensorHandle> {
     }
     if (h != null) {
       lastCompassDeg = h;
+      // Posture from the same event (web path): flat when the device is
+      // near-horizontal — same ~28 deg tolerance as the native gate.
+      if (typeof e.beta === "number" && typeof e.gamma === "number" &&
+          !Number.isNaN(e.beta) && !Number.isNaN(e.gamma)) {
+        lastCompassFlat = Math.abs(e.beta) < 30 && Math.abs(e.gamma) < 30;
+      }
       recomputeHeading();
     }
   };
@@ -178,6 +192,7 @@ export async function startSensors(): Promise<SensorHandle> {
           // keeps updating with the screen off / app backgrounded.
           if (h.accuracy != null && h.accuracy < 0) return; // invalid per CoreLocation
           lastCompassDeg = h.headingDeg;
+          lastCompassFlat = h.flat; // undefined when native motion is stale
           lastNativeHeadingMs = Date.now();
           recomputeHeading();
         },

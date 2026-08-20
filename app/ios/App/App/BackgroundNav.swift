@@ -26,6 +26,7 @@
 import AVFoundation
 import Capacitor
 import CoreLocation
+import CoreMotion
 import Foundation
 import UIKit
 
@@ -64,6 +65,19 @@ public class BackgroundLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
     /// authorization transition (JS normally pre-authorizes via the
     /// Capacitor Geolocation permission flow, so this is a fallback).
     private var pendingStart: CAPPluginCall?
+
+    /// Device-posture sampling for the compass gate (Soundscape's rule):
+    /// CLHeading is referenced to the device's portrait top edge, so it
+    /// only measures the FACING direction when the phone is roughly flat.
+    /// Pocketed (vertical, arbitrary spin) it reports the phone's lean,
+    /// ~180 deg off when upside down. Each heading event carries a "flat"
+    /// flag so the JS policy can decide what to trust; sampled at 2 Hz
+    /// like Soundscape's DeviceMotionManager, same |roll|,|pitch| < 0.5
+    /// rad (~28 deg) definition of flat. CoreMotion keeps delivering in
+    /// the background while the location watch holds the process alive.
+    private let motion = CMMotionManager()
+    private var lastIsFlat = false
+    private var lastMotionAtMs: Double = 0
 
     @objc func available(_ call: CAPPluginCall) {
         call.resolve(["available": true])
@@ -115,6 +129,14 @@ public class BackgroundLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
             m.headingFilter = 2 // degrees; ~compass-rate without event spam
             m.startUpdatingHeading()
         }
+        if motion.isDeviceMotionAvailable && !motion.isDeviceMotionActive {
+            motion.deviceMotionUpdateInterval = 0.5
+            motion.startDeviceMotionUpdates(to: OperationQueue()) { [weak self] dm, _ in
+                guard let self, let att = dm?.attitude else { return }
+                self.lastIsFlat = abs(att.roll) < 0.5 && abs(att.pitch) < 0.5
+                self.lastMotionAtMs = Date().timeIntervalSince1970 * 1000
+            }
+        }
         Self.setKeepAlive(true)
         NSLog("[BgLoc] background location watch started")
     }
@@ -124,6 +146,7 @@ public class BackgroundLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
             manager?.stopUpdatingLocation()
             manager?.stopUpdatingHeading()
             manager?.allowsBackgroundLocationUpdates = false
+            motion.stopDeviceMotionUpdates()
             Self.setKeepAlive(false)
             NSLog("[BgLoc] background location watch stopped")
             call.resolve()
@@ -167,17 +190,87 @@ public class BackgroundLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
         let h = newHeading.trueHeading >= 0
             ? newHeading.trueHeading : newHeading.magneticHeading
         guard h >= 0 else { return }
-        notifyListeners("heading", data: [
+        var data: [String: Any] = [
             "headingDeg": h,
             "accuracy": newHeading.headingAccuracy,
             "timestamp": newHeading.timestamp.timeIntervalSince1970 * 1000,
-        ])
+        ]
+        // Posture flag rides on each heading fix; omitted when the motion
+        // sample is missing/stale so JS keeps today's behavior (trust).
+        if Date().timeIntervalSince1970 * 1000 - lastMotionAtMs < 5000 {
+            data["flat"] = lastIsFlat
+        }
+        notifyListeners("heading", data: data)
     }
 
     public func locationManager(_ manager: CLLocationManager,
                                 didFailWithError error: Error) {
         notifyListeners("locationError",
                         data: ["message": error.localizedDescription])
+    }
+}
+
+// MARK: - AirPods head tracking
+
+/// CMHeadphoneMotionManager yaw stream (AirPods Pro/Max/3rd-gen and
+/// some Beats). The yaw reference is ARBITRARY (wherever the head
+/// pointed at connect), so JS learns the offset against trusted compass/
+/// course headings (lib/headTracking.ts, Soundscape's calibration idea)
+/// and only then uses it as the facing source. Events are throttled to
+/// >= 2 deg deltas (or 500 ms heartbeats) to match the compass filter.
+@objc(HeadTrackingPlugin)
+public class HeadTrackingPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "HeadTrackingPlugin"
+    public let jsName = "HeadTracking"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "start",     returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stop",      returnType: CAPPluginReturnPromise),
+    ]
+
+    private let motion = CMHeadphoneMotionManager()
+    private var lastSentDeg: Double?
+    private var lastSentAtMs: Double = 0
+
+    @objc func available(_ call: CAPPluginCall) {
+        call.resolve([
+            "available": motion.isDeviceMotionAvailable
+                && CMHeadphoneMotionManager.authorizationStatus() != .denied,
+        ])
+    }
+
+    @objc func start(_ call: CAPPluginCall) {
+        guard motion.isDeviceMotionAvailable else {
+            call.reject("Headphone motion not available")
+            return
+        }
+        guard !motion.isDeviceMotionActive else {
+            call.resolve()
+            return
+        }
+        motion.startDeviceMotionUpdates(to: OperationQueue()) { [weak self] dm, _ in
+            guard let self, let dm else { return }
+            // attitude.yaw is radians, counter-clockwise positive about
+            // the vertical axis; compass headings are clockwise degrees.
+            var deg = (-dm.attitude.yaw * 180 / .pi)
+                .truncatingRemainder(dividingBy: 360)
+            if deg < 0 { deg += 360 }
+            let now = Date().timeIntervalSince1970 * 1000
+            let moved = self.lastSentDeg.map {
+                abs((deg - $0 + 540).truncatingRemainder(dividingBy: 360) - 180) >= 2
+            } ?? true
+            guard moved || now - self.lastSentAtMs >= 500 else { return }
+            self.lastSentDeg = deg
+            self.lastSentAtMs = now
+            self.notifyListeners("headYaw", data: ["yawDeg": deg, "timestamp": now])
+        }
+        call.resolve()
+    }
+
+    @objc func stop(_ call: CAPPluginCall) {
+        motion.stopDeviceMotionUpdates()
+        lastSentDeg = nil
+        call.resolve()
     }
 }
 

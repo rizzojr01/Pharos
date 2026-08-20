@@ -34,6 +34,10 @@ export interface BackgroundHeadingFix {
   accuracy: number;
   /** Unix ms. */
   timestamp: number;
+  /** Device posture at fix time: true = held roughly flat (compass
+   *  measures facing), false = tilted/pocketed (compass measures the
+   *  phone's lean, not the user). Absent when no fresh motion sample. */
+  flat?: boolean;
 }
 
 export interface BackgroundLocationPlugin {
