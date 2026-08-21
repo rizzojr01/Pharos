@@ -21,6 +21,7 @@ import {
   type LonLat,
 } from "./beacon.ts";
 import { cumulativePolylineLengthsFt } from "./crossings.ts";
+import { overpassElements } from "./overpass.ts";
 
 export interface ForkWaypoint {
   /** Junction snapped onto the route polyline. */
@@ -41,7 +42,6 @@ interface OverpassWay {
 }
 
 const FT_PER_DEG = (Math.PI / 180) * EARTH_RADIUS_FT;
-const DEFAULT_OVERPASS_URL = "https://overpass-api.de/api/interpreter";
 const DEFAULT_TIMEOUT_MS = 8000;
 const DEFAULT_MATCH_BUFFER_M = 6;
 /** A branch within this of the route's forward/backward bearing IS the
@@ -91,34 +91,15 @@ export async function fetchForks(
   opts: FetchForksOptions = {},
 ): Promise<ForkWaypoint[]> {
   if (routeCoords.length < 2) return [];
-  const url = opts.overpassUrl ?? DEFAULT_OVERPASS_URL;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const matchBufferM = opts.matchBufferM ?? DEFAULT_MATCH_BUFFER_M;
   const query = buildQuery(routeCoords);
 
-  let ways: OverpassWay[];
-  try {
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), timeoutMs);
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=UTF-8" },
-        body: query,
-        signal: ac.signal,
-      });
-      if (!res.ok) {
-        console.warn(`[forks] Overpass returned HTTP ${res.status}`, { url });
-        return [];
-      }
-      ways = ((await res.json()) as { elements?: OverpassWay[] }).elements ?? [];
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch (e) {
-    console.warn(`[forks] Overpass request failed: ${(e as Error).message}`);
-    return [];
-  }
+  const ways = await overpassElements<OverpassWay>(query, "forks", {
+    overpassUrl: opts.overpassUrl,
+    timeoutMs,
+  });
+  if (ways == null) return []; // every endpoint failed; planning proceeds
 
   const forks = forksFromWays(ways, routeCoords, matchBufferM * 3.28084);
   console.info(`[forks] ${forks.length} decision points on route`);

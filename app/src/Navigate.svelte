@@ -8,6 +8,7 @@
   } from "./lib/beacon";
   import {
     AudioEngine,
+    debugAudioRoute,
     type AudioMode,
     type BeaconSound,
     type PanMode,
@@ -24,7 +25,9 @@
     arrivalHaptic,
     crossingHaptic,
     finalHaptic,
+    isSpeechActiveNow,
     isSpeechEnabled,
+    obstacleHaptic,
     releaseWakeLock,
     setSpeechEnabled,
     tickHaptic,
@@ -46,12 +49,17 @@
     safeIsAvailable as pathScoutIsAvailable,
     availableEngines as pathScoutEngines,
     scan as pathScoutScan,
+    composeSafetySpeech,
     deriveGuidanceState,
+    distBucket,
+    obstacleFromScan,
+    safetyCriticalGuidance,
     shouldAnnounceGuidance,
     type GuidanceState,
     startCamera as pathScoutStartCamera,
     stopCamera as pathScoutStopCamera,
     watchPosture,
+    watchScanTick,
     safeDepthAvailability,
     downloadDepthModel,
     setDepthEnabled,
@@ -100,6 +108,16 @@
     stopGeoFix,
     type VpsFix,
   } from "./lib/geoFix";
+  import {
+    choosePocketHeading,
+    HEAD_YAW_MAX_AGE_MS,
+    HEADING_DIM_GAIN,
+  } from "./lib/headingPolicy";
+  import {
+    HeadYawCalibrator,
+    startHeadTracking,
+    type HeadTrackingHandle,
+  } from "./lib/headTracking";
   import { NearbyWatcher } from "./lib/nearby";
   import type { PluginListenerHandle } from "@capacitor/core";
   import { saveCurrentTrip, type Trip } from "./lib/storage";
@@ -309,6 +327,16 @@
   let pathScoutActive = $state(false);  // currently scanning (phone vertical)
   let postureWatcher: PostureWatcher | null = null;
   let pathScoutLoopHandle: ReturnType<typeof setTimeout> | null = null;
+  // Reentrancy + staleness bookkeeping: the loop has two drivers (the
+  // setTimeout chain in the foreground, native scanTick events with the
+  // screen off) that must never run overlapping scans.
+  let pathScoutScanInFlight = false;
+  let lastScoutLoopRunAt = 0;
+  // Throttled field-debug breadcrumbs (Console.app, alongside the native
+  // [Glasses]/[PathScout] NSLog lines): who is driving the loop, and
+  // whether scans are failing. One line per ~30 s, not per cycle.
+  let lastTickDriveLogAt = 0;
+  let lastScanNullLogAt = 0;
   const PATH_SCOUT_FIRST_DELAY_MS = 700;
   // 2 s: cheap now that speech is event-driven (unchanged states are
   // silent), and hazards surface a second sooner.
@@ -410,12 +438,37 @@
   let glassesStatus = $state<GlassesState>("idle");
   let lastCourse: { headingDeg: number; atMs: number } | null = null;
   let lastGlassesHeading: number | null = null;
+  // Pocket-heading policy state (normal mode; glasses mode keeps its own
+  // policy). lastPocketHeading feeds hold-last; headingConfidence drives
+  // the beacon's trust dimming; the calibrator + yaw pair make AirPods
+  // head tracking usable once its arbitrary reference is learned.
+  let lastPocketHeading: number | null = null;
+  let headingConfidence = 1;
+  let headYawDeg: number | null = null;
+  let headYawAtMs = 0;
+  const headCalibrator = new HeadYawCalibrator();
+  let headTrackHandle: HeadTrackingHandle | null = null;
   let depthDownloading = $state<DepthVariant | null>(null);
   let depthSource = $state<string>("none");
   let depthLatencyMs = $state<number | null>(null);
   let describeBusy = $state(false);
   let describeLatencyMs = $state<number | null>(null);
   let describeTicker: ReturnType<typeof setInterval> | null = null;
+
+  // Routing debug: live audio-session category + hardware route, polled
+  // while a session runs. Diagnoses "audio from the phone speaker with
+  // glasses connected" in the field without needing a tethered console.
+  let audioRouteDebug = $state<string | null>(null);
+  $effect(() => {
+    if (!running) {
+      audioRouteDebug = null;
+      return;
+    }
+    const t = setInterval(() => {
+      void debugAudioRoute().then((s) => { if (s) audioRouteDebug = s; });
+    }, 3000);
+    return () => clearInterval(t);
+  });
 
   // Aware mode: a perception session with NO planned route. Sensors, wake
   // lock, camera scanning, scene description, and the callout channels all
@@ -434,6 +487,49 @@
     localStorage.getItem("pharos.callout.crossings") !== "0",
   );
   let calloutPois = $state(localStorage.getItem("pharos.callout.pois") !== "0");
+
+  // Obstacle guidance variants (field A/B): "speech" is today's spoken
+  // sentences; "sound" replaces the continuous obstacle/path speech with
+  // a world-anchored spatial buzz layered into the beacon audio (curb /
+  // road / lost-path warnings stay spoken — see safetyCriticalGuidance);
+  // "sound-haptics" adds a proximity-ramped impact on top. The sound
+  // variants need the beacon AudioEngine, so aware mode (no engine)
+  // falls back to speech regardless of the setting.
+  type ObstacleGuidanceMode = "speech" | "sound" | "sound-haptics";
+  let obstacleGuidance = $state<ObstacleGuidanceMode>(
+    ((): ObstacleGuidanceMode => {
+      const saved = localStorage.getItem("pharos.obstacleGuidance");
+      return saved === "sound" || saved === "sound-haptics" ? saved : "speech";
+    })(),
+  );
+  // Haptic-ramp bookkeeping: re-fire on approach (bucket drop) or after a
+  // per-bucket repeat gap, so a stationary obstacle doesn't buzz the hand
+  // every scan but a nearing one is unmissable.
+  let lastObstacleHapticBucket = 9;
+  let lastObstacleHapticAt = 0;
+  // Onset debounce: the buzz starts only on the SECOND consecutive scan
+  // that sees an obstacle, so a single-frame depth false positive (glare,
+  // ground-plane miss) never sounds. Loss is handled by the engine's
+  // world-anchor hold + fade, deliberately NOT debounced here.
+  let obstacleSightings = 0;
+  const OBSTACLE_HAPTIC_GAP_MS: Record<number, number> = { 0: 1800, 1: 3500, 2: 7000 };
+
+  function changeObstacleGuidance(m: ObstacleGuidanceMode): void {
+    if (obstacleGuidance === m) return;
+    obstacleGuidance = m;
+    localStorage.setItem("pharos.obstacleGuidance", m);
+    if (m === "speech") {
+      engine?.clearObstacle();
+      lastObstacleHapticBucket = 9;
+    }
+    const labels: Record<ObstacleGuidanceMode, string> = {
+      speech: "Obstacles spoken.",
+      sound: "Obstacles as spatial sound. Curbs and roads still spoken.",
+      "sound-haptics":
+        "Obstacles as spatial sound with haptics. Curbs and roads still spoken.",
+    };
+    announce(labels[m], { dedupeMs: 500 });
+  }
 
   // Location-radius crossing/place watcher (lib/nearby.ts). Only the
   // channels the menu enables are fetched and spoken. In a navigation
@@ -496,6 +592,9 @@
     if (glassesMode) {
       // Phone held out with VPS on: a fresh, accurate VPS heading beats
       // everything. Pocketed (no fresh VPS): course/hold policy.
+      // Deliberately NOT the pocket policy below — glasses behavior is
+      // unchanged, including full beacon volume.
+      headingConfidence = 1;
       const v = chooseHeading(h, vpsFix, now);
       if (v.vps) {
         lastGlassesHeading = v.fix.headingDeg;
@@ -506,7 +605,41 @@
       lastGlassesHeading = g.headingDeg;
       return g.headingDeg;
     }
-    return chooseHeading(h, vpsFix, now).fix.headingDeg;
+    // Normal mode: Soundscape-style priority policy — calibrated head
+    // yaw > fresh course > recent-course replay > flat-gated compass >
+    // hold-last dimmed. A fresh VPS heading still beats everything.
+    const v = chooseHeading(h, vpsFix, now);
+    if (v.vps) {
+      headingConfidence = 1;
+      lastPocketHeading = v.fix.headingDeg;
+      return v.fix.headingDeg;
+    }
+    const picked = choosePocketHeading({
+      incoming: h,
+      lastCourse,
+      lastAccepted: lastPocketHeading,
+      headYawDeg,
+      headYawAtMs,
+      headOffsetDeg: headCalibrator.offsetDeg(),
+      nowMs: now,
+    });
+    if (!picked) {
+      headingConfidence = HEADING_DIM_GAIN;
+      return null;
+    }
+    headingConfidence = picked.confidence;
+    lastPocketHeading = picked.headingDeg;
+    // Head-yaw calibration: pair a fresh yaw with a trusted absolute
+    // reference (walking course, or a compass fix the posture gate
+    // actually validated).
+    if (headYawDeg != null && now - headYawAtMs <= HEAD_YAW_MAX_AGE_MS) {
+      if (picked.source === "gps-course") {
+        headCalibrator.addSample(picked.headingDeg, headYawDeg, "course");
+      } else if (picked.source === "compass" && h.flat === true) {
+        headCalibrator.addSample(picked.headingDeg, headYawDeg, "compass");
+      }
+    }
+    return picked.headingDeg;
   }
 
   async function startPreciseFix(): Promise<void> {
@@ -625,6 +758,13 @@
     void watchGlassesStatus((s) => {
       const prev = glassesStatus;
       glassesStatus = s.state;
+      // Timestamped trail for field diagnosis of stream drops (pairs
+      // with the native [Glasses] NSLog lines in the device console).
+      console.info(
+        `[glasses] ${prev} -> ${s.state}` +
+          (s.detail ? ` | ${s.detail}` : "") +
+          (s.reason ? ` | reason: ${s.reason}` : ""),
+      );
       if (s.state === "streaming" && prev !== "streaming") {
         resetGuidancePolicy();
       }
@@ -644,7 +784,13 @@
           needsRegistration: "Glasses need setup in the Meta AI app.",
           permissionDenied: "Camera permission for the glasses was denied in Meta AI.",
         };
-        const msg = spoken[s.state];
+        // A drop with a known cause (glasses too hot, battery critical,
+        // Wi-Fi gone) says WHY — actionable for a blind walker in a way
+        // "connection lost" is not.
+        const msg =
+          s.state === "reconnecting" && s.reason
+            ? `Glasses connection lost. ${s.reason} Reconnecting.`
+            : spoken[s.state];
         // Reconnect attempts cycle states every few seconds during an
         // outage; say "Reconnecting" once, not once per attempt.
         const dedupeMs = s.state === "reconnecting" ? 20000 : 3000;
@@ -658,6 +804,23 @@
     // scene (same path as the Describe button; it no-ops while busy).
     void watchVolumeTrigger(() => {
       void onDescribeScene();
+    });
+    // Screen-off scan cadence: WebKit freezes the loop's setTimeout chain
+    // whenever the page is hidden, which stopped obstacle/depth callouts
+    // while the glasses kept streaming. The native side emits scanTick
+    // for the lifetime of a camera session; each event wakes the webview
+    // (like background location fixes do). The staleness guard keeps the
+    // foreground timer chain — which owns the fast preview cadence — as
+    // the primary driver, so ticks only step in when timers have stalled.
+    void watchScanTick(() => {
+      if (!pathScoutActive) return;
+      const now = Date.now();
+      if (now - lastScoutLoopRunAt < PATH_SCOUT_INTERVAL_MS - 100) return;
+      if (now - lastTickDriveLogAt > 30000) {
+        lastTickDriveLogAt = now;
+        console.info("[scout] loop driven by native scanTick (webview timers stalled)");
+      }
+      void runPathScoutLoop();
     });
   });
 
@@ -697,7 +860,7 @@
     void tickHaptic();
     announce("Scanning ahead.", { interrupt: true, dedupeMs: 1500 });
     try {
-      await pathScoutStartCamera();
+      await pathScoutStartCamera(PATH_SCOUT_INTERVAL_MS);
       // First scan after a short delay so autofocus has settled.
       pathScoutLoopHandle = setTimeout(() => void runPathScoutLoop(),
                                        PATH_SCOUT_FIRST_DELAY_MS);
@@ -712,6 +875,11 @@
     if (!pathScoutActive) return;
     pathScoutActive = false;
     pathScoutPreviewSrc = null;
+    // Camera down = no more sightings; cut the obstacle buzz now rather
+    // than letting the world-anchor hold fade it out seconds later.
+    engine?.clearObstacle();
+    lastObstacleHapticBucket = 9;
+    obstacleSightings = 0;
     if (pathScoutLoopHandle) {
       clearTimeout(pathScoutLoopHandle);
       pathScoutLoopHandle = null;
@@ -723,10 +891,22 @@
     prevGuidanceState = null;
     lastScoutGuidance = "";
     lastScoutSignalAt = Date.now();
+    lastObstacleHapticBucket = 9;
+    obstacleSightings = 0;
   }
 
   async function runPathScoutLoop(): Promise<void> {
-    if (!pathScoutActive) return;
+    // describeBusy: onDescribeScene() pauses segmentation so the VLM
+    // doesn't compete for memory — native scanTicks must not restart it
+    // mid-describe (the describe path reschedules the loop itself).
+    if (!pathScoutActive || pathScoutScanInFlight || describeBusy) return;
+    // Collapse any pending timer: with two possible drivers (timer chain
+    // + native scanTicks) this stops chains from ever multiplying.
+    if (pathScoutLoopHandle) {
+      clearTimeout(pathScoutLoopHandle);
+      pathScoutLoopHandle = null;
+    }
+    lastScoutLoopRunAt = Date.now();
     // Glasses stream bring-up takes seconds (session + Bluetooth) and
     // drops during reconnects: idle-wait instead of hammering scan()
     // into "no camera frame" rejections.
@@ -738,6 +918,7 @@
       return;
     }
     const wantPreview = pathScoutPreview;
+    pathScoutScanInFlight = true;
     const result = await pathScoutScan({
       engine: pathScoutEngine,
       ...(wantPreview ? { preview: true } : {}),
@@ -746,6 +927,11 @@
       // (nano is ~20-50 ms; fine even at the 300 ms preview cadence.)
       depth: depthChoice !== "off",
     });
+    pathScoutScanInFlight = false;
+    if (!result && Date.now() - lastScanNullLogAt > 30000) {
+      lastScanNullLogAt = Date.now();
+      console.info("[scout] scan returned null (no/stale camera frame, or engine error)");
+    }
     if (result && typeof result.latencyMs === "number") {
       pathScoutLatencyMs = result.latencyMs;
     }
@@ -764,21 +950,68 @@
       // a soft haptic tick every ~20 s says "still scanning, still clear".
       const now = Date.now();
       const state = deriveGuidanceState(result);
-      const worthwhile = shouldAnnounceGuidance(prevGuidanceState, state);
+
+      // Obstacle sonification variants: feed the detection into the
+      // beacon engine's spatial obstacle channel instead of speaking it.
+      // World-anchor the detection at (current heading + camera offset)
+      // so the buzz stays pinned to the obstacle while the user turns;
+      // the engine holds and fades the anchor when it leaves the frame.
+      // Needs a live engine (navigation) and a usable heading; otherwise
+      // this cycle falls back to speech.
+      const hd = heading ? effectiveHeadingDeg(heading) : null;
+      const sonifying =
+        obstacleGuidance !== "speech" && engine != null && hd != null;
+      if (sonifying) {
+        const obst = obstacleFromScan(result);
+        if (obst) {
+          obstacleSightings++;
+          if (obstacleSightings >= 2) {
+            const bearing = (((hd + obst.offsetDeg) % 360) + 360) % 360;
+            engine?.setObstacle(bearing, obst.distFt);
+            // The buzz IS the signal; keep the reassurance tick quiet.
+            lastScoutSignalAt = now;
+            const bucket = distBucket(obst.distFt);
+            if (obstacleGuidance === "sound-haptics" && bucket <= 2) {
+              const gap = OBSTACLE_HAPTIC_GAP_MS[bucket] ?? Infinity;
+              if (bucket < lastObstacleHapticBucket ||
+                  now - lastObstacleHapticAt >= gap) {
+                lastObstacleHapticAt = now;
+                void obstacleHaptic(bucket);
+              }
+            }
+            lastObstacleHapticBucket = bucket;
+          }
+        } else {
+          // No sighting this scan: DON'T cut the buzz — the engine's
+          // world-anchor hold keeps it placed and fades it out, which is
+          // the natural decrescendo for walking past / turning away.
+          obstacleSightings = 0;
+          lastObstacleHapticBucket = 9;
+        }
+      }
+
+      // While sonifying, only safety-critical states (curbs, on-road,
+      // path lost) still speak — recomposed WITHOUT object-distance
+      // clauses (the buzz carries those); the spatial channel absorbs
+      // everything else.
+      const spokenText = sonifying
+        ? composeSafetySpeech(result, state)
+        : result.guidance;
+      const worthwhile =
+        shouldAnnounceGuidance(prevGuidanceState, state) &&
+        (!sonifying || safetyCriticalGuidance(state));
       prevGuidanceState = state;
       // Callout menu: obstacles muted = scanning continues (preview, depth,
       // reassurance haptics) but the voice channel stays silent.
-      if (worthwhile && calloutObstacles &&
+      if (worthwhile && spokenText && calloutObstacles &&
           now - lastScoutAnnounceAt >= PATH_SCOUT_INTERVAL_MS) {
         // Last-line defenses kept from the fixed-cadence era: never
         // restart a same-shaped sentence, never stomp our own in-flight
         // speech mid-clause (defer one cycle instead).
         const shape = (s: string) => s.replace(/\d+/g, "#");
         const scoutSpeechInFlight =
-          typeof speechSynthesis !== "undefined" &&
-          (speechSynthesis.speaking || speechSynthesis.pending) &&
-          now - lastScoutAnnounceAt < 12000;
-        if (shape(result.guidance) === shape(lastScoutGuidance) &&
+          isSpeechActiveNow() && now - lastScoutAnnounceAt < 12000;
+        if (shape(spokenText) === shape(lastScoutGuidance) &&
             now - lastScoutAnnounceAt < 9000) {
           // Same sentence shape, recently spoken: let it finish.
         } else if (scoutSpeechInFlight) {
@@ -786,8 +1019,8 @@
         } else {
           lastScoutAnnounceAt = now;
           lastScoutSignalAt = now;
-          lastScoutGuidance = result.guidance;
-          announce(result.guidance, { interrupt: true, dedupeMs: 2500 });
+          lastScoutGuidance = spokenText;
+          announce(spokenText, { interrupt: true, dedupeMs: 2500 });
         }
       } else if (now - lastScoutSignalAt >= 20000) {
         // Reassurance: silence is a feature, not a crash.
@@ -1016,7 +1249,7 @@
     pathScoutActive = true;
     resetGuidancePolicy();
     try {
-      await pathScoutStartCamera();
+      await pathScoutStartCamera(PATH_SCOUT_INTERVAL_MS);
       pathScoutLoopHandle = setTimeout(
         () => void runPathScoutLoop(),
         PATH_SCOUT_FIRST_DELAY_MS,
@@ -1361,6 +1594,9 @@
     diff = ((diff + 540) % 360) - 180;
     bearingDiff = diff;
 
+    // Heading-trust dimming (set by effectiveHeadingDeg just before this
+    // tick): full volume on a real source, softened on hold-last.
+    engine.setHeadingConfidence(headingConfidence);
     engine.setUserPose(effPos, target, headingDeg);
 
     // Everything below this line depends on a NEW position; skip on
@@ -1785,6 +2021,19 @@
       // 4. Optional VPS session (time-shares the camera with PathScout).
       if (preciseFixEnabled) await startPreciseFix();
 
+      // AirPods head tracking (normal mode only): becomes the facing
+      // source once the yaw offset calibrates against course/compass.
+      // Resolves to null silently when no motion-capable headphones.
+      if (!glassesMode) {
+        headCalibrator.reset();
+        headYawDeg = null;
+        lastPocketHeading = null;
+        void startHeadTracking((yaw, at) => {
+          headYawDeg = yaw;
+          headYawAtMs = at;
+        }).then((h) => { headTrackHandle = h; });
+      }
+
       // 5. Audio loop.
       engine.start();
 
@@ -1868,6 +2117,13 @@
   async function stop(): Promise<void> {
     running = false;
     nearby = null;
+    if (headTrackHandle) {
+      const h = headTrackHandle;
+      headTrackHandle = null;
+      void h.stop();
+    }
+    headYawDeg = null;
+    headingConfidence = 1;
     if (engine) {
       await engine.stop();
       engine = null;
@@ -2100,6 +2356,27 @@
         </p>
       {:else}
         <fieldset class="mode-switch">
+          <legend>Obstacle guidance</legend>
+          <button type="button" class:selected={obstacleGuidance === "speech"}
+                  aria-pressed={obstacleGuidance === "speech"}
+                  onclick={() => changeObstacleGuidance("speech")}>Speech</button>
+          <button type="button" class:selected={obstacleGuidance === "sound"}
+                  aria-pressed={obstacleGuidance === "sound"}
+                  onclick={() => changeObstacleGuidance("sound")}>Sound</button>
+          <button type="button" class:selected={obstacleGuidance === "sound-haptics"}
+                  aria-pressed={obstacleGuidance === "sound-haptics"}
+                  onclick={() => changeObstacleGuidance("sound-haptics")}>Sound + haptics</button>
+        </fieldset>
+        {#if obstacleGuidance !== "speech"}
+          <p class="muted scout-note">
+            Obstacles play as a low buzz from their real direction, blended
+            with the beacon audio — louder and higher as they get closer;
+            step or turn until it moves aside. Curb, road, and lost-path
+            warnings are still spoken. In aware mode (no route), obstacles
+            stay spoken.
+          </p>
+        {/if}
+        <fieldset class="mode-switch">
           <legend>
             Engine{#if pathScoutLatencyMs != null} ({pathScoutLatencyMs.toFixed(0)} ms){/if}
           </legend>
@@ -2280,6 +2557,9 @@
           </span>
         </div>
       </div>
+      {#if audioRouteDebug}
+        <p class="muted small">Audio route: {audioRouteDebug}</p>
+      {/if}
       {@render calloutMenu()}
       {@render perceptionControls()}
       <button type="button" class="big" onclick={onExit}>
@@ -2352,6 +2632,9 @@
           </span>
         </div>
       </div>
+      {#if audioRouteDebug}
+        <p class="muted small">Audio route: {audioRouteDebug}</p>
+      {/if}
 
       <fieldset class="mode-switch">
         <legend>Audio mode</legend>

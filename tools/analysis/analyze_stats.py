@@ -40,17 +40,15 @@ PATH_MATCH_FT = 150  # expert off-route below this = same path walked
 
 # Per-expert subset panels for figures/descriptives.
 EXPERT_SUBSETS: dict[str, list[tuple[str, str | None]]] = {
-    "Russ": [
-        ("All", None),
-        ("Central Park", "central_park"),
-        ("Prospect Park", "prospect_park"),
-    ],
     "Sheldon": [("Central Park V2", None)],
+    "Russ/Robbie": [("Prospect Park comparison", None)],
 }
 EXPERT_DESC = {
-    "Russ": "30 segments (15 Central Park + 15 Prospect Park)",
-    "Sheldon": "22 Central Park V2 segments (16 test routes; the 6 longest "
-    "split at a mid-route waypoint so a single path is viable)",
+    "Sheldon": "19 ruleset-conformant Central Park V2 segments (of 22; "
+    "routes failing the route-creation ruleset are excluded, see "
+    "tools/ruleset_survivors.json)",
+    "Russ/Robbie": "14 ruleset-conformant Prospect Park comparison segments "
+    "(of 16; trail routes authored for the NYU-NIH grant)",
 }
 
 
@@ -210,7 +208,7 @@ def expert_section(df: pd.DataFrame, expert: str, out: list[str]) -> None:
     R = meta["driftRFt"]
     n = len(df)
     dof = n - 1
-    prefix = f"{expert.lower()}_"
+    prefix = f"{expert.lower().replace('/', '_')}_"  # "Russ/Robbie" -> filesystem-safe
 
     out.append("")
     out.append(f"# {expert} — {EXPERT_DESC[expert]}")

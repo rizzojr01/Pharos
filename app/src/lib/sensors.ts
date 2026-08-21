@@ -6,9 +6,13 @@
  * which routes through the GNSS chip rather than network/wifi.
  *
  * Heading: blends two sources because neither is reliable on its own:
- *   - DeviceOrientation (compass) -- works while standing still, but on iOS
- *     it requires explicit permission and on Android the magnetometer is
- *     often miscalibrated indoors / near steel.
+ *   - Compass -- native CLLocationManager heading events when the
+ *     BackgroundLocation plugin runs (they keep flowing with the screen
+ *     off, where WebKit's deviceorientation goes silent and froze the
+ *     beacon pan/pitch), else webview DeviceOrientation. Works while
+ *     standing still, but on iOS the web path requires explicit
+ *     permission and on Android the magnetometer is often miscalibrated
+ *     indoors / near steel.
  *   - GPS course-over-ground -- robust and absolute, but only meaningful
  *     when the user is actually walking (speed > ~1 m/s).
  *
@@ -19,9 +23,18 @@
 import { Geolocation, type Position } from "@capacitor/geolocation";
 import { writable, type Readable } from "svelte/store";
 
+import {
+  safeBackgroundLocationAvailable,
+  startBackgroundLocation,
+  type BackgroundWatchHandle,
+} from "./backgroundLocation";
 import type { LonLat } from "./beacon";
 
 const MOVING_SPEED_MPS = 1.0;
+/** While native heading fixes are at most this stale, webview
+ *  deviceorientation events are ignored (both read the same
+ *  magnetometer; alternating between them just adds jitter). */
+const NATIVE_HEADING_FRESH_MS = 3000;
 
 export interface PositionFix {
   position: LonLat;
@@ -35,6 +48,12 @@ export interface HeadingFix {
   headingDeg: number;
   source: "gps-course" | "compass" | "last";
   timestamp: number;
+  /** Compass fixes only: device posture. true = held roughly flat (the
+   *  compass measures facing), false = tilted/pocketed (it measures the
+   *  phone's lean). Undefined when posture is unknown (web fallback with
+   *  no orientation events, or native motion unavailable) — consumers
+   *  should keep legacy behavior (trust) in that case. */
+  flat?: boolean;
 }
 
 interface SensorStores {
@@ -77,6 +96,8 @@ export async function startSensors(): Promise<SensorHandle> {
   const errorsStore = writable<string | null>(null);
 
   let lastCompassDeg: number | null = null;
+  let lastCompassFlat: boolean | undefined;
+  let lastNativeHeadingMs = 0;
   let lastFix: PositionFix | null = null;
 
   const recomputeHeading = () => {
@@ -96,12 +117,15 @@ export async function startSensors(): Promise<SensorHandle> {
         headingDeg: lastCompassDeg,
         source: "compass",
         timestamp: now,
+        ...(lastCompassFlat !== undefined ? { flat: lastCompassFlat } : {}),
       });
     }
   };
 
   // ---- DeviceOrientation listener ---------------------------------------- //
   const orientationListener = (e: DeviceOrientationEvent) => {
+    // Native CLLocationManager heading takes precedence while flowing.
+    if (Date.now() - lastNativeHeadingMs < NATIVE_HEADING_FRESH_MS) return;
     // Prefer iOS's `webkitCompassHeading` (degrees clockwise from true north).
     const ios = (e as unknown as { webkitCompassHeading?: number })
       .webkitCompassHeading;
@@ -115,6 +139,12 @@ export async function startSensors(): Promise<SensorHandle> {
     }
     if (h != null) {
       lastCompassDeg = h;
+      // Posture from the same event (web path): flat when the device is
+      // near-horizontal — same ~28 deg tolerance as the native gate.
+      if (typeof e.beta === "number" && typeof e.gamma === "number" &&
+          !Number.isNaN(e.beta) && !Number.isNaN(e.gamma)) {
+        lastCompassFlat = Math.abs(e.beta) < 30 && Math.abs(e.gamma) < 30;
+      }
       recomputeHeading();
     }
   };
@@ -124,8 +154,19 @@ export async function startSensors(): Promise<SensorHandle> {
   );
   window.addEventListener("deviceorientation", orientationListener);
 
-  // ---- Capacitor Geolocation watcher ------------------------------------- //
+  // ---- Position watcher --------------------------------------------------- //
+  // Prefer the native BackgroundLocation plugin: its CLLocationManager
+  // keeps delivering fixes (and keeps the whole process alive) with the
+  // screen off / app backgrounded, which Capacitor Geolocation's watch
+  // does not. Same CoreLocation authorization underneath, so the
+  // permission flow below covers both paths.
   let watchId: string | null = null;
+  let bgWatch: BackgroundWatchHandle | null = null;
+  const ingestFix = (fix: PositionFix) => {
+    lastFix = fix;
+    positionStore.set(fix);
+    recomputeHeading();
+  };
   try {
     const perm = await Geolocation.checkPermissions();
     if (perm.location !== "granted") {
@@ -134,26 +175,48 @@ export async function startSensors(): Promise<SensorHandle> {
         errorsStore.set("Location permission denied");
       }
     }
-    watchId = await Geolocation.watchPosition(
-      { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 },
-      (pos: Position | null, err) => {
-        if (err) {
-          errorsStore.set(err.message ?? String(err));
-          return;
-        }
-        if (!pos) return;
-        const fix: PositionFix = {
-          position: [pos.coords.longitude, pos.coords.latitude],
-          accuracyM: pos.coords.accuracy ?? Number.POSITIVE_INFINITY,
-          speedMps: pos.coords.speed,
-          courseDeg: pos.coords.heading,
-          timestamp: pos.timestamp,
-        };
-        lastFix = fix;
-        positionStore.set(fix);
-        recomputeHeading();
-      },
-    );
+    if (await safeBackgroundLocationAvailable()) {
+      bgWatch = await startBackgroundLocation(
+        (fix) => {
+          ingestFix({
+            position: [fix.longitude, fix.latitude],
+            accuracyM: fix.accuracy >= 0 ? fix.accuracy : Number.POSITIVE_INFINITY,
+            speedMps: fix.speed ?? null,
+            courseDeg: fix.course ?? null,
+            timestamp: fix.timestamp,
+          });
+        },
+        (message) => errorsStore.set(message),
+        (h) => {
+          // Native compass fix: same fusion slot as the web compass, but
+          // keeps updating with the screen off / app backgrounded.
+          if (h.accuracy != null && h.accuracy < 0) return; // invalid per CoreLocation
+          lastCompassDeg = h.headingDeg;
+          lastCompassFlat = h.flat; // undefined when native motion is stale
+          lastNativeHeadingMs = Date.now();
+          recomputeHeading();
+        },
+      );
+    }
+    if (!bgWatch) {
+      watchId = await Geolocation.watchPosition(
+        { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 },
+        (pos: Position | null, err) => {
+          if (err) {
+            errorsStore.set(err.message ?? String(err));
+            return;
+          }
+          if (!pos) return;
+          ingestFix({
+            position: [pos.coords.longitude, pos.coords.latitude],
+            accuracyM: pos.coords.accuracy ?? Number.POSITIVE_INFINITY,
+            speedMps: pos.coords.speed,
+            courseDeg: pos.coords.heading,
+            timestamp: pos.timestamp,
+          });
+        },
+      );
+    }
   } catch (e) {
     errorsStore.set(`Geolocation start failed: ${(e as Error).message}`);
   }
@@ -164,6 +227,10 @@ export async function startSensors(): Promise<SensorHandle> {
       orientationListener as EventListener,
     );
     window.removeEventListener("deviceorientation", orientationListener);
+    if (bgWatch) {
+      try { await bgWatch.stop(); } catch { /* ok */ }
+      bgWatch = null;
+    }
     if (watchId != null) {
       try { await Geolocation.clearWatch({ id: watchId }); } catch { /* ok */ }
       watchId = null;

@@ -59,6 +59,9 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(PathScoutPlugin())
         bridge?.registerPluginInstance(GeoFixPlugin())
         bridge?.registerPluginInstance(MetaGlassesPlugin())
+        bridge?.registerPluginInstance(BackgroundLocationPlugin())
+        bridge?.registerPluginInstance(NativeSpeechPlugin())
+        bridge?.registerPluginInstance(BeaconAudioPlugin())
     }
 }
 
@@ -254,10 +257,36 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     /// JS side restarts the scan camera when the toggle flips).
     private var usingGlassesFrames = false
 
+    /// Repeating "scanTick" bridge events while a scan session is live.
+    /// The JS scan loop self-schedules with setTimeout, which WebKit
+    /// freezes whenever the page is hidden (screen locked, app
+    /// backgrounded) — the glasses kept streaming but scans and their
+    /// obstacle/depth callouts silently stopped. A native timer's
+    /// notifyListeners() wakes the webview the same way background
+    /// location fixes do, so the loop keeps running with the screen off.
+    private var scanTicker: DispatchSourceTimer?
+
+    private func setScanTicker(intervalMs: Int?) {
+        DispatchQueue.main.async { [self] in
+            scanTicker?.cancel()
+            scanTicker = nil
+            guard let intervalMs, intervalMs > 0 else { return }
+            let t = DispatchSource.makeTimerSource(queue: .main)
+            t.schedule(deadline: .now() + .milliseconds(intervalMs),
+                       repeating: .milliseconds(intervalMs))
+            t.setEventHandler { [weak self] in
+                self?.notifyListeners("scanTick", data: [:])
+            }
+            t.resume()
+            scanTicker = t
+        }
+    }
+
     @objc func start(_ call: CAPPluginCall) {
         // Pocketed-phone navigation: never let the screen lock mid-trip —
         // a locked screen suspends the webview scan loop.
         DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = true }
+        setScanTicker(intervalMs: max(250, call.getInt("tickMs") ?? 2000))
         // Glasses mode: frames arrive from the Meta glasses stream, so no
         // phone camera at all — skip the camera-only AR bootstrap AND the
         // scanner's own AVCaptureSession.
@@ -296,6 +325,7 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func stop(_ call: CAPPluginCall) {
         DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
+        setScanTicker(intervalMs: nil)
         GlassesFrameSource.shared.setStreamActive(false)
         usingGlassesFrames = false
         GeoFixTracker.shared.scanConsumerActive = false
@@ -436,6 +466,13 @@ public class PathScoutPlugin: CAPPlugin, CAPBridgedPlugin {
     /// unified session owns the camera, else PathScout's own capture.
     private func currentFrame() -> CVPixelBuffer? {
         if usingGlassesFrames {
+            // Refuse a frozen frame: guiding a blind walker from a stale
+            // image is worse than saying nothing. (The supervisor notices
+            // the same staleness within ~10 s and rebuilds the stream.)
+            if let age = GlassesFrameSource.shared.frameAgeS, age > 5 {
+                NSLog("[PathScout] glasses frame is %.1f s old — refusing scan", age)
+                return nil
+            }
             return GlassesFrameSource.shared.latestPortraitBGRAFrame()
         }
         return usingSharedFrames

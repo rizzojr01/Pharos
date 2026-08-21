@@ -1,14 +1,14 @@
 {
   "experts": {
-    "Russ": {
-      "driftRFt": 140,
-      "meanExpertN": 5.13,
-      "meanCountAtR": 9.68
-    },
     "Sheldon": {
-      "driftRFt": 115,
-      "meanExpertN": 6.5,
-      "meanCountAtR": 7.57
+      "driftRFt": 110,
+      "meanExpertN": 6.79,
+      "meanCountAtR": 7.82
+    },
+    "Russ/Robbie": {
+      "driftRFt": 65,
+      "meanExpertN": 5.64,
+      "meanCountAtR": 7.93
     }
   },
   "stepFt": 20,

@@ -15,7 +15,37 @@
 import { Haptics, ImpactStyle, NotificationType } from "@capacitor/haptics";
 import { writable, type Writable } from "svelte/store";
 
+import {
+  nativeCancelSpeech,
+  nativeSpeak,
+  safeNativeSpeechAvailable,
+  watchNativeSpeechState,
+} from "./nativeSpeech";
+
 export const liveAnnouncement: Writable<string> = writable("");
+
+// Native TTS (AVSpeechSynthesizer) survives the screen locking; WebKit
+// speechSynthesis doesn't. Probe once at module load; until/unless the
+// probe succeeds every call falls through to speechSynthesis, so web and
+// Android behave exactly as before. `nativeSpeaking` mirrors the
+// synthesizer's delegate events so "is speech in flight?" stays a cheap
+// synchronous check (guidance uses it every scan cycle).
+let nativeTts = false;
+let nativeSpeaking = false;
+void (async () => {
+  nativeTts = await safeNativeSpeechAvailable();
+  if (nativeTts) {
+    void watchNativeSpeechState((s) => { nativeSpeaking = s; });
+  }
+})();
+
+/** True while an utterance is (probably) in flight, whichever engine owns
+ *  speech. Synchronous on purpose — callers poll it in tight loops. */
+export function isSpeechActiveNow(): boolean {
+  if (nativeTts) return nativeSpeaking;
+  if (typeof speechSynthesis === "undefined") return false;
+  return speechSynthesis.speaking || speechSynthesis.pending;
+}
 
 let lastSpoken = "";
 let lastSpokenAt = 0;
@@ -50,7 +80,15 @@ export function setSpeechEnabled(enabled: boolean): void {
   } catch {
     /* storage unavailable; setting is in-memory only this session */
   }
-  if (!enabled && typeof speechSynthesis !== "undefined") {
+  if (!enabled) cancelSpeech();
+}
+
+/** Stop whatever is being spoken right now, on whichever engine owns it.
+ *  (Used when read-aloud is toggled off and before the mic listens, so
+ *  the recognizer doesn't transcribe the app's own voice.) */
+export function cancelSpeech(): void {
+  if (nativeTts) nativeCancelSpeech();
+  if (typeof speechSynthesis !== "undefined") {
     try { speechSynthesis.cancel(); } catch { /* ok */ }
   }
 }
@@ -77,6 +115,14 @@ export function announce(message: string, opts: SpeakOptions = {}): void {
   queueMicrotask(() => liveAnnouncement.set(message));
 
   if (opts.silent || !speechEnabled) return;
+  if (nativeTts) {
+    // Native path: keeps speaking with the screen off / app backgrounded.
+    nativeSpeaking = true; // optimistic; delegate events take over
+    void nativeSpeak(message, opts.interrupt ?? false).then((ok) => {
+      if (!ok) nativeSpeaking = false;
+    });
+    return;
+  }
   if (typeof speechSynthesis === "undefined") return;
   try {
     if (opts.interrupt) speechSynthesis.cancel();
@@ -99,7 +145,8 @@ export function announce(message: string, opts: SpeakOptions = {}): void {
  * WebKit versions. `maxMs` bounds a stuck `speaking` flag.
  */
 export function waitForSpeechEnd(maxMs = 30_000): Promise<void> {
-  if (!speechEnabled || typeof speechSynthesis === "undefined") {
+  if (!speechEnabled ||
+      (!nativeTts && typeof speechSynthesis === "undefined")) {
     return Promise.resolve();
   }
   return new Promise((resolve) => {
@@ -113,7 +160,7 @@ export function waitForSpeechEnd(maxMs = 30_000): Promise<void> {
     const STARTUP_GRACE_MS = 2_500;
     let started = false;
     const poll = () => {
-      const active = speechSynthesis.speaking || speechSynthesis.pending;
+      const active = isSpeechActiveNow();
       if (active) started = true;
       const elapsed = Date.now() - t0;
       if (elapsed > maxMs) return resolve();
@@ -128,6 +175,21 @@ export function waitForSpeechEnd(maxMs = 30_000): Promise<void> {
 export async function tickHaptic(): Promise<void> {
   try { await Haptics.impact({ style: ImpactStyle.Light }); } catch { /* web fallback below */ }
   fallbackVibrate(40);
+}
+
+/**
+ * Proximity ramp for the obstacle channel (the "sound + haptics" guidance
+ * variant): impact strength scales with the obstacle's distance bucket
+ * (0 = closest, see pathScout.distBucket). Single impacts, so the pattern
+ * never collides with the double-heavy crossing signature.
+ */
+export async function obstacleHaptic(bucket: number): Promise<void> {
+  const style =
+    bucket <= 0 ? ImpactStyle.Heavy :
+    bucket === 1 ? ImpactStyle.Medium :
+    ImpactStyle.Light;
+  try { await Haptics.impact({ style }); } catch { /* web fallback below */ }
+  fallbackVibrate(bucket <= 0 ? 80 : bucket === 1 ? 60 : 40);
 }
 
 export async function arrivalHaptic(): Promise<void> {

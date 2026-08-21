@@ -110,6 +110,17 @@ final class GlassesFrameSource: @unchecked Sendable {
     /// supervisor) join the same attempt instead of racing sessions.
     private var connectTask: Task<ConnectResult, Never>?
     private static let retryDelaysS: [Double] = [2, 5, 10]
+    /// Why the last stream drop happened (speakable text from the SDK's
+    /// error publisher: thermal, battery, transport...). Cleared when
+    /// streaming resumes; rides along on "reconnecting" status events so
+    /// the user hears WHY, and NSLog keeps a timestamped trail for field
+    /// diagnosis of "random" restarts.
+    private var lastDropReason: String?
+    /// Set by the errorPublisher; a fatal stream error (e.g.
+    /// videoStreamingError when iOS reclaims the hardware video decoder
+    /// from a backgrounded app) can arrive with NO state transition — the
+    /// stream keeps reporting .streaming while frames are dead forever.
+    private var streamFatalError = false
 
     /// Streaming AND the newest frame is fresher than 2 s (host clock).
     var isProvidingFrames: Bool {
@@ -117,6 +128,18 @@ final class GlassesFrameSource: @unchecked Sendable {
         defer { lock.unlock() }
         return streamState == .streaming
             && CFAbsoluteTimeGetCurrent() - lastFrameAt < 2.0
+    }
+
+    /// Seconds since the newest frame arrived; nil before the first frame.
+    /// PathScout refuses to scan a stale frame (screen-off diagnosis: the
+    /// stream can report .streaming while frame delivery has died, which
+    /// made scans re-analyze one frozen image — identical guidance every
+    /// cycle reads as "no change" to the announce policy, i.e. silence).
+    var frameAgeS: Double? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard lastFrameAt > 0 else { return nil }
+        return CFAbsoluteTimeGetCurrent() - lastFrameAt
     }
 
     /// Coarse state string for glassesAvailability.
@@ -210,8 +233,34 @@ final class GlassesFrameSource: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard stream != nil else { return false }
+        // Fatal error reported without a state transition (screen-off
+        // decoder reclaim): rebuild NOW, not after the staleness window.
+        if streamFatalError {
+            NSLog("[Glasses] stream reported a fatal error — rebuilding")
+            return false
+        }
         switch streamState {
-        case .streaming, .paused:
+        case .streaming:
+            // ".streaming" in name only: frame delivery can die while the
+            // state never transitions (observed screen-off/backgrounded —
+            // glasses LED on, zero new frames). Treat a stale frame flow
+            // as unhealthy so the supervisor rebuilds the stream instead
+            // of letting scans silently chew on one frozen image.
+            let now = CFAbsoluteTimeGetCurrent()
+            if lastFrameAt > 0, now - lastFrameAt > 10 {
+                lastDropReason = "Frames stopped arriving."
+                NSLog("[Glasses] state says streaming but newest frame is %.0f s old — rebuilding",
+                      now - lastFrameAt)
+                return false
+            }
+            if lastFrameAt == 0, now - streamStateAt > 15 {
+                lastDropReason = "The stream started but never delivered a frame."
+                NSLog("[Glasses] streaming %.0f s with no first frame — rebuilding",
+                      now - streamStateAt)
+                return false
+            }
+            return true
+        case .paused:
             return true
         case .stopping, .stopped:
             return false
@@ -248,7 +297,12 @@ final class GlassesFrameSource: @unchecked Sendable {
                 }
                 if failures > 0 {
                     let delay = Self.retryDelaysS[min(failures - 1, Self.retryDelaysS.count - 1)]
-                    self.emitStatus("reconnecting", detail: "retrying in \(Int(delay)) s")
+                    self.lock.lock()
+                    let reason = self.lastDropReason
+                    self.lock.unlock()
+                    self.emitStatus("reconnecting",
+                                    detail: "retrying in \(Int(delay)) s",
+                                    reason: reason)
                     try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                     if Task.isCancelled { return }
                 }
@@ -295,9 +349,12 @@ final class GlassesFrameSource: @unchecked Sendable {
         case failed(String)
     }
 
-    /// Poll `cond` until true or `timeout` seconds of FOREGROUND time
-    /// elapse. Background time doesn't count: the Meta AI approval flow
-    /// bounces the app to the background mid-connect, and a wall-clock
+    /// Poll `cond` until true or `timeout` seconds of RUNTIME elapse.
+    /// Runtime = foreground time, plus background time while the
+    /// navigation keep-alive (background location watch) holds the process
+    /// awake — a pocketed-phone reconnect must tick its timeouts even with
+    /// the screen off. Plain background time (Meta AI approval flow
+    /// bounces the app out mid-connect) still doesn't count: a wall-clock
     /// deadline would expire while the user reads the approval screen —
     /// the connect attempt then wakes up already dead. Polling (not
     /// AsyncStream iteration) because SDK streams don't replay the current
@@ -312,7 +369,9 @@ final class GlassesFrameSource: @unchecked Sendable {
             let active = await MainActor.run {
                 UIApplication.shared.applicationState == .active
             }
-            if active { remainingMs -= Double(stepMs) }
+            if active || BackgroundLocationPlugin.keepAliveActive {
+                remainingMs -= Double(stepMs)
+            }
         }
         return true
     }
@@ -596,7 +655,18 @@ final class GlassesFrameSource: @unchecked Sendable {
             self?.handleVideoFrame(frame)
         })
         toks.append(stream.errorPublisher.listen { [weak self] error in
-            self?.emitStatus("error", detail: String(describing: error))
+            guard let self else { return }
+            // THE drop-reason capture: log the raw SDK error (field
+            // diagnosis of "random" restarts) and keep a speakable form
+            // for the supervisor's "reconnecting" announcement.
+            let raw = String(describing: error)
+            let speakable = Self.describeSessionError(error)
+            NSLog("[Glasses] stream error: %@", raw)
+            self.lock.lock()
+            self.lastDropReason = speakable
+            self.streamFatalError = true
+            self.lock.unlock()
+            self.emitStatus("error", detail: speakable)
         })
 
         lock.lock()
@@ -629,6 +699,7 @@ final class GlassesFrameSource: @unchecked Sendable {
         self.latestVideoFrame = nil
         self.lastFrameAt = 0
         self.streamState = .stopped
+        self.streamFatalError = false
         lock.unlock()
         stream?.stop()
         session?.stop()
@@ -638,10 +709,27 @@ final class GlassesFrameSource: @unchecked Sendable {
 
     private func handleStreamState(_ state: StreamState) {
         lock.lock()
+        let previous = streamState
         streamState = state
         streamStateAt = CFAbsoluteTimeGetCurrent()
         let expected = expectingStop
+        if state == .streaming {
+            lastDropReason = nil
+            streamFatalError = false
+        }
+        let reason = lastDropReason
         lock.unlock()
+
+        // Timestamped state trail: correlating these lines with the error
+        // log above is how a "random crash" gets attributed (thermal vs
+        // battery vs Wi-Fi drop vs supervisor churn).
+        NSLog("[Glasses] stream %@ -> %@%@",
+              String(describing: previous), String(describing: state),
+              expected ? " (expected)" : "")
+        if state == .stopped, !expected {
+            NSLog("[Glasses] unexpected stream drop; last error: %@",
+                  reason ?? "none reported")
+        }
 
         // Status reporting only -- RECOVERY is the supervisor's job (it
         // notices any unhealthy state within 2 s and rebuilds; reacting to
@@ -742,9 +830,11 @@ final class GlassesFrameSource: @unchecked Sendable {
 
     // MARK: Status
 
-    private func emitStatus(_ state: String, detail: String? = nil) {
+    private func emitStatus(_ state: String, detail: String? = nil,
+                            reason: String? = nil) {
         var data: [String: Any] = ["state": state]
         if let detail { data["detail"] = detail }
+        if let reason { data["reason"] = reason }
         onStatus?(data)
     }
 }
@@ -892,6 +982,7 @@ final class GlassesFrameSource {
     /// Always false without the SDK: PathScout never elects glasses frames.
     var glassesModeEnabled: Bool { false }
     var isProvidingFrames: Bool { false }
+    var frameAgeS: Double? { nil }
     func latestPortraitBGRAFrame() -> CVPixelBuffer? { nil }
     func setStreamActive(_ active: Bool) {}
     func stop() {}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
+
   import { Geolocation } from "@capacitor/geolocation";
 
   import {
@@ -25,7 +27,8 @@
     startListening,
     type ListenHandle,
   } from "./lib/speech";
-  import { announce } from "./lib/a11y";
+  import { announce, tickHaptic } from "./lib/a11y";
+  import { debugAudioRoute } from "./lib/audio";
   import PickPointMap from "./PickPointMap.svelte";
 
   type StartMode = "search" | "coords" | "current";
@@ -316,6 +319,10 @@
 
   async function understand() {
     if (!nlText.trim() || nlBusy) return;
+    // Tapping Understand while dictating is a normal flow (the partials
+    // already filled the field). End the mic first so the recognizer
+    // doesn't outlive planning and doesn't transcribe our own TTS.
+    await stopListeningNow();
     nlBusy = true;
     nlPlan = null;
     error = null;
@@ -362,22 +369,62 @@
     announce("Cancelled.", { interrupt: true });
   }
 
+  // Routing debug: live session category + hardware route, sampled right
+  // after dictation and again once the restore/announcements settle.
+  // Diagnoses "audio from the phone speaker with glasses connected".
+  let audioRouteDebug = $state<string | null>(null);
+
+  function refreshRouteDebug(): void {
+    void debugAudioRoute().then((s) => { if (s) audioRouteDebug = s; });
+    setTimeout(() => {
+      void debugAudioRoute().then((s) => {
+        if (s) audioRouteDebug = s;
+      });
+    }, 2500);
+  }
+
+  /**
+   * Stop an in-flight dictation NOW, on whatever path leaves it behind.
+   * Since build 29 the recognizer survives indefinitely (pre-29 a session
+   * race killed it within ~1 s, which accidentally guaranteed it never
+   * outlived this screen). An un-stopped recognizer keeps the shared
+   * audio session in .playAndRecord — mic live (orange indicator), every
+   * sound routed to the phone speaker instead of the glasses — for the
+   * entire navigation that follows. So: stop it on mic-button toggle, on
+   * Understand, and on unmount; startListening's finish() then restores
+   * the session to playback.
+   */
+  async function stopListeningNow(): Promise<void> {
+    listening = false;
+    const h = listenHandle;
+    listenHandle = null;
+    await h?.stop();
+  }
+
+  onDestroy(() => { void stopListeningNow(); });
+
   async function toggleListening() {
     if (listening) {
-      listening = false;
-      const h = listenHandle;
-      listenHandle = null;
-      await h?.stop();
+      await stopListeningNow();
+      refreshRouteDebug();
       return;
     }
     prewarmNlProxy();
-    announce("Listening. Tap again when you're done.", { interrupt: true });
+    // Haptic + aria-live only, deliberately NOT spoken: a spoken prompt
+    // here holds the shared audio session, gets cancelled milliseconds
+    // later by startListening's own cancelSpeech(), and its trailing
+    // session release raced the recognizer's mic activation — dictation
+    // died after a brief window whenever the release landed second.
+    void tickHaptic();
+    announce("Listening. Tap again when you're done.",
+             { interrupt: true, silent: true });
     listening = true;
     listenHandle = await startListening(
       (partial) => (nlText = partial),
       (finalText) => {
         listening = false;
         listenHandle = null;
+        refreshRouteDebug();
         if (finalText) {
           nlText = finalText;
           void understand();
@@ -415,6 +462,9 @@
       Use the keyboard's microphone key to dictate. Loops and landmarks work:
       "around the reservoir and back".
     </p>
+    {#if audioRouteDebug}
+      <p class="muted small">Audio route: {audioRouteDebug}</p>
+    {/if}
     <div class="tabs">
       {#if micAvailable}
         <button type="button" onclick={toggleListening} aria-pressed={listening}>

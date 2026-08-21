@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenPath — frame to spoken guidance</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-1:      #fcfcfb;
+    --surface-2:      #ffffff;
+    --text-primary:   #0b0b0b;
+    --text-secondary: #52514e;
+    --line:           #d8d7d2;
+    --connector:      #a7a6a0;
+    --seg:            #2a78d6;   /* segmentation branch */
+    --depth:          #eb6834;   /* depth branch */
+    --seg-tint:       #eef4fc;
+    --depth-tint:     #fdf1ec;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface-1:      #1a1a19;
+      --surface-2:      #232322;
+      --text-primary:   #ffffff;
+      --text-secondary: #c3c2b7;
+      --line:           #3a3a38;
+      --connector:      #6f6e69;
+      --seg:            #3987e5;
+      --depth:          #d95926;
+      --seg-tint:       #20293a;
+      --depth-tint:     #33241d;
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    color-scheme: dark;
+    --surface-1:      #1a1a19;
+    --surface-2:      #232322;
+    --text-primary:   #ffffff;
+    --text-secondary: #c3c2b7;
+    --line:           #3a3a38;
+    --connector:      #6f6e69;
+    --seg:            #3987e5;
+    --depth:          #d95926;
+    --seg-tint:       #20293a;
+    --depth-tint:     #33241d;
+  }
+
+  html, body { margin: 0; }
+  .viz-root {
+    background: var(--surface-1);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--text-primary);
+    width: 960px;
+    margin: 0 auto;
+  }
+  .canvas { position: relative; width: 960px; height: 1290px; }
+  svg.wires { position: absolute; inset: 0; z-index: 0; }
+  svg.wires path, svg.wires line {
+    stroke: var(--connector); stroke-width: 2; fill: none;
+  }
+
+  .box {
+    position: absolute; z-index: 1; box-sizing: border-box;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 16px;
+  }
+  .box.seg   { border-left: 4px solid var(--seg); }
+  .box.depth { border-left: 4px solid var(--depth); }
+
+  .box h2 {
+    margin: 0 0 4px; font-size: 14px; font-weight: 650;
+    letter-spacing: .01em; color: var(--text-primary);
+  }
+  .box p  { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--text-secondary); }
+  .box ul { margin: 4px 0 0; padding-left: 18px; font-size: 12.5px;
+            line-height: 1.5; color: var(--text-secondary); }
+  .box li { margin: 2px 0; }
+  .box b, .box strong { color: var(--text-primary); font-weight: 600; }
+
+  .stepnum {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 18px; height: 18px; margin-right: 7px; border-radius: 50%;
+    background: var(--text-primary); color: var(--surface-2);
+    font-size: 11px; font-weight: 700; vertical-align: -3px;
+  }
+
+  .chip {
+    display: inline-block; margin: 6px 6px 0 0; padding: 2px 9px;
+    border-radius: 999px; font-size: 11.5px; font-weight: 600;
+    border: 1px solid var(--line); color: var(--text-primary);
+  }
+  .chip.segc   { background: var(--seg-tint);   border-color: var(--seg); }
+  .chip.depthc { background: var(--depth-tint); border-color: var(--depth); }
+
+  .title { position: absolute; left: 0; right: 0; top: 18px; text-align: center; z-index: 1; }
+  .title h1 { margin: 0; font-size: 20px; font-weight: 700; }
+  .title p  { margin: 3px 0 0; font-size: 13px; color: var(--text-secondary); }
+
+  .speech {
+    position: absolute; z-index: 1; text-align: center;
+    font-size: 14px; color: var(--text-primary);
+  }
+  .speech em { font-style: normal; font-weight: 600; }
+
+  .legend { position: absolute; z-index: 1; font-size: 12px; color: var(--text-secondary); }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px;
+            margin: 0 5px 0 14px; vertical-align: -1px; }
+</style>
+</head>
+<body class="viz-root">
+<script>
+  // #light / #dark force a mode (used for PNG export; OS setting otherwise).
+  const m = location.hash.slice(1);
+  if (m === "light" || m === "dark") document.documentElement.dataset.theme = m;
+</script>
+<div class="canvas">
+
+  <div class="title">
+    <h1>OpenPath: camera frame &rarr; spoken guidance</h1>
+    <p>What happens after segmentation, every ~2&#8202;seconds</p>
+  </div>
+
+  <!-- connectors -->
+  <svg class="wires" width="960" height="1290" aria-hidden="true">
+    <defs>
+      <marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0,0 L8,4 L0,8 z" fill="var(--connector)" stroke="none"/>
+      </marker>
+    </defs>
+    <!-- frame -> segmentation / depth (split) -->
+    <path d="M480,144 L480,160 L250,160 L250,186" marker-end="url(#arr)"/>
+    <path d="M480,144 L480,160 L710,160 L710,186" marker-end="url(#arr)"/>
+    <!-- segmentation -> corridor -->
+    <line x1="250" y1="300" x2="250" y2="332" marker-end="url(#arr)"/>
+    <!-- corridor -> merge ; depth -> merge (long drop) -->
+    <line x1="250" y1="534" x2="250" y2="552" marker-end="url(#arr)"/>
+    <line x1="710" y1="300" x2="710" y2="552" marker-end="url(#arr)"/>
+    <!-- merge -> sentence -->
+    <line x1="480" y1="726" x2="480" y2="762" marker-end="url(#arr)"/>
+    <!-- sentence -> gate -->
+    <line x1="480" y1="964" x2="480" y2="1038" marker-end="url(#arr)"/>
+    <!-- gate -> speech -->
+    <line x1="480" y1="1158" x2="480" y2="1196" marker-end="url(#arr)"/>
+  </svg>
+
+  <!-- frame -->
+  <div class="box" style="left:330px; top:90px; width:300px;">
+    <h2 style="text-align:center;">&#128247; Camera frame</h2>
+    <p style="text-align:center;">phone camera or Meta glasses stream</p>
+  </div>
+
+  <!-- segmentation -->
+  <div class="box seg" style="left:90px; top:186px; width:320px; height:114px;">
+    <h2><span class="stepnum">1</span>Segmentation</h2>
+    <p>A model labels every pixel:</p>
+    <span class="chip segc">sidewalk</span><span class="chip segc">road</span>
+    <span class="chip segc">curb up</span><span class="chip segc">curb down</span>
+  </div>
+
+  <!-- depth -->
+  <div class="box depth" style="left:550px; top:186px; width:320px; height:114px;">
+    <h2><span class="stepnum">2</span>Depth map</h2>
+    <p>Distance for every pixel.</p>
+    <p style="margin-top:4px;"><b>LiDAR</b> if the phone has it, else the
+       <b>neural depth model</b>; can be absent (then distances are rough guesses).</p>
+  </div>
+
+  <!-- corridor -->
+  <div class="box seg" style="left:90px; top:332px; width:320px; height:200px;">
+    <h2><span class="stepnum">3</span>Find the corridor</h2>
+    <p>Grid over the <b>sidewalk</b> pixels; score each column for
+       <b>continuous</b> walkable space &mdash; unbroken corridors beat
+       scattered patches. Best column &rarr; direction, solidity &rarr; intensity.</p>
+    <span class="chip">direction: left &middot; center &middot; right</span>
+    <span class="chip">strong = clear</span>
+    <span class="chip">weak = partly blocked</span>
+    <span class="chip">none = no gap</span>
+  </div>
+
+  <!-- merge -->
+  <div class="box" style="left:90px; top:552px; width:780px; height:174px;">
+    <h2><span class="stepnum">4</span>Measure &amp; double-check
+        <span class="swatch" style="background:var(--seg)"></span><span style="font-weight:400; font-size:12px; color:var(--text-secondary)">corridor</span>
+        <span class="swatch" style="background:var(--depth)"></span><span style="font-weight:400; font-size:12px; color:var(--text-secondary)">depth</span>
+    </h2>
+    <ul>
+      <li><b>Measure:</b> distance to any curb or obstacle in the dead-ahead wedge =
+          robust median of the nearest depth pixels &rarr; feet.
+          No depth source? Fall back to a rough guess from how low it sits in the frame.</li>
+      <li><b>Ground check:</b> per row, visible ground depth is the reference; any pixel
+          clearly <b>closer than the ground it stands on</b> is a solid object
+          (bench, bollard, scooter) &mdash; even if segmentation missed it.</li>
+      <li><b>Veto:</b> such an object in the center corridor overrides
+          &ldquo;path is clear.&rdquo;</li>
+    </ul>
+  </div>
+
+  <!-- sentence -->
+  <div class="box" style="left:90px; top:762px; width:780px; height:200px;">
+    <h2><span class="stepnum">5</span>Build one sentence &mdash; most dangerous thing first</h2>
+    <ul>
+      <li><b>Curb in your path?</b> Always spoken first &mdash;
+          <i>&ldquo;Curb up 6 feet ahead, step up cautiously.&rdquo;</i></li>
+      <li><b>Else direction &times; intensity:</b>
+        <ul style="margin-top:2px;">
+          <li>strong &rarr; <i>&ldquo;Path is clear, continue straight.&rdquo;</i> /
+              <i>&ldquo;Sidewalk continues to your left, turn left.&rdquo;</i>
+              (vetoed &rarr; <i>&ldquo;Object ahead, about 8 feet, path otherwise clear.&rdquo;</i>)</li>
+          <li>weak &rarr; <i>&ldquo;Obstacle ahead, about 5 feet, move slightly to your right.&rdquo;</i></li>
+          <li>none &rarr; <i>&ldquo;You appear to be on the road&rdquo;</i> /
+              <i>&ldquo;Path unclear, proceed slowly.&rdquo;</i></li>
+        </ul></li>
+      <li><b>Distances rounded for speech:</b> exact when close, coarser when far,
+          dropped beyond 60&#8202;ft.</li>
+    </ul>
+  </div>
+
+  <!-- gate -->
+  <div class="box" style="left:280px; top:1038px; width:400px; height:120px;">
+    <h2><span class="stepnum">6</span>Speak only on change</h2>
+    <p>Announce only when the <b>situation type</b>, the <b>direction</b>, or an
+       obstacle&rsquo;s <b>distance bucket</b> changes. Same situation = silence,
+       so beacon audio and crossing warnings keep the channel.</p>
+  </div>
+
+  <!-- speech out -->
+  <div class="speech" style="left:0; right:0; top:1210px;">
+    &#128266; <em>&ldquo;Obstacle ahead, about 5 feet, move slightly to your right.&rdquo;</em>
+  </div>
+
+  <div class="legend" style="left:90px; top:1256px;">
+    Branches:<span class="swatch" style="background:var(--seg)"></span>segmentation (what things are)
+    <span class="swatch" style="background:var(--depth)"></span>depth (how far things are)
+  </div>
+
+</div>
+</body>
+</html>
