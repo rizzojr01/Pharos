@@ -178,6 +178,19 @@ export async function tickHaptic(): Promise<void> {
 }
 
 /**
+ * "You're pointed at the beacon" confirmation: a single light click, fired
+ * on entering the aligned cone and repeated slowly while the facing holds
+ * (see Navigate's maintainAlignedHaptic). Deliberately the gentlest signal
+ * in the vocabulary — it fires often, and it confirms rather than alerts —
+ * so it must never be confusable with the obstacle ramp (escalating
+ * single impacts) or the crossing double-heavy.
+ */
+export async function alignedHaptic(): Promise<void> {
+  try { await Haptics.impact({ style: ImpactStyle.Light }); } catch { /* web fallback below */ }
+  fallbackVibrate(30);
+}
+
+/**
  * Proximity ramp for the obstacle channel (the "sound + haptics" guidance
  * variant): impact strength scales with the obstacle's distance bucket
  * (0 = closest, see pathScout.distBucket). Single impacts, so the pattern
