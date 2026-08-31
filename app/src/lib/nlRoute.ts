@@ -24,8 +24,9 @@ import {
 import { geocode, type GeocodeResult } from "./routing.ts";
 
 /** Overridable for the offline tools / tests (same pattern as
- *  OSRM_FOOT_URL in routing.ts; in the shipped bundle the default holds). */
-const NL_PROXY_URL =
+ *  OSRM_FOOT_URL in routing.ts; in the shipped bundle the default holds).
+ *  Exported for routeLog.ts, which posts to the same proxy. */
+export const NL_PROXY_URL =
   (typeof process !== "undefined" && process.env?.PHAROS_NL_URL) ||
   "https://pharos-nl.fly.dev";
 

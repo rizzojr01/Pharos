@@ -123,6 +123,7 @@
   } from "./lib/headTracking";
   import { NearbyWatcher } from "./lib/nearby";
   import type { PluginListenerHandle } from "@capacitor/core";
+  import { logTrip } from "./lib/routeLog";
   import { saveCurrentTrip, type Trip } from "./lib/storage";
   import RouteMap from "./RouteMap.svelte";
 
@@ -132,6 +133,30 @@
   }
 
   let { trip = $bindable(), onExit }: Props = $props();
+
+  // The route map stays hidden after planning until explicitly requested:
+  // the primary interface is audio, and auto-showing a map pushes the
+  // status grid and controls below the fold for VoiceOver users.
+  let showMap = $state(false);
+
+  // "Log route": uploads the generated trip (route coords, beacons, NL
+  // input) to the pharos-nl proxy for offline mapping-accuracy evaluation.
+  let logBusy = $state(false);
+  let logStatus = $state<string | null>(null);
+
+  async function onLogRoute() {
+    if (!trip || logBusy) return;
+    logBusy = true;
+    logStatus = null;
+    try {
+      const id = await logTrip(trip);
+      logStatus = `Route logged (${id}).`;
+    } catch (e) {
+      logStatus = `Log failed: ${(e as Error).message}`;
+    } finally {
+      logBusy = false;
+    }
+  }
 
   // Adaptive arrival radius. NYC urban-canyon GPS routinely reports ±15-25 m
   // accuracy, which is 50-80 ft -- *bigger* than any reasonable fixed
@@ -2672,17 +2697,31 @@
       {trip.startLabel ?? "Start"} <span aria-hidden="true">→</span> {trip.endLabel ?? "End"}
     </p>
 
-    <RouteMap
-      routeCoords={trip.route.coords}
-      beacons={trip.tune.result.beacons}
-      beaconKinds={trip.beaconKinds ?? []}
-      nextBeaconIdx={beaconIdx}
-      userPos={userMapPos ?? position?.position ?? null}
-      accuracyM={position?.accuracyM ?? null}
-      arrivalRadiusFt={arrivalRadiusFt}
-      crossings={trip.crossings ?? []}
-      surface={trip.surface ?? []}
-    />
+    <div class="row">
+      <button type="button" onclick={() => (showMap = !showMap)}
+              aria-pressed={showMap}>
+        {showMap ? "Hide map" : "Show map"}
+      </button>
+      <button type="button" onclick={() => void onLogRoute()} disabled={logBusy}>
+        {logBusy ? "Logging..." : "Log route"}
+      </button>
+    </div>
+    {#if logStatus}
+      <p class="muted small" aria-live="polite">{logStatus}</p>
+    {/if}
+    {#if showMap}
+      <RouteMap
+        routeCoords={trip.route.coords}
+        beacons={trip.tune.result.beacons}
+        beaconKinds={trip.beaconKinds ?? []}
+        nextBeaconIdx={beaconIdx}
+        userPos={userMapPos ?? position?.position ?? null}
+        accuracyM={position?.accuracyM ?? null}
+        arrivalRadiusFt={arrivalRadiusFt}
+        crossings={trip.crossings ?? []}
+        surface={trip.surface ?? []}
+      />
+    {/if}
 
     {#if !running && !arrived}
       {#if error}
@@ -2881,6 +2920,9 @@
   h1 { font-size: 1.5rem; font-weight: 700; margin: 0.25rem 0 0; }
   .route { font-size: 1.05rem; margin: 0; color: var(--text-muted); }
   .muted { color: var(--text-muted); }
+  .small { font-size: 0.9rem; }
+  .row { display: flex; gap: 0.5rem; }
+  .row button { flex: 1; }
   .scout-note { font-size: 0.9rem; margin: 0.25rem 0 0; }
   .scout-preview {
     display: flex;

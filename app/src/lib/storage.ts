@@ -28,6 +28,13 @@ export interface Trip {
   waypoints?: LonLat[];
   /** True when the trip was planned as a loop (end == start). */
   roundtrip?: boolean;
+  /** The natural-language utterance this plan came from, kept so "Log
+   *  route" can pair the generated route with the words that produced it
+   *  for offline mapping-accuracy evaluation. Absent on manual plans. */
+  nlUtterance?: string;
+  /** Name of the pregenerated route (gh-pages comparison segment) this
+   *  trip was planned from. Absent on normally planned trips. */
+  presetName?: string;
   driftBudgetFt: number;
   route: RouteResult;
   tune: TuneResult;

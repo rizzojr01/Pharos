@@ -72,6 +72,59 @@
   let error = $state<string | null>(null);
   let summary = $state<string | null>(null);
 
+  // Pregenerated test routes: the exact ruleset-conformant segments
+  // published on the gh-pages comparison page (Sheldon Central Park V2 +
+  // Russ/Robbie Prospect Park), bundled at build time by
+  // tools/gen_app_presets.mts so testers walk the same geometry the page
+  // shows. Planning one skips the routing backend entirely.
+  interface PresetRoute {
+    name: string;
+    expert: string;
+    park: string;
+    coords: LonLat[];
+    smoothCoords: LonLat[] | null;
+  }
+  let presets = $state<PresetRoute[] | null>(null);
+  let presetSel = $state("");
+
+  $effect(() => {
+    void fetch("presets/routes.json")
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((j: { routes: PresetRoute[] }) => (presets = j.routes))
+      .catch(() => (presets = []));
+  });
+
+  const presetGroups = $derived.by(() => {
+    const groups = new Map<string, PresetRoute[]>();
+    for (const p of presets ?? []) {
+      const key = `${p.park} (${p.expert})`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(p);
+    }
+    return [...groups.entries()];
+  });
+
+  async function planPreset() {
+    const p = presets?.find((r) => r.name === presetSel);
+    if (!p) {
+      error = "Pick a pregenerated route first.";
+      return;
+    }
+    // The Tuning tab's Smoothest preference applies only when the segment
+    // actually has a distinct published smoothest polyline.
+    const useSmooth = routePref === "smoothest" && p.smoothCoords != null;
+    const coords = useSmooth ? p.smoothCoords! : p.coords;
+    await planWith(
+      { pos: coords[0], label: `${p.name} — start` },
+      { pos: coords[coords.length - 1], label: `${p.name} — end` },
+      {
+        profile: useSmooth ? "pedestrian-smooth" : "pedestrian",
+        presetName: p.name,
+        presetCoords: coords,
+      },
+    );
+  }
+
   // Natural-language mode: utterance -> LLM intent (via the pharos-nl
   // proxy) -> geocoded plan awaiting spoken confirmation.
   let nlText = $state("");
@@ -205,6 +258,13 @@
     profile: "pedestrian" | "pedestrian-smooth";
     vias?: LonLat[];
     roundtrip?: boolean;
+    /** NL utterance that produced this plan; stored on the trip so "Log
+     *  route" can pair the generated route with its input. */
+    nlUtterance?: string;
+    /** Pregenerated route: exact polyline to use instead of calling the
+     *  routing backend (gh-pages comparison segments, for testers). */
+    presetName?: string;
+    presetCoords?: LonLat[];
   }
 
   async function planWith(
@@ -218,7 +278,17 @@
     announce("Planning route.", { interrupt: true });
     const vias = extras.vias ?? [];
     try {
-      const route = await fetchRoute(s.pos, e.pos, extras.profile, vias);
+      // Preset trips carry their exact published polyline — testers must
+      // walk the same geometry the gh-pages comparison shows, so the
+      // routing backend is skipped entirely.
+      const route = extras.presetCoords
+        ? {
+            coords: extras.presetCoords,
+            backend: "preset",
+            distanceFt: polylineLengthFt(extras.presetCoords),
+            durationSec: null,
+          }
+        : await fetchRoute(s.pos, e.pos, extras.profile, vias);
       // OSM Overpass queries run in parallel and are best-effort: crossings,
       // surfaces, and walkway forks never block routing (failure -> []).
       const [forks, crossings, surface] = await Promise.all([
@@ -261,6 +331,8 @@
         endLabel: e.label,
         ...(vias.length ? { waypoints: vias } : {}),
         ...(extras.roundtrip ? { roundtrip: true } : {}),
+        ...(extras.nlUtterance ? { nlUtterance: extras.nlUtterance } : {}),
+        ...(extras.presetName ? { presetName: extras.presetName } : {}),
         driftBudgetFt: driftFt,
         route,
         tune,
@@ -361,6 +433,7 @@
       profile,
       vias: p.vias,
       roundtrip: p.roundtrip,
+      nlUtterance: nlText.trim(),
     });
   }
 
@@ -489,6 +562,37 @@
         <button type="button" onclick={cancelNlPlan}>Cancel</button>
       </div>
     {/if}
+  </fieldset>
+
+  <fieldset>
+    <legend>Pregenerated test routes</legend>
+    <label for="preset-sel">Expert comparison route</label>
+    <select id="preset-sel" bind:value={presetSel}
+            aria-describedby="preset-help"
+            disabled={presets == null || presets.length === 0}>
+      <option value="" disabled>
+        {presets == null
+          ? "Loading routes..."
+          : presets.length === 0
+            ? "Routes unavailable"
+            : "Choose a route"}
+      </option>
+      {#each presetGroups as [group, routes] (group)}
+        <optgroup label={group}>
+          {#each routes as p (p.name)}
+            <option value={p.name}>{p.name}</option>
+          {/each}
+        </optgroup>
+      {/each}
+    </select>
+    <p id="preset-help" class="muted small">
+      The exact routes from the beacon comparison page (Central Park and
+      Prospect Park). Uses the published path as-is; beacons follow your
+      drift setting below.
+    </p>
+    <button type="button" onclick={planPreset} disabled={busy || !presetSel}>
+      {busy ? "Planning..." : "Plan pregenerated route"}
+    </button>
   </fieldset>
 
   <fieldset>
@@ -676,7 +780,7 @@
   }
   label, .label { font-weight: 500; }
 
-  input[type="search"], input[type="text"] {
+  input[type="search"], input[type="text"], select {
     -webkit-appearance: none;
     appearance: none;
     padding: 0.65rem 0.75rem;

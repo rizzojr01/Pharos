@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxsc="https://microsoft.com/Soundscape" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd" version="1.1" creator="Pharos gen_presented_gpx.py">
+  <metadata>
+    <name>sheldon__Test_Route_05__p01-p04</name>
+    <desc>Sheldon — central_park — as presented on the Pharos beacon comparison page</desc>
+    <time>2026-08-31T20:27:21Z</time>
+  </metadata>
+  <rte>
+    <name>sheldon__Test_Route_05__p01-p04</name>
+    <rtept lat="40.775241" lon="-73.965148">
+      <name>Waypoint</name>
+    </rtept>
+    <rtept lat="40.775330" lon="-73.965862">
+      <name>Waypoint</name>
+    </rtept>
+    <rtept lat="40.775379" lon="-73.966511">
+      <name>Waypoint</name>
+    </rtept>
+    <rtept lat="40.775554" lon="-73.967203">
+      <name>Waypoint</name>
+    </rtept>
+  </rte>
+</gpx>
