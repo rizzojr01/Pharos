@@ -212,6 +212,10 @@ describe("parsePlaceContext", () => {
       type: "way", id: 2, tags: { leisure: "park", name: "Strawberry Fields" },
       bounds: { minlat: 40.775, minlon: -73.976, maxlat: 40.777, maxlon: -73.974 },
     },
+    { // bigger than Central Park but the user is not inside it: ignored
+      type: "relation", id: 7, tags: { leisure: "park", name: "Riverside Park" },
+      bounds: { minlat: 40.77, minlon: -73.995, maxlat: 40.83, maxlon: -73.98 },
+    },
     { type: "node", id: 3, lat: 40.7735, lon: -73.9709, tags: { tourism: "attraction", name: "Bethesda Fountain" } },
     { type: "way", id: 4, center: { lat: 40.7756, lon: -73.9718 }, tags: { man_made: "bridge", name: "Bow Bridge" } },
     { type: "way", id: 5, center: { lat: 40.7757, lon: -73.9719 }, tags: { bridge: "yes", name: "Bow Bridge" } },
@@ -219,9 +223,15 @@ describe("parsePlaceContext", () => {
   ];
   const ctx = parsePlaceContext(elements as unknown as Parameters<typeof parsePlaceContext>[0], [-73.971, 40.774]);
 
-  it("picks the largest enclosing park and its bounds", () => {
+  it("picks the largest park that contains the user, ignoring others", () => {
     expect(ctx.parkName).toBe("Central Park");
     expect(ctx.parkBounds?.south).toBeCloseTo(40.764, 3);
+  });
+  it("uses no area queries (self-hosted Overpass has areas disabled)", async () => {
+    const { placeContextQuery } = await import("../src/lib/nlRoute");
+    const q = placeContextQuery(START);
+    expect(q).not.toMatch(/is_in|area\./);
+    expect(q).toMatch(/out bb tags/);
   });
   it("dedupes places by name and sorts nearest first", () => {
     expect(ctx.places.map((p) => p.name)).toEqual(["Bethesda Fountain", "Bow Bridge"]);

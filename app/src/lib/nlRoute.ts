@@ -279,21 +279,37 @@ interface OverpassContextElement {
   tags?: Record<string, string>;
 }
 
-/** OverpassQL for fetchPlaceContext. Exported for the tooling mirror. */
-export function placeContextQuery(near: LonLat, radiusM = CONTEXT_RADIUS_M): string {
+/** Parks can be wide; the perimeter of a big park is up to ~700 m from a
+ *  walker standing in its middle, so the park search radius is larger
+ *  than the nearby-places radius. */
+const PARK_RADIUS_M = 1500;
+
+/** OverpassQL for fetchPlaceContext. Exported for the tooling mirror.
+ *
+ *  Deliberately NO `is_in` / area queries: the self-hosted instance runs
+ *  with OVERPASS_USE_AREAS=false (overpass/fly.toml), where area lookups
+ *  are unsupported and timed out (HTTP 504 in the field). Instead, fetch
+ *  the bounding boxes of named parks around the user and pick the one
+ *  that contains them client-side (parsePlaceContext). */
+export function placeContextQuery(
+  near: LonLat,
+  radiusM = CONTEXT_RADIUS_M,
+  parkRadiusM = PARK_RADIUS_M,
+): string {
   const [lon, lat] = near;
   const ll = `${lat},${lon}`;
   const around = `(around:${radiusM},${ll})`;
+  const parkAround = `(around:${parkRadiusM},${ll})`;
   return (
     `[out:json][timeout:8];\n` +
-    `is_in(${ll})->.here;\n` +
     `(\n` +
-    `  area.here["leisure"="park"]["name"];\n` +
-    `  area.here["leisure"="nature_reserve"]["name"];\n` +
-    `  area.here["boundary"="national_park"]["name"];\n` +
+    `  way${parkAround}["leisure"="park"]["name"];\n` +
+    `  relation${parkAround}["leisure"="park"]["name"];\n` +
+    `  way${parkAround}["leisure"="nature_reserve"]["name"];\n` +
+    `  relation${parkAround}["leisure"="nature_reserve"]["name"];\n` +
+    `  relation${parkAround}["boundary"="national_park"]["name"];\n` +
     `)->.parks;\n` +
-    `( way(pivot.parks); rel(pivot.parks); )->.parkobjs;\n` +
-    `.parkobjs out bb tags;\n` +
+    `.parks out bb tags;\n` +
     `(\n` +
     `  node${around}["name"]["tourism"];\n` +
     `  node${around}["name"]["historic"];\n` +
@@ -323,8 +339,9 @@ function elementPos(el: OverpassContextElement): LonLat | null {
 }
 
 /** Turn raw Overpass elements into a PlaceContext. Pure, so it is unit
- *  testable without the network. Picks the LARGEST enclosing park (the
- *  park-level scope, not a sub-park), and dedupes places by name. */
+ *  testable without the network. Picks the LARGEST park whose bounding box
+ *  contains the user (the park-level scope, not a sub-park; a nearby park
+ *  the user is NOT in is ignored), and dedupes places by name. */
 export function parsePlaceContext(
   elements: readonly OverpassContextElement[],
   near: LonLat,
@@ -344,6 +361,10 @@ export function parsePlaceContext(
         el.tags?.boundary === "national_park");
     if (isPark && el.bounds) {
       const b = el.bounds;
+      const contains =
+        near[1] >= b.minlat && near[1] <= b.maxlat &&
+        near[0] >= b.minlon && near[0] <= b.maxlon;
+      if (!contains) continue;
       const area = (b.maxlat - b.minlat) * (b.maxlon - b.minlon);
       if (area > parkArea) {
         parkArea = area;
