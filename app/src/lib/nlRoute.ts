@@ -935,12 +935,30 @@ export function matchContextPlace(
  *  bias, because planning a Central Park walk from a house upstate is
  *  legitimate. Vias and the destination keep the walkable-from-start
  *  cap, which is what catches wrong-city geocodes. */
-async function resolvePlace(
+interface ResolvedPlace {
+  hit: GeocodeResult | null;
+  /** When nothing usable was within the cap but the geocoder did know the
+   *  name: the nearest rejected candidate, so the error can say "X is 40
+   *  miles from you" instead of "I couldn't find X". */
+  tooFar: { label: string; distanceFt: number } | null;
+}
+
+async function resolvePlaceDetailed(
   query: string,
   near: LonLat | null,
   opts: { polygon?: boolean; maxDistanceFt?: number } = {},
-): Promise<GeocodeResult | null> {
+): Promise<ResolvedPlace> {
   const cap = opts.maxDistanceFt ?? MAX_PLACE_DISTANCE_FT;
+  let tooFar: ResolvedPlace["tooFar"] = null;
+  const noteRejected = (hits: readonly GeocodeResult[]) => {
+    if (!near) return;
+    const nearest = pickNearest(hits, near, Infinity);
+    if (!nearest) return;
+    const d = haversineFt(near, nearest.position);
+    if (!tooFar || d < tooFar.distanceFt) {
+      tooFar = { label: shortLabel(nearest.display), distanceFt: d };
+    }
+  };
   for (const q of queryLadder(query)) {
     const hits = await geocodeSpaced(q, {
       near: near ?? undefined,
@@ -948,7 +966,8 @@ async function resolvePlace(
       limit: 5,
     });
     const best = pickNearest(hits, near, near ? cap : Infinity);
-    if (best) return best;
+    if (best) return { hit: best, tooFar: null };
+    noteRejected(hits);
   }
   // Last rung: hard-bounded search of the bare name. A locally-mapped
   // name can be buried under same-named places elsewhere in the world
@@ -961,9 +980,27 @@ async function resolvePlace(
       polygon: opts.polygon,
       limit: 5,
     });
-    return pickNearest(hits, near, cap);
+    const best = pickNearest(hits, near, cap);
+    if (best) return { hit: best, tooFar: null };
   }
-  return null;
+  return { hit: null, tooFar };
+}
+
+async function resolvePlace(
+  query: string,
+  near: LonLat | null,
+  opts: { polygon?: boolean; maxDistanceFt?: number } = {},
+): Promise<GeocodeResult | null> {
+  return (await resolvePlaceDetailed(query, near, opts)).hit;
+}
+
+/** Spoken failure for a place that exists but is not walkable from the
+ *  start: says how far, and how to phrase a walk that starts there. */
+export function tooFarMessage(label: string, distanceFt: number): string {
+  return (
+    `${label} is about ${milesPhrase(distanceFt)} from you, too far to walk from here. ` +
+    `To plan a walk there, say where to start, for example "from Columbus Circle around ${label}".`
+  );
 }
 
 /** Spoken distance for warnings. */
@@ -1095,10 +1132,16 @@ export async function resolveNlRequest(
     // Context matches are points; a loop needs the feature's polygon, so
     // for a single roundtrip via always ask Nominatim (it brings geometry).
     const wantPolygon = intent.roundtrip && intent.via_queries.length === 1;
-    const hit =
-      ctxHit && !wantPolygon
-        ? { position: ctxHit.pos, display: ctxHit.name }
-        : await resolvePlace(q, start.pos, { polygon: true });
+    let hit: GeocodeResult | null;
+    if (ctxHit && !wantPolygon) {
+      hit = { position: ctxHit.pos, display: ctxHit.name };
+    } else {
+      const r = await resolvePlaceDetailed(q, start.pos, { polygon: true });
+      hit = r.hit;
+      if (!hit && r.tooFar) {
+        throw new NlRouteError("via", tooFarMessage(r.tooFar.label, r.tooFar.distanceFt));
+      }
+    }
     if (!hit) {
       throw new NlRouteError(
         "via",
@@ -1140,9 +1183,16 @@ export async function resolveNlRequest(
     end = { pos: start.pos, label: start.label };
   } else {
     const ctxHit = context ? matchContextPlace(intent.end_query, context.places) : null;
-    const hit = ctxHit
-      ? { position: ctxHit.pos, display: ctxHit.name }
-      : await resolvePlace(intent.end_query, start.pos);
+    let hit: GeocodeResult | null;
+    if (ctxHit) {
+      hit = { position: ctxHit.pos, display: ctxHit.name };
+    } else {
+      const r = await resolvePlaceDetailed(intent.end_query, start.pos);
+      hit = r.hit;
+      if (!hit && r.tooFar) {
+        throw new NlRouteError("end", tooFarMessage(r.tooFar.label, r.tooFar.distanceFt));
+      }
+    }
     if (!hit) {
       throw new NlRouteError(
         "end",

@@ -231,6 +231,14 @@ function send(res, status, headers, body) {
 
 export function createProxyServer(llm = client) {
   return createServer(async (req, res) => {
+    // One access-log line per request (method, path, status, ms). Fly
+    // captures stdout, so `fly logs -a pharos-nl` shows what the app asked
+    // for and how it fared -- the machine lifecycle lines alone cannot
+    // tell a served request from one that never arrived.
+    const t0 = Date.now();
+    res.on("finish", () => {
+      console.log(`${req.method} ${req.url} ${res.statusCode} ${Date.now() - t0}ms`);
+    });
     const cors = corsHeaders(req);
     if (req.method === "GET" && req.url === "/healthz") {
       res.writeHead(200, { "Content-Type": "text/plain", ...cors });

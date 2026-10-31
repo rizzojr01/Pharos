@@ -288,3 +288,12 @@ describe("withTimeout", () => {
     expect(await withTimeout(Promise.reject(new Error("x")), 20, -2)).toBe(-2);
   });
 });
+
+describe("tooFarMessage", () => {
+  it("states the distance and how to phrase a walk that starts there", async () => {
+    const { tooFarMessage } = await import("../src/lib/nlRoute");
+    const m = tooFarMessage("Central Park", 40 * 5280);
+    expect(m).toMatch(/Central Park is about 40\.0 miles from you/);
+    expect(m).toMatch(/from Columbus Circle around Central Park/);
+  });
+});
