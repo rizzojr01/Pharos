@@ -9,6 +9,8 @@
   import {
     AudioEngine,
     debugAudioRoute,
+    isBandSound,
+    type AlignStyle,
     type AudioMode,
     type BeaconSound,
     type PanMode,
@@ -21,6 +23,7 @@
   } from "./lib/sensors";
   import {
     acquireWakeLock,
+    alignedHaptic,
     announce,
     arrivalHaptic,
     crossingHaptic,
@@ -120,6 +123,7 @@
   } from "./lib/headTracking";
   import { NearbyWatcher } from "./lib/nearby";
   import type { PluginListenerHandle } from "@capacitor/core";
+  import { logTrip } from "./lib/routeLog";
   import { saveCurrentTrip, type Trip } from "./lib/storage";
   import RouteMap from "./RouteMap.svelte";
 
@@ -129,6 +133,30 @@
   }
 
   let { trip = $bindable(), onExit }: Props = $props();
+
+  // The route map stays hidden after planning until explicitly requested:
+  // the primary interface is audio, and auto-showing a map pushes the
+  // status grid and controls below the fold for VoiceOver users.
+  let showMap = $state(false);
+
+  // "Log route": uploads the generated trip (route coords, beacons, NL
+  // input) to the pharos-nl proxy for offline mapping-accuracy evaluation.
+  let logBusy = $state(false);
+  let logStatus = $state<string | null>(null);
+
+  async function onLogRoute() {
+    if (!trip || logBusy) return;
+    logBusy = true;
+    logStatus = null;
+    try {
+      const id = await logTrip(trip);
+      logStatus = `Route logged (${id}).`;
+    } catch (e) {
+      logStatus = `Log failed: ${(e as Error).message}`;
+    } finally {
+      logBusy = false;
+    }
+  }
 
   // Adaptive arrival radius. NYC urban-canyon GPS routinely reports ±15-25 m
   // accuracy, which is 50-80 ft -- *bigger* than any reasonable fixed
@@ -240,6 +268,59 @@
   // decoupled from alignment (alignment is carried by pitch). Slower is
   // calmer / easier to listen to; matches AudioEngine's DEFAULT_PULSE_HZ.
   let pulseHz = $state(1.5);
+  // Alignment style: "normal" (loud/high pitched when facing the beacon)
+  // or "inverted" (calm on-path; pitch, volume, and pulse rate all climb
+  // as the facing drifts off). Persisted -- it's a lasting listenability
+  // preference, like obstacleGuidance below.
+  let alignStyle = $state<AlignStyle>(
+    localStorage.getItem("pharos.alignStyle") === "inverted"
+      ? "inverted"
+      : "normal",
+  );
+  // On-path vibration: a light haptic click when the user's facing enters
+  // the aligned cone toward the next beacon, repeated slowly while it
+  // holds. "on" plays it alongside the beacon audio; "only" additionally
+  // mutes the beacon loop (chimes and obstacle audio stay), making the
+  // haptic the sole alignment channel. Persisted like alignStyle.
+  type AlignedCueMode = "off" | "on" | "only";
+  let alignedCue = $state<AlignedCueMode>(
+    ((): AlignedCueMode => {
+      const saved = localStorage.getItem("pharos.alignedCue");
+      return saved === "off" || saved === "only" ? saved : "on";
+    })(),
+  );
+  // Aligned-cone hysteresis: click on crossing INTO 15 deg, don't re-arm
+  // until the facing swings back OUT past 25 deg -- compass jitter at the
+  // boundary must not machine-gun the haptic. While the cone holds, a slow
+  // repeat reassures "still on path" (essential in "only" mode, where a
+  // single click followed by silence is ambiguous).
+  const ALIGN_HAPTIC_ENTER_DEG = 15;
+  const ALIGN_HAPTIC_EXIT_DEG = 25;
+  const ALIGN_HAPTIC_REPEAT_MS = 2000;
+  let alignedInCone = false;
+  let lastAlignedHapticAt = 0;
+
+  /** Runs on every pose tick (~30 Hz). Heading-trust gated: a dimmed /
+   *  hold-last heading must not click "you're on path" off stale data. */
+  function maintainAlignedHaptic(diffDeg: number): void {
+    if (alignedCue === "off" || headingConfidence < 1) {
+      alignedInCone = false;
+      return;
+    }
+    const abs = Math.abs(diffDeg);
+    if (!alignedInCone) {
+      if (abs <= ALIGN_HAPTIC_ENTER_DEG) {
+        alignedInCone = true;
+        lastAlignedHapticAt = Date.now();
+        void alignedHaptic();
+      }
+    } else if (abs >= ALIGN_HAPTIC_EXIT_DEG) {
+      alignedInCone = false;
+    } else if (Date.now() - lastAlignedHapticAt >= ALIGN_HAPTIC_REPEAT_MS) {
+      lastAlignedHapticAt = Date.now();
+      void alignedHaptic();
+    }
+  }
   // App read-aloud (SpeechSynthesis) on/off. Initialized from the persisted
   // preference; toggling it also persists via setSpeechEnabled().
   let speechOn = $state(isSpeechEnabled());
@@ -1599,6 +1680,9 @@
     engine.setHeadingConfidence(headingConfidence);
     engine.setUserPose(effPos, target, headingDeg);
 
+    // On-path vibration: click when the facing enters the aligned cone.
+    maintainAlignedHaptic(diff);
+
     // Everything below this line depends on a NEW position; skip on
     // heading-only updates so the debounced safety logic isn't ticked
     // ~30x per second by the gyro/magnetometer stream.
@@ -1969,8 +2053,10 @@
       await requestOrientationPermission();
 
       // 2. Audio context (also requires user gesture).
-      engine = new AudioEngine({ mode, panMode, beaconSound, pulseHz });
+      engine = new AudioEngine({ mode, panMode, beaconSound, pulseHz, alignStyle });
       await engine.init();
+      if (alignedCue === "only") engine.setBeaconLevel(0);
+      alignedInCone = false;
 
       // 3. Sensors.
       const handle = await startSensors();
@@ -2034,8 +2120,9 @@
         }).then((h) => { headTrackHandle = h; });
       }
 
-      // 5. Audio loop.
+      // 5. Audio loop, announced by Soundscape's Route Start one-shot.
       engine.start();
+      engine.playRouteStart();
 
       // 5. Wake lock.
       await acquireWakeLock();
@@ -2193,8 +2280,45 @@
   function changeBeaconSound(s: BeaconSound): void {
     beaconSound = s;
     engine?.setBeaconSound(s);
-    const label = s === "sonar" ? "Sonar beacon." : s === "tick" ? "Tick beacon." : "Tone beacon.";
-    announce(label, { dedupeMs: 500 });
+    const labels: Record<BeaconSound, string> = {
+      tone: "Tone beacon.",
+      sonar: "Sonar beacon.",
+      tick: "Tick beacon.",
+      classic: "Classic beacon.",
+      mallet: "Mallet beacon.",
+      new: "New beacon.",
+      ping: "Ping beacon.",
+      signal: "Signal beacon.",
+    };
+    announce(labels[s], { dedupeMs: 500 });
+  }
+
+  function changeAlignStyle(s: AlignStyle): void {
+    if (alignStyle === s) return;
+    alignStyle = s;
+    localStorage.setItem("pharos.alignStyle", s);
+    engine?.setAlignStyle(s);
+    announce(
+      s === "inverted"
+        ? "Inverted beacon: calm on path, insistent off path."
+        : "Standard beacon: brightest when facing it.",
+      { dedupeMs: 500 },
+    );
+  }
+
+  function changeAlignedCue(m: AlignedCueMode): void {
+    if (alignedCue === m) return;
+    alignedCue = m;
+    localStorage.setItem("pharos.alignedCue", m);
+    engine?.setBeaconLevel(m === "only" ? 0 : 1);
+    // Re-arm the cone so enabling mid-alignment gives immediate feedback.
+    alignedInCone = false;
+    const labels: Record<AlignedCueMode, string> = {
+      off: "On-path vibration off.",
+      on: "On-path vibration on.",
+      only: "Vibration only: beacon sound muted, chimes stay on.",
+    };
+    announce(labels[m], { dedupeMs: 500 });
   }
 
   // Live-update the engine as the slider moves (oninput). The audible rate
@@ -2573,17 +2697,31 @@
       {trip.startLabel ?? "Start"} <span aria-hidden="true">→</span> {trip.endLabel ?? "End"}
     </p>
 
-    <RouteMap
-      routeCoords={trip.route.coords}
-      beacons={trip.tune.result.beacons}
-      beaconKinds={trip.beaconKinds ?? []}
-      nextBeaconIdx={beaconIdx}
-      userPos={userMapPos ?? position?.position ?? null}
-      accuracyM={position?.accuracyM ?? null}
-      arrivalRadiusFt={arrivalRadiusFt}
-      crossings={trip.crossings ?? []}
-      surface={trip.surface ?? []}
-    />
+    <div class="row">
+      <button type="button" onclick={() => (showMap = !showMap)}
+              aria-pressed={showMap}>
+        {showMap ? "Hide map" : "Show map"}
+      </button>
+      <button type="button" onclick={() => void onLogRoute()} disabled={logBusy}>
+        {logBusy ? "Logging..." : "Log route"}
+      </button>
+    </div>
+    {#if logStatus}
+      <p class="muted small" aria-live="polite">{logStatus}</p>
+    {/if}
+    {#if showMap}
+      <RouteMap
+        routeCoords={trip.route.coords}
+        beacons={trip.tune.result.beacons}
+        beaconKinds={trip.beaconKinds ?? []}
+        nextBeaconIdx={beaconIdx}
+        userPos={userMapPos ?? position?.position ?? null}
+        accuracyM={position?.accuracyM ?? null}
+        arrivalRadiusFt={arrivalRadiusFt}
+        crossings={trip.crossings ?? []}
+        surface={trip.surface ?? []}
+      />
+    {/if}
 
     {#if !running && !arrived}
       {#if error}
@@ -2657,7 +2795,7 @@
             max="4"
             step="0.1"
             value={pulseHz}
-            disabled={mode !== "rhythmic"}
+            disabled={mode !== "rhythmic" || isBandSound(beaconSound)}
             aria-label="Beacon pulse rate, pulses per second"
             aria-valuetext={`${pulseHz.toFixed(1)} per second`}
             oninput={(e) => setPulseRateLive(+e.currentTarget.value)}
@@ -2666,7 +2804,9 @@
           <span class="rate-end" aria-hidden="true">Fast</span>
           <span class="rate-value" aria-hidden="true">{pulseHz.toFixed(1)}/s</span>
         </div>
-        {#if mode !== "rhythmic"}
+        {#if isBandSound(beaconSound)}
+          <p class="rate-hint">This beacon has a built-in rhythm.</p>
+        {:else if mode !== "rhythmic"}
           <p class="rate-hint">Rate applies in Rhythmic mode.</p>
         {/if}
       </fieldset>
@@ -2694,6 +2834,46 @@
         <button type="button" class:selected={beaconSound === "tick"}
                 aria-pressed={beaconSound === "tick"}
                 onclick={() => changeBeaconSound("tick")}>Tick</button>
+        <!-- Soundscape band sets: alignment picked by track (Behind / A /
+             A+ with its perfect-alignment ding), not by pitch bend. -->
+        <button type="button" class:selected={beaconSound === "classic"}
+                aria-pressed={beaconSound === "classic"}
+                onclick={() => changeBeaconSound("classic")}>Classic</button>
+        <button type="button" class:selected={beaconSound === "mallet"}
+                aria-pressed={beaconSound === "mallet"}
+                onclick={() => changeBeaconSound("mallet")}>Mallet</button>
+        <button type="button" class:selected={beaconSound === "new"}
+                aria-pressed={beaconSound === "new"}
+                onclick={() => changeBeaconSound("new")}>New</button>
+        <button type="button" class:selected={beaconSound === "ping"}
+                aria-pressed={beaconSound === "ping"}
+                onclick={() => changeBeaconSound("ping")}>Ping</button>
+        <button type="button" class:selected={beaconSound === "signal"}
+                aria-pressed={beaconSound === "signal"}
+                onclick={() => changeBeaconSound("signal")}>Signal</button>
+      </fieldset>
+
+      <fieldset class="mode-switch">
+        <legend>Beacon style</legend>
+        <button type="button" class:selected={alignStyle === "normal"}
+                aria-pressed={alignStyle === "normal"}
+                onclick={() => changeAlignStyle("normal")}>Standard</button>
+        <button type="button" class:selected={alignStyle === "inverted"}
+                aria-pressed={alignStyle === "inverted"}
+                onclick={() => changeAlignStyle("inverted")}>Calm on path</button>
+      </fieldset>
+
+      <fieldset class="mode-switch">
+        <legend>On-path vibration</legend>
+        <button type="button" class:selected={alignedCue === "off"}
+                aria-pressed={alignedCue === "off"}
+                onclick={() => changeAlignedCue("off")}>Off</button>
+        <button type="button" class:selected={alignedCue === "on"}
+                aria-pressed={alignedCue === "on"}
+                onclick={() => changeAlignedCue("on")}>With sound</button>
+        <button type="button" class:selected={alignedCue === "only"}
+                aria-pressed={alignedCue === "only"}
+                onclick={() => changeAlignedCue("only")}>Vibration only</button>
       </fieldset>
 
       <fieldset class="mode-switch">
@@ -2740,6 +2920,9 @@
   h1 { font-size: 1.5rem; font-weight: 700; margin: 0.25rem 0 0; }
   .route { font-size: 1.05rem; margin: 0; color: var(--text-muted); }
   .muted { color: var(--text-muted); }
+  .small { font-size: 0.9rem; }
+  .row { display: flex; gap: 0.5rem; }
+  .row button { flex: 1; }
   .scout-note { font-size: 0.9rem; margin: 0.25rem 0 0; }
   .scout-preview {
     display: flex;

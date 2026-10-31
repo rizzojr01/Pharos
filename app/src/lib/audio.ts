@@ -38,6 +38,11 @@
  *   - "rhythmic"  : tone gated into pulses at a USER-CHOSEN rate (a
  *                   listenability preference), independent of alignment.
  *
+ * ALIGNMENT STYLE (orthogonal to mode): "normal" is the mapping above;
+ * "inverted" flips it into an alarm model — on-path is calm (low pitch,
+ * ducked volume, base pulse rate) and the beacon grows insistent (pitch,
+ * volume, pulse rate all up) as the facing drifts off-axis. See AlignStyle.
+ *
  * OBSTACLE CHANNEL: a second, independent spatialized source — a low
  * rough buzz — that plays FROM the obstacle's world position while
  * OpenPath sees something solid in the walker's path. It shares the
@@ -78,6 +83,8 @@ interface BeaconAudioNative {
   setPose(opts: {
     eastM: number; northM: number; headingDeg: number;
     pitchRate: number; distGain: number;
+    /** Active band for band-based beacon sounds; "" for synth sounds. */
+    band: string;
   }): Promise<void>;
   setAccuracyGain(opts: { gain: number }): Promise<void>;
   setMode(opts: { mode: AudioMode }): Promise<void>;
@@ -95,6 +102,7 @@ interface BeaconAudioNative {
   playArrival(): Promise<void>;
   playFinal(): Promise<void>;
   playCrossing(): Promise<void>;
+  playRouteStart(): Promise<void>;
 }
 
 const NativeBeacon = registerPlugin<BeaconAudioNative>("BeaconAudio");
@@ -149,10 +157,56 @@ const PULSE_HZ_MIN = 0.5;     // 1 pulse / 2 s (slowest, most listenable)
 const PULSE_HZ_MAX = 4.0;     // 4 pulses / s (fastest)
 const DEFAULT_PULSE_HZ = 1.5;
 
-/** Map alignment (0 = facing away, 1 = dead-on) to a playback-rate pitch. */
-export function alignmentToPitch(alignment: number): number {
+/**
+ * Alignment style. "normal" is the original mapping: dead-on = high pitch,
+ * loud (rewarding the right facing). "inverted" flips the reward structure
+ * to an ALARM model: on-path is calm — low pitch, ducked volume, the user's
+ * base pulse rate — and the beacon grows obnoxious (pitch up, volume up,
+ * pulses faster) the further the facing drifts off-axis. Field feedback:
+ * the normal mapping is intuitive but fatiguing, because walking CORRECTLY
+ * earns the loudest, highest, most insistent sound for the whole trip.
+ */
+export type AlignStyle = "normal" | "inverted";
+
+// Inverted style: volume duck while on-path. 1.0 fully off-axis -> this
+// floor when dead-on. Non-zero so the beacon never vanishes entirely (its
+// presence still confirms the session is alive; silence is ambiguous).
+const INVERTED_ALIGNED_LEVEL = 0.35;
+// Inverted style: rhythmic pulses accelerate up to (1 + gain)x the user's
+// base rate when facing fully away, clamped to the supported band.
+const INVERTED_RATE_GAIN = 1.5;
+
+/** Map alignment (0 = facing away, 1 = dead-on) to a playback-rate pitch.
+ *  "inverted" mirrors the ramp: dead-on = low/calm, off-axis = high. */
+export function alignmentToPitch(
+  alignment: number,
+  style: AlignStyle = "normal",
+): number {
   const a = Math.max(0, Math.min(1, alignment));
-  return PITCH_OFF_AXIS + (PITCH_ON_AXIS - PITCH_OFF_AXIS) * a;
+  const eff = style === "inverted" ? 1 - a : a;
+  return PITCH_OFF_AXIS + (PITCH_ON_AXIS - PITCH_OFF_AXIS) * eff;
+}
+
+/** Alignment-driven loudness factor [0..1] for the beacon loop. Identity
+ *  in "normal" style; "inverted" ducks toward INVERTED_ALIGNED_LEVEL as
+ *  the facing approaches dead-on. */
+export function alignmentToLevel(alignment: number, style: AlignStyle): number {
+  if (style !== "inverted") return 1;
+  const a = Math.max(0, Math.min(1, alignment));
+  return 1 - (1 - INVERTED_ALIGNED_LEVEL) * a;
+}
+
+/** Effective rhythmic pulse rate: the user's base rate in "normal" style;
+ *  in "inverted" the pulses accelerate as the facing drifts off-axis. */
+export function effectivePulseHz(
+  baseHz: number,
+  alignment: number,
+  style: AlignStyle,
+): number {
+  const base = clampPulseHz(baseHz);
+  if (style !== "inverted") return base;
+  const a = Math.max(0, Math.min(1, alignment));
+  return clampPulseHz(base * (1 + INVERTED_RATE_GAIN * (1 - a)));
 }
 
 // Obstacle channel. Proximity is the whole message: full level inside
@@ -233,7 +287,79 @@ export type PanMode = "stereo" | "hrtf";
 //              spectrum -- best HRTF localization in the engine,
 //              plus the lowest listening fatigue (audio is mostly
 //              silence between clicks).
-export type BeaconSound = "tone" | "sonar" | "tick";
+//
+// BAND sounds (Soundscape asset sets, public/sounds/beacons/): instead of
+// pitch-bending one loop, alignment selects between pre-authored BAND
+// tracks that crossfade — "A+" (dead-on: the melody plus a confirmation
+// ding), "A" (on-axis), "B" (wide off-axis, some sets), "Behind". All
+// tracks in a set are equal-length phase-locked loops, so the crossfade
+// never breaks the beat. These carry their own rhythm and their own
+// alignment encoding, so the rhythmic gate and the alignment pitch-bend
+// both stay out of their way.
+export type SynthBeaconSound = "tone" | "sonar" | "tick";
+export type BandBeaconSound = "classic" | "mallet" | "new" | "ping" | "signal";
+export type BeaconSound = SynthBeaconSound | BandBeaconSound;
+
+export type BeaconBand = "aplus" | "a" | "b" | "behind";
+
+/** Which band tracks each bundled set ships (see the assets README).
+ *  Missing bands resolve to the nearest available via resolveBand. */
+const BAND_SOUNDS: Record<BandBeaconSound, readonly BeaconBand[]> = {
+  classic: ["aplus", "a"],
+  mallet: ["aplus", "a", "behind"],
+  new: ["aplus", "a", "b", "behind"],
+  ping: ["aplus", "a", "b"],
+  signal: ["aplus", "a"],
+};
+
+export function isBandSound(s: BeaconSound): s is BandBeaconSound {
+  return s in BAND_SOUNDS;
+}
+
+// Band windows on the absolute off-axis angle. A+ matches Navigate's
+// aligned-haptic cone (15 deg) so the "perfect alignment" ding and the
+// on-path vibration confirm the same facing.
+const BAND_APLUS_DEG = 15;
+const BAND_A_DEG = 55;
+const BAND_B_DEG = 110;
+
+/** Off-axis angle (deg, absolute) -> the band Soundscape would play. */
+export function bandForOffDeg(offDeg: number): BeaconBand {
+  const d = Math.abs(offDeg);
+  if (d <= BAND_APLUS_DEG) return "aplus";
+  if (d <= BAND_A_DEG) return "a";
+  if (d <= BAND_B_DEG) return "b";
+  return "behind";
+}
+
+// Per-band fallback preference when a set doesn't ship the desired track.
+// Soundscape semantics: a set without "b" simply gives "a" a wider window
+// (and one without "behind" widens its widest front band), so missing
+// bands resolve NARROWER — toward "a" — never toward a more alarming
+// track than the set's author intended for that angle.
+const BAND_FALLBACK: Record<BeaconBand, readonly BeaconBand[]> = {
+  aplus: ["aplus", "a", "b", "behind"],
+  a: ["a", "b", "behind", "aplus"],
+  b: ["b", "a", "behind", "aplus"],
+  behind: ["behind", "b", "a", "aplus"],
+};
+
+/** Resolve a desired band against a set's available tracks. */
+export function resolveBand(
+  band: BeaconBand,
+  available: readonly BeaconBand[],
+): BeaconBand {
+  for (const b of BAND_FALLBACK[band]) {
+    if (available.includes(b)) return b;
+  }
+  return available[0];
+}
+
+/** Band for a given sound + off-axis angle, after availability fallback. */
+export function beaconBand(sound: BeaconSound, offDeg: number): BeaconBand | null {
+  if (!isBandSound(sound)) return null;
+  return resolveBand(bandForOffDeg(offDeg), BAND_SOUNDS[sound]);
+}
 
 export interface AudioEngineOptions {
   mode?: AudioMode;
@@ -242,6 +368,9 @@ export interface AudioEngineOptions {
   masterGain?: number;
   /** Rhythmic-mode pulse rate in pulses/sec (listenability preference). */
   pulseHz?: number;
+  /** Alignment mapping: "normal" (loud/high when on-target) or "inverted"
+   *  (calm when on-target, obnoxious off-axis). */
+  alignStyle?: AlignStyle;
 }
 
 export class AudioEngine {
@@ -253,6 +382,15 @@ export class AudioEngine {
   private gate: GainNode | null = null;        // alignment / rhythm gate
   private toneSrc: AudioBufferSourceNode | null = null;
   private toneBuf: AudioBuffer | null = null;
+  // Band-sound playback: one phase-locked looping source per available
+  // band, each through its own gain into the shared panner. Alignment
+  // crossfades the gains; sources start together so the beat never skips.
+  private bandBufs: Map<BeaconBand, AudioBuffer> | null = null;
+  private bandSrcs: Map<BeaconBand, AudioBufferSourceNode> | null = null;
+  private bandGains: Map<BeaconBand, GainNode> | null = null;
+  private bandCache = new Map<BandBeaconSound, Promise<Map<BeaconBand, AudioBuffer> | null>>();
+  private routeStartBuf: AudioBuffer | null = null;
+  private routeEndBuf: AudioBuffer | null = null;
   // Obstacle channel (independent source + panner + gain; see header).
   private obstacleSrc: AudioBufferSourceNode | null = null;
   private obstaclePanner: StereoPannerNode | PannerNode | null = null;
@@ -273,10 +411,20 @@ export class AudioEngine {
   // setAccuracyGain (the native side needs no new API).
   private accFactor = 1;
   private headingFactor = 1;
+  // User-facing beacon-loop mute (haptic-only guidance): a third factor in
+  // the confidence-gain product. One-shot chimes (arrival / final /
+  // crossing) bypass this stage on purpose and stay audible.
+  private beaconLevel = 1;
   private gateMasterGain = 1;
   private pulseHz = DEFAULT_PULSE_HZ;   // user listenability setting
+  private alignStyle: AlignStyle = "normal";
+  // Last pulse rate shipped to the native engine by the inverted style's
+  // alignment->rate coupling (native re-bakes its loop buffer per change,
+  // so we quantize and only send on bucket transitions).
+  private lastNativePulseHz: number | null = null;
   private rhythmTimer: number | null = null;
   private alignment = 0;       // 0 = pointing wrong way, 1 = on-axis
+  private offDeg = 180;        // absolute off-axis angle (band selection)
   private lastPos: LonLat | null = null;
   private lastBeacon: LonLat | null = null;
   private lastHeading = 0;
@@ -291,6 +439,7 @@ export class AudioEngine {
     this.beaconSound = opts.beaconSound ?? "tone";
     this.gateMasterGain = opts.masterGain ?? 0.85;
     this.pulseHz = clampPulseHz(opts.pulseHz ?? DEFAULT_PULSE_HZ);
+    this.alignStyle = opts.alignStyle ?? "normal";
   }
 
   /** Lazy-initialize the AudioContext. MUST be called from a user gesture. */
@@ -348,9 +497,21 @@ export class AudioEngine {
     this.obstaclePanner = this.createPanner(this.panMode);
     this.obstaclePanner.connect(this.obstacleGain);
 
-    // Synthesize buffers up front (cheap, all <1s).
+    // Synthesize buffers up front (cheap, all <1s). Band sounds decode
+    // from bundled WAVs instead; the synth fallback below keeps a beacon
+    // audible if the assets fail to load (missing file, decode error).
     const sr = this.ctx.sampleRate;
-    this.toneBuf = makeBeaconBuffer(sr, this.beaconSound);
+    this.toneBuf = makeBeaconBuffer(
+      sr,
+      isBandSound(this.beaconSound) ? "tone" : this.beaconSound,
+    );
+    if (isBandSound(this.beaconSound)) {
+      void this.loadBandSet(this.beaconSound);
+    }
+    // Route start/end one-shots (Soundscape assets); optional — the synth
+    // final chord remains the fallback.
+    void this.loadOneShot("route/start.wav").then((b) => { this.routeStartBuf = b; });
+    void this.loadOneShot("route/end.wav").then((b) => { this.routeEndBuf = b; });
     this.obstacleBuf = makeObstacleBuffer(sr);
     this.pingBuf = makePingBuffer(this.ctx, sr, [659.25, 830.61], 0.25);   // E5 + G#5 (arrival, ascending)
     this.finalBuf = makePingBuffer(this.ctx, sr, [523.25, 659.25, 783.99], 0.6); // C5 E5 G5 (final chord)
@@ -369,16 +530,26 @@ export class AudioEngine {
       void NativeBeacon.start().catch(() => { this.running = false; });
       return;
     }
-    if (!this.ctx || !this.gate || !this.toneBuf || this.running) return;
+    if (!this.ctx || !this.gate || this.running) return;
+    this.running = true;
+    if (isBandSound(this.beaconSound)) {
+      // Band sources start once their WAVs decode (ensureBandPlayback is
+      // re-entered from loadBandSet's completion if the race goes that way).
+      this.ensureBandPlayback();
+    } else {
+      this.startToneSource();
+    }
+    this.applyAlignment(this.alignment);
+  }
+
+  private startToneSource(): void {
+    if (!this.ctx || !this.toneBuf || !this.panner || this.toneSrc) return;
     this.toneSrc = this.ctx.createBufferSource();
     this.toneSrc.buffer = this.toneBuf;
     this.toneSrc.loop = true;
-    this.toneSrc.playbackRate.value = alignmentToPitch(this.alignment);
-    if (!this.panner) return;
+    this.toneSrc.playbackRate.value = alignmentToPitch(this.alignment, this.alignStyle);
     this.toneSrc.connect(this.panner);
     this.toneSrc.start();
-    this.running = true;
-    this.applyAlignment(this.alignment);
   }
 
   /** Update the user's GPS position and compass heading (deg from north). */
@@ -411,7 +582,10 @@ export class AudioEngine {
 
     // Alignment in [0, 1]: 1 = facing the beacon, 0 = facing exactly
     // away. Drives the beacon PITCH (higher = on-target) in both modes.
+    // The raw angle is kept too: band sounds need "how far behind" that
+    // the cos() clamp erases.
     this.alignment = Math.max(0, Math.cos(offRad));
+    this.offDeg = Math.abs(off);
 
     // Obstacle world-anchor upkeep: expire a stale sighting, or re-derive
     // its relative direction from the heading we just stored.
@@ -420,11 +594,19 @@ export class AudioEngine {
     if (this.native) {
       // Native engine: ship the computed control values; spatialization
       // (equal-power pan or HRTF per panMode) happens in AVAudioEngine.
+      // The inverted style's alignment-driven volume duck rides the
+      // distGain channel (native multiplies it straight into player
+      // volume), so no native API change is needed. Band sounds carry
+      // alignment in the band track itself: pitch stays at 1 and the
+      // active band ships alongside the pose.
+      const band = beaconBand(this.beaconSound, this.offDeg);
       void NativeBeacon.setPose({
         eastM, northM, headingDeg,
-        pitchRate: alignmentToPitch(this.alignment),
-        distGain: dGain,
+        pitchRate: band ? 1 : alignmentToPitch(this.alignment, this.alignStyle),
+        distGain: dGain * alignmentToLevel(this.alignment, this.alignStyle),
+        band: band ?? "",
       }).catch(() => { /* non-critical */ });
+      this.syncNativePulse();
       return;
     }
     if (!this.ctx || !this.panner || !this.distanceGain) return;
@@ -471,8 +653,61 @@ export class AudioEngine {
       }
     }
 
-    setSmooth(this.distanceGain.gain, dGain, t);
+    setSmooth(
+      this.distanceGain.gain,
+      dGain * alignmentToLevel(this.alignment, this.alignStyle),
+      t,
+    );
     this.applyAlignment(this.alignment);
+  }
+
+  /**
+   * Switch the alignment mapping style. Re-applies pitch / level / pulse
+   * immediately from the last known pose so the change is audible without
+   * waiting for the next GPS or heading tick.
+   */
+  setAlignStyle(style: AlignStyle): void {
+    if (this.alignStyle === style) return;
+    this.alignStyle = style;
+    if (this.native && style !== "inverted") {
+      // Leaving inverted: restore the user's base pulse rate (the inverted
+      // coupling may have left a faster rate baked into the native loop).
+      this.lastNativePulseHz = null;
+      void NativeBeacon.setPulseRate({ hz: this.pulseHz }).catch(() => { /* ok */ });
+    }
+    if (this.lastPos && this.lastBeacon) {
+      this.setUserPose(this.lastPos, this.lastBeacon, this.lastHeading);
+    } else if (!this.native) {
+      this.applyAlignment(this.alignment);
+    }
+  }
+
+  /**
+   * Beacon-loop level [0..1] for "haptic only" guidance: 0 mutes the
+   * looping beacon (and only it — arrival / final / crossing chimes and
+   * the obstacle buzz stay audible), 1 restores it. Rides the confidence
+   * gain product, so it works identically on the web and native engines.
+   */
+  setBeaconLevel(level: number): void {
+    const g = Math.max(0, Math.min(1, Number.isFinite(level) ? level : 1));
+    if (g === this.beaconLevel) return;
+    this.beaconLevel = g;
+    this.applyConfidenceGain();
+  }
+
+  /** Inverted-style alignment->pulse-rate coupling for the NATIVE engine.
+   *  Native bakes pulses into its loop buffer, so send the effective rate
+   *  quantized to the native 0.5 Hz grid and only on bucket changes. */
+  private syncNativePulse(): void {
+    if (!this.native || this.alignStyle !== "inverted" || this.mode !== "rhythmic"
+        || isBandSound(this.beaconSound)) {
+      return;
+    }
+    const eff = effectivePulseHz(this.pulseHz, this.alignment, this.alignStyle);
+    const q = Math.round(eff * 2) / 2;
+    if (q === this.lastNativePulseHz) return;
+    this.lastNativePulseHz = q;
+    void NativeBeacon.setPulseRate({ hz: q }).catch(() => { /* ok */ });
   }
 
   /** Switch between continuous and rhythmic guidance. */
@@ -496,6 +731,13 @@ export class AudioEngine {
   setPulseRate(hz: number): void {
     this.pulseHz = clampPulseHz(hz);
     if (this.native) {
+      if (this.alignStyle === "inverted" && this.mode === "rhythmic") {
+        // Inverted style owns the native rate (base x alignment factor);
+        // re-derive from the new base instead of sending it raw.
+        this.lastNativePulseHz = null;
+        this.syncNativePulse();
+        return;
+      }
       // Native bakes pulses into the loop buffer (quantized to 0.5 Hz
       // steps; the slider already moves in 0.5 steps).
       void NativeBeacon.setPulseRate({ hz: this.pulseHz }).catch(() => { /* ok */ });
@@ -521,19 +763,25 @@ export class AudioEngine {
       return;
     }
     if (!this.ctx) return;
+    // Tear down whichever playback shape the previous sound used; the brief
+    // gap is the same intentional "change took effect" feedback as before.
+    this.teardownBandPlayback();
+    if (this.toneSrc) {
+      try { this.toneSrc.stop(); } catch { /* already stopped */ }
+      try { this.toneSrc.disconnect(); } catch { /* not connected */ }
+      this.toneSrc = null;
+    }
+    if (isBandSound(sound)) {
+      this.bandBufs = null;
+      void this.loadBandSet(sound);   // starts playback on decode if running
+      if (this.running) this.applyAlignment(this.alignment);
+      return;
+    }
+    this.bandBufs = null;
     this.toneBuf = makeBeaconBuffer(this.ctx.sampleRate, sound);
     if (this.running && this.panner) {
-      if (this.toneSrc) {
-        try { this.toneSrc.stop(); } catch { /* already stopped */ }
-        try { this.toneSrc.disconnect(); } catch { /* not connected */ }
-        this.toneSrc = null;
-      }
-      this.toneSrc = this.ctx.createBufferSource();
-      this.toneSrc.buffer = this.toneBuf;
-      this.toneSrc.loop = true;
-      this.toneSrc.playbackRate.value = alignmentToPitch(this.alignment);
-      this.toneSrc.connect(this.panner);
-      this.toneSrc.start();
+      this.startToneSource();
+      this.applyAlignment(this.alignment);
     }
   }
 
@@ -550,6 +798,11 @@ export class AudioEngine {
     if (this.toneSrc) {
       try { this.toneSrc.disconnect(); } catch { /* not connected */ }
     }
+    if (this.bandGains) {
+      for (const g of this.bandGains.values()) {
+        try { g.disconnect(); } catch { /* not connected */ }
+      }
+    }
     if (this.panner) {
       try { this.panner.disconnect(); } catch { /* not connected */ }
     }
@@ -557,6 +810,9 @@ export class AudioEngine {
     this.panner.connect(this.distanceGain);
     if (this.toneSrc && this.running) {
       this.toneSrc.connect(this.panner);
+    }
+    if (this.bandGains && this.running) {
+      for (const g of this.bandGains.values()) g.connect(this.panner);
     }
     // Obstacle panner swaps in lockstep so both channels always use the
     // same spatialization model.
@@ -599,10 +855,18 @@ export class AudioEngine {
     this.playOneShot(this.pingBuf);
   }
 
-  /** Play the final-destination chord. */
+  /** Play the final-destination sound: Soundscape's Route End when the
+   *  asset is available, else the synth chord. */
   playFinal(): void {
     if (this.native) { void NativeBeacon.playFinal().catch(() => { /* ok */ }); return; }
-    this.playOneShot(this.finalBuf);
+    this.playOneShot(this.routeEndBuf ?? this.finalBuf);
+  }
+
+  /** Play Soundscape's Route Start one-shot (trip kickoff). No synth
+   *  fallback — silence, not a wrong chime, when the asset is missing. */
+  playRouteStart(): void {
+    if (this.native) { void NativeBeacon.playRouteStart().catch(() => { /* ok */ }); return; }
+    this.playOneShot(this.routeStartBuf);
   }
 
   /** Play the crossing-warning chime. Always full volume (bypasses gate). */
@@ -636,7 +900,7 @@ export class AudioEngine {
   }
 
   private applyConfidenceGain(): void {
-    const g = this.accFactor * this.headingFactor;
+    const g = this.accFactor * this.headingFactor * this.beaconLevel;
     if (this.native) {
       void NativeBeacon.setAccuracyGain({ gain: g }).catch(() => { /* ok */ });
       return;
@@ -722,6 +986,7 @@ export class AudioEngine {
       this.toneSrc.disconnect();
       this.toneSrc = null;
     }
+    this.teardownBandPlayback();
     if (this.gate && this.ctx) {
       const t = this.ctx.currentTime;
       this.gate.gain.cancelScheduledValues(t);
@@ -791,9 +1056,20 @@ export class AudioEngine {
     if (!this.gate || !this.ctx || !this.running) return;
     const t = this.ctx.currentTime;
 
-    // Alignment is carried by PITCH in both modes: higher = more on-target.
+    if (isBandSound(this.beaconSound)) {
+      // Band sounds encode alignment in the track choice (and their own
+      // rhythm in the loop), so no pitch-bend and no pulse gate: crossfade
+      // the band gains and hold the gate open.
+      this.stopRhythmScheduler();
+      setSmooth(this.gate.gain, 1, t, SMOOTH_TC);
+      this.applyBandGains(t);
+      return;
+    }
+
+    // Alignment is carried by PITCH in both modes ("normal": higher = more
+    // on-target; "inverted": higher = further off-target).
     if (this.toneSrc) {
-      setSmooth(this.toneSrc.playbackRate, alignmentToPitch(a), t);
+      setSmooth(this.toneSrc.playbackRate, alignmentToPitch(a, this.alignStyle), t);
     }
 
     if (this.mode === "continuous") {
@@ -807,16 +1083,129 @@ export class AudioEngine {
     }
   }
 
+  // ------------------------------------------------------------------- //
+  // Band-sound playback (web engine)
+  // ------------------------------------------------------------------- //
+
+  /** Decode a band set's WAVs (cached per set). Null on any failure. */
+  private loadBandSet(
+    sound: BandBeaconSound,
+  ): Promise<Map<BeaconBand, AudioBuffer> | null> {
+    let p = this.bandCache.get(sound);
+    if (!p) {
+      p = (async () => {
+        const ctx = this.ctx;
+        if (!ctx) return null;
+        try {
+          const entries = await Promise.all(
+            BAND_SOUNDS[sound].map(async (band) => {
+              const res = await fetch(`sounds/beacons/${sound}/${band}.wav`);
+              if (!res.ok) throw new Error(`${res.status}`);
+              const buf = await ctx.decodeAudioData(await res.arrayBuffer());
+              return [band, buf] as const;
+            }),
+          );
+          return new Map(entries);
+        } catch {
+          return null;   // missing/undecodable asset: caller falls back
+        }
+      })();
+      this.bandCache.set(sound, p);
+    }
+    return p.then((bufs) => {
+      // Only adopt the result if this set is still the selected sound.
+      if (this.beaconSound === sound) {
+        this.bandBufs = bufs;
+        if (bufs) {
+          this.ensureBandPlayback();
+        } else if (this.running && !this.toneSrc) {
+          // Asset load failed mid-trip: keep guiding with the synth tone.
+          this.startToneSource();
+        }
+      }
+      return bufs;
+    });
+  }
+
+  private loadOneShot(rel: string): Promise<AudioBuffer | null> {
+    return (async () => {
+      const ctx = this.ctx;
+      if (!ctx) return null;
+      try {
+        const res = await fetch(`sounds/beacons/${rel}`);
+        if (!res.ok) return null;
+        return await ctx.decodeAudioData(await res.arrayBuffer());
+      } catch {
+        return null;
+      }
+    })();
+  }
+
+  /** Start the phase-locked band loops (idempotent; no-op until the set's
+   *  buffers are decoded and the engine is running). */
+  private ensureBandPlayback(): void {
+    if (!this.running || !this.ctx || !this.panner || !this.bandBufs) return;
+    if (this.bandSrcs) return;
+    const srcs = new Map<BeaconBand, AudioBufferSourceNode>();
+    const gains = new Map<BeaconBand, GainNode>();
+    const t0 = this.ctx.currentTime + 0.02;   // shared epoch: phase lock
+    for (const [band, buf] of this.bandBufs) {
+      const g = this.ctx.createGain();
+      g.gain.value = 0;
+      g.connect(this.panner);
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(g);
+      src.start(t0);
+      srcs.set(band, src);
+      gains.set(band, g);
+    }
+    this.bandSrcs = srcs;
+    this.bandGains = gains;
+    this.applyBandGains(this.ctx.currentTime);
+  }
+
+  /** Crossfade the band gains toward the current alignment's band. */
+  private applyBandGains(t: number): void {
+    if (!this.bandGains) return;
+    const active = beaconBand(this.beaconSound, this.offDeg);
+    for (const [band, g] of this.bandGains) {
+      // Fast constant (~60 ms) — band flips should feel immediate, and the
+      // tracks are phase-locked so a quick crossfade cannot skip the beat.
+      setSmooth(g.gain, band === active ? 1 : 0, t, 0.06);
+    }
+  }
+
+  /** Stop and disconnect the band sources/gains. */
+  private teardownBandPlayback(): void {
+    if (this.bandSrcs) {
+      for (const src of this.bandSrcs.values()) {
+        try { src.stop(); } catch { /* already stopped */ }
+        try { src.disconnect(); } catch { /* not connected */ }
+      }
+      this.bandSrcs = null;
+    }
+    if (this.bandGains) {
+      for (const g of this.bandGains.values()) {
+        try { g.disconnect(); } catch { /* not connected */ }
+      }
+      this.bandGains = null;
+    }
+  }
+
   private ensureRhythmScheduler(): void {
     if (this.rhythmTimer != null || !this.ctx || !this.gate) return;
     const tick = () => {
       if (!this.ctx || !this.gate || !this.running || this.mode !== "rhythmic") {
         return;
       }
-      // Pulse period is the user's listenability setting -- constant, and
-      // independent of alignment (that's carried by pitch). Read pulseHz each
-      // tick so a live slider change is picked up on the next pulse.
-      const period = 1 / this.pulseHz;              // seconds
+      // Pulse period: the user's listenability setting in "normal" style
+      // (constant, independent of alignment); in "inverted" the rate climbs
+      // as the facing drifts off-axis. Re-read each tick so live slider /
+      // alignment changes are picked up on the next pulse.
+      const period =
+        1 / effectivePulseHz(this.pulseHz, this.alignment, this.alignStyle);
       const pulse = Math.min(0.15, period * 0.4);   // on-time
       const t0 = this.ctx.currentTime + 0.01;
       const g = this.gate.gain;
@@ -862,7 +1251,7 @@ function setSmooth(
   param.setTargetAtTime(value, now, tc);
 }
 
-function makeBeaconBuffer(sr: number, sound: BeaconSound): AudioBuffer {
+function makeBeaconBuffer(sr: number, sound: SynthBeaconSound): AudioBuffer {
   switch (sound) {
     case "sonar": return makeSonarBuffer(sr);
     case "tick":  return makeTickBuffer(sr);

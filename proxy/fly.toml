@@ -1,8 +1,17 @@
 # fly.toml for pharos-nl — Claude proxy for natural-language route parsing.
 # Secret: fly secrets set ANTHROPIC_API_KEY=sk-... -a pharos-nl
+# Optional: fly secrets set ROUTE_LOG_TOKEN=... -a pharos-nl
+#   (locks GET /route-logs; without it the log dump is public)
+# One-time before first deploy with [mounts]:
+#   fly volumes create pharos_data -a pharos-nl -r ewr -s 1
 
 app = 'pharos-nl'
 primary_region = 'ewr'
+
+# Persists /data across deploys; /log-route appends route-logs.jsonl here.
+[mounts]
+  source = 'pharos_data'
+  destination = '/data'
 
 [build]
   dockerfile = 'Dockerfile'
