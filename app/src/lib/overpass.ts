@@ -46,12 +46,22 @@ export async function overpassElements<T>(
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), timeoutMs);
     try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=UTF-8" },
-        body: query,
-        signal: ac.signal,
-      });
+      // Race the fetch against the clock as well as aborting it: under
+      // CapacitorHttp (native URLSession) the abort signal is not honored,
+      // so an endpoint that never answers would otherwise hang the caller
+      // forever (field trace: a public mirror that accepted the request and
+      // went silent left "Understanding..." stuck).
+      const res = await Promise.race([
+        fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=UTF-8" },
+          body: query,
+          signal: ac.signal,
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error(`timeout after ${timeoutMs} ms`)), timeoutMs),
+        ),
+      ]);
       if (!res.ok) {
         console.warn(`[${tag}] Overpass HTTP ${res.status}`, { url });
         continue; // rate limit / server error: try the next endpoint

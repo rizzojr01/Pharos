@@ -265,3 +265,16 @@ describe("insertAlongChainLabeled", () => {
     expect(merged.labels).toEqual(["A", "a water fountain", null]);
   });
 });
+
+describe("withTimeout", () => {
+  it("returns the value when it settles in time", async () => {
+    const { withTimeout } = await import("../src/lib/nlRoute");
+    expect(await withTimeout(Promise.resolve(7), 50, 0)).toBe(7);
+  });
+  it("falls back when the promise hangs or rejects", async () => {
+    const { withTimeout } = await import("../src/lib/nlRoute");
+    const hang = new Promise<number>(() => {});
+    expect(await withTimeout(hang, 20, -1)).toBe(-1);
+    expect(await withTimeout(Promise.reject(new Error("x")), 20, -2)).toBe(-2);
+  });
+});

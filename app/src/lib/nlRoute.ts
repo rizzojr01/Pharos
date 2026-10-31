@@ -34,7 +34,24 @@ export const NL_PROXY_URL =
   "https://pharos-nl.fly.dev";
 
 const PROXY_TIMEOUT_MS = 15_000;
-const OVERPASS_TIMEOUT_MS = 8_000;
+const OVERPASS_TIMEOUT_MS = 6_000;
+/** Hard ceiling on waiting for the park/nearby-places context before the
+ *  proxy call. The context only improves the answer; a slow or dead
+ *  Overpass must never block planning. */
+export const CONTEXT_BUDGET_MS = 5_000;
+
+/** Resolve to `fallback` if `p` has not settled within `ms`. Needed because
+ *  CapacitorHttp ignores AbortController, so a native fetch can outlive any
+ *  abort-based timeout. */
+export function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    p.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      () => { clearTimeout(timer); resolve(fallback); },
+    );
+  });
+}
 /** Nominatim fair use is 1 request/second; a plan issues up to 5 lookups. */
 const NOMINATIM_SPACING_MS = 1_100;
 const MAX_VIAS = 3;
@@ -391,11 +408,15 @@ export function getPlaceContext(near: LonLat): Promise<PlaceContext> {
   ) {
     return contextCache.promise;
   }
-  const promise = fetchPlaceContext(near).catch(() => ({
-    parkName: null,
-    parkBounds: null,
-    places: [],
-  }));
+  const empty: PlaceContext = { parkName: null, parkBounds: null, places: [] };
+  const promise = fetchPlaceContext(near)
+    .catch(() => empty)
+    .then((ctx) => {
+      // A failed lookup (every Overpass endpoint down) must not be cached
+      // for ten minutes: the next Understand should try again.
+      if (!ctx.parkName && !ctx.places.length) contextCache = null;
+      return ctx;
+    });
   contextCache = { near, at: now, promise };
   return promise;
 }
@@ -413,17 +434,23 @@ export async function parseUtterance(
   const timer = setTimeout(() => ac.abort(), PROXY_TIMEOUT_MS);
   let resp: Response;
   try {
-    resp = await fetch(`${NL_PROXY_URL}/nl-route`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        utterance,
-        near,
-        current_park: context?.parkName ?? null,
-        nearby_places: context?.places.map((p) => p.name) ?? [],
+    // Abort AND race: CapacitorHttp does not honor the abort signal.
+    resp = await Promise.race([
+      fetch(`${NL_PROXY_URL}/nl-route`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          utterance,
+          near,
+          current_park: context?.parkName ?? null,
+          nearby_places: context?.places.map((p) => p.name) ?? [],
+        }),
+        signal: ac.signal,
       }),
-      signal: ac.signal,
-    });
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("proxy timeout")), PROXY_TIMEOUT_MS),
+      ),
+    ]);
   } catch {
     throw new NlRouteError(
       "network",
@@ -960,7 +987,7 @@ export async function resolveNlRequest(
     opts.context !== undefined
       ? opts.context
       : currentLoc
-        ? await getPlaceContext(currentLoc)
+        ? await withTimeout(getPlaceContext(currentLoc), CONTEXT_BUDGET_MS, null)
         : null;
   const intent = await parseUtterance(utterance, currentLoc, context);
 
