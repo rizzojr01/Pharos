@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxsc="https://microsoft.com/Soundscape" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd" version="1.1" creator="Pharos gen_presented_gpx.py">
+  <metadata>
+    <name>russ_robbie__Route_12</name>
+    <desc>Russ/Robbie — prospect_park — as presented on the Pharos beacon comparison page</desc>
+    <time>2026-08-31T20:27:21Z</time>
+  </metadata>
+  <rte>
+    <name>russ_robbie__Route_12</name>
+    <rtept lat="40.658357" lon="-73.972524">
+      <name>starting point</name>
+    </rtept>
+    <rtept lat="40.658039" lon="-73.972342">
+      <name>waypoint 2</name>
+    </rtept>
+    <rtept lat="40.658117" lon="-73.971505">
+      <name>Waypoint 3</name>
+    </rtept>
+    <rtept lat="40.658016" lon="-73.971097">
+      <name>way point 4</name>
+    </rtept>
+    <rtept lat="40.657844" lon="-73.970942">
+      <name>Waypoint</name>
+    </rtept>
+    <rtept lat="40.658019" lon="-73.970572">
+      <name>Waypoint</name>
+    </rtept>
+    <rtept lat="40.657960" lon="-73.969746">
+      <name>Waypoint</name>
+    </rtept>
+  </rte>
+</gpx>

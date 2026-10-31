@@ -252,6 +252,49 @@ private func makePing(freqs: [Double], decaySec: Double) -> AVAudioPCMBuffer? {
     }
 }
 
+// MARK: - Soundscape band-sound assets
+//
+// Band sounds (audio.ts BandBeaconSound) encode alignment as discrete
+// pre-authored TRACKS — "aplus" (dead-on, melody + confirmation ding),
+// "a" (on-axis), "b" (wide off-axis), "behind" — instead of a pitch bend.
+// The WAVs ship inside the webview assets (public/sounds/beacons/, synced
+// by `cap sync`), so the bundle needs no Xcode project changes. All
+// tracks in a set are equal-length phase-locked loops; JS resolves the
+// active band per pose (setPose `band`) and this engine crossfades
+// per-band players toward it.
+
+private let kBandNames = ["aplus", "a", "b", "behind"]
+private let kBandSets: [String: [String]] = [
+    "classic": ["aplus", "a"],
+    "mallet":  ["aplus", "a", "behind"],
+    "new":     ["aplus", "a", "b", "behind"],
+    "ping":    ["aplus", "a", "b"],
+    "signal":  ["aplus", "a"],
+]
+
+/// Load a WAV from the bundled webview assets into a PCM buffer (the
+/// files are 44.1 kHz mono Int16; processingFormat converts to the
+/// engine-standard Float32). Nil (synth fallback) on any failure.
+private func loadBeaconWav(_ relPath: String) -> AVAudioPCMBuffer? {
+    guard let base = Bundle.main.resourceURL else { return nil }
+    let url = base.appendingPathComponent("public/sounds/beacons/\(relPath)")
+    guard FileManager.default.fileExists(atPath: url.path) else {
+        NSLog("[NavAudio] beacon asset missing: \(relPath)")
+        return nil
+    }
+    do {
+        let file = try AVAudioFile(forReading: url)
+        guard let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
+                                         frameCapacity: AVAudioFrameCount(file.length))
+        else { return nil }
+        try file.read(into: buf)
+        return buf
+    } catch {
+        NSLog("[NavAudio] beacon asset load failed \(relPath): \(error)")
+        return nil
+    }
+}
+
 // MARK: - Engine
 
 final class BeaconEngine {
@@ -295,6 +338,20 @@ final class BeaconEngine {
     private let arrivalBuf = makePing(freqs: [659.25, 830.61], decaySec: 0.25)
     private let finalBuf = makePing(freqs: [523.25, 659.25, 783.99], decaySec: 0.6)
     private let crossingBuf = makePing(freqs: [440.0, 466.16], decaySec: 0.5)
+    // Soundscape route one-shots (nil when assets absent; synth fallback).
+    private let routeStartBuf = loadBeaconWav("route/start.wav")
+    private let routeEndBuf = loadBeaconWav("route/end.wav")
+
+    // Band-sound playback: one player per band name, all connected to the
+    // beacon env node; the active band's volume ramps up, the rest down.
+    private var bandPlayers: [String: AVAudioPlayerNode] = [:]
+    private var bandBufs: [String: AVAudioPCMBuffer] = [:]
+    private var currentBand = "a"
+    private var bandRampTimer: DispatchSourceTimer?
+    /// True when the selected sound is band-based AND its assets loaded;
+    /// otherwise the synth loop path runs (band names synthesize the
+    /// familiar tone as a fallback, so guidance never goes silent).
+    private var usingBands: Bool { kBandSets[sound] != nil && !bandBufs.isEmpty }
 
     init(queue: DispatchQueue) {
         self.queue = queue
@@ -316,6 +373,16 @@ final class BeaconEngine {
         engine.connect(obstacleEnv, to: obstacleVarispeed, format: stereo)
         engine.connect(obstacleVarispeed, to: engine.mainMixerNode, format: stereo)
 
+        // Band players share the beacon's env node (and thus its listener
+        // orientation, pan algorithm choice, and the varispeed stage —
+        // which stays at rate 1 for band sounds).
+        for b in kBandNames {
+            let p = AVAudioPlayerNode()
+            engine.attach(p)
+            engine.connect(p, to: envNode, format: mono)
+            bandPlayers[b] = p
+        }
+
         // Distance attenuation is driven by our own distGain stage (as on
         // web, where the panner has rolloffFactor 0): a huge reference
         // distance keeps the environment node's own rolloff at unity.
@@ -324,6 +391,10 @@ final class BeaconEngine {
         envNode.outputVolume = 1
         beaconPlayer.renderingAlgorithm = .equalPowerPanning   // "stereo" default
         beaconPlayer.position = AVAudio3DPoint(x: 0, y: 0, z: -1)
+        for (_, p) in bandPlayers {
+            p.renderingAlgorithm = .equalPowerPanning
+            p.position = AVAudio3DPoint(x: 0, y: 0, z: -1)
+        }
         // Obstacle env mirrors the beacon env's settings; volume rides the
         // player (proximity gain computed in JS, like distGain does).
         obstacleEnv.distanceAttenuationParameters.referenceDistance = 10_000
@@ -359,8 +430,19 @@ final class BeaconEngine {
         self.pulsesPerLoop = Self.quantizePulses(pulseHz)
         engine.mainMixerNode.outputVolume = masterGain
         setPanMode(panMode)
+        loadBandSet()
         loopBuf = makeBeaconLoop(sound: sound,
                                  pulsesPerLoop: mode == "rhythmic" ? pulsesPerLoop : 0)
+    }
+
+    /// (Re)load the current sound's band WAVs; empty for synth sounds or
+    /// when assets are missing (usingBands then routes to the synth path).
+    private func loadBandSet() {
+        bandBufs = [:]
+        guard let bands = kBandSets[sound] else { return }
+        for b in bands {
+            if let buf = loadBeaconWav("\(sound)/\(b).wav") { bandBufs[b] = buf }
+        }
     }
 
     private static func quantizePulses(_ hz: Double) -> Int {
@@ -384,7 +466,9 @@ final class BeaconEngine {
         obstacleActive = false
         obstacleStopping = false
         stopObstacleRamp()
+        stopBandRamp()
         beaconPlayer.stop()
+        for (_, p) in bandPlayers { p.stop() }
         oneshotPlayer.stop()
         obstaclePlayer.stop()
         engine.stop()
@@ -392,6 +476,23 @@ final class BeaconEngine {
     }
 
     private func scheduleLoop() {
+        if usingBands {
+            beaconPlayer.stop()
+            // All band loops are equal length; starting them back-to-back
+            // keeps them phase-locked to well under a beat, so the volume
+            // crossfade between bands never skips the melody.
+            for b in kBandNames {
+                guard let p = bandPlayers[b] else { continue }
+                p.stop()
+                guard let buf = bandBufs[b] else { continue }
+                p.volume = 0
+                p.scheduleBuffer(buf, at: nil, options: .loops)
+                p.play()
+            }
+            applyVolume()
+            return
+        }
+        for (_, p) in bandPlayers { p.stop() }
         guard let loopBuf else { return }
         beaconPlayer.stop()
         beaconPlayer.scheduleBuffer(loopBuf, at: nil, options: .loops)
@@ -422,11 +523,14 @@ final class BeaconEngine {
     // Pose / gains ---------------------------------------------------------
 
     func setPose(eastM: Float, northM: Float, headingDeg: Float,
-                 pitchRate: Float, distGain: Float) {
+                 pitchRate: Float, distGain: Float, band: String) {
         // Web coordinate mapping: x = east, z = -north; listener at the
         // origin facing `heading` (yaw is counter-clockwise positive, a
         // compass heading is clockwise, hence the sign flip).
-        beaconPlayer.position = AVAudio3DPoint(x: eastM, y: 0, z: -northM)
+        let pos = AVAudio3DPoint(x: eastM, y: 0, z: -northM)
+        beaconPlayer.position = pos
+        for (_, p) in bandPlayers { p.position = pos }
+        if !band.isEmpty { currentBand = band }
         envNode.listenerAngularOrientation =
             AVAudio3DAngularOrientation(yaw: -headingDeg, pitch: 0, roll: 0)
         // The obstacle is world-anchored: its position only changes on
@@ -445,7 +549,49 @@ final class BeaconEngine {
     }
 
     private func applyVolume() {
-        beaconPlayer.volume = max(0, min(1, distGain * accGain))
+        let g = max(0, min(1, distGain * accGain))
+        if usingBands {
+            beaconPlayer.volume = 0
+            ensureBandRamp()   // per-band players glide toward the active band
+        } else {
+            beaconPlayer.volume = g
+        }
+    }
+
+    /// Fast one-pole crossfade of the band players toward
+    /// (band == currentBand ? distGain*accGain : 0). ~80 ms time constant:
+    /// band flips should feel immediate, and the loops are phase-locked so
+    /// a quick fade can't skip the beat. Idles once settled.
+    private func ensureBandRamp() {
+        guard bandRampTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: 0.05)
+        timer.setEventHandler { [weak self] in self?.bandRampTick() }
+        timer.resume()
+        bandRampTimer = timer
+    }
+
+    private func stopBandRamp() {
+        bandRampTimer?.cancel()
+        bandRampTimer = nil
+    }
+
+    private func bandRampTick() {
+        let g = max(0, min(1, distGain * accGain))
+        let alpha: Float = 0.465     // 1 - exp(-0.05 / 0.08)
+        var settled = true
+        for (b, p) in bandPlayers {
+            guard bandBufs[b] != nil else { continue }
+            let target: Float = b == currentBand ? g : 0
+            let nv = p.volume + (target - p.volume) * alpha
+            if abs(nv - target) < 0.002 {
+                p.volume = target
+            } else {
+                p.volume = nv
+                settled = false
+            }
+        }
+        if settled { stopBandRamp() }
     }
 
     // Settings -------------------------------------------------------------
@@ -453,19 +599,22 @@ final class BeaconEngine {
     func setMode(_ m: String) {
         guard m != mode else { return }
         mode = m
-        rebuildLoop()
+        // Band sounds carry their own rhythm; don't restart their loops
+        // over a pulse-envelope change that doesn't apply to them.
+        if !usingBands { rebuildLoop() }
     }
 
     func setPulseRate(_ hz: Double) {
         let n = Self.quantizePulses(hz)
         guard n != pulsesPerLoop else { return }
         pulsesPerLoop = n
-        if mode == "rhythmic" { rebuildLoop() }
+        if mode == "rhythmic" && !usingBands { rebuildLoop() }
     }
 
     func setBeaconSound(_ s: String) {
         guard s != sound else { return }
         sound = s
+        loadBandSet()
         rebuildLoop()
     }
 
@@ -473,6 +622,7 @@ final class BeaconEngine {
         let algo: AVAudio3DMixingRenderingAlgorithm =
             p == "hrtf" ? .HRTFHQ : .equalPowerPanning
         beaconPlayer.renderingAlgorithm = algo
+        for (_, pl) in bandPlayers { pl.renderingAlgorithm = algo }
         obstaclePlayer.renderingAlgorithm = algo
     }
 
@@ -553,8 +703,11 @@ final class BeaconEngine {
     // One-shots ------------------------------------------------------------
 
     func playArrival()  { playOneShot(arrivalBuf) }
-    func playFinal()    { playOneShot(finalBuf) }
+    // Soundscape Route End when bundled, else the synth chord.
+    func playFinal()    { playOneShot(routeEndBuf ?? finalBuf) }
     func playCrossing() { playOneShot(crossingBuf) }
+    // No synth fallback: silence, not a wrong chime, when the asset is absent.
+    func playRouteStart() { playOneShot(routeStartBuf) }
 
     private func playOneShot(_ buf: AVAudioPCMBuffer?) {
         guard let buf, engine.isRunning else { return }
@@ -587,6 +740,7 @@ public class BeaconAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "playArrival",     returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "playFinal",       returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "playCrossing",    returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "playRouteStart",  returnType: CAPPluginReturnPromise),
     ]
 
     /// Serializes every engine touch (Capacitor delivers calls concurrently).
@@ -640,9 +794,10 @@ public class BeaconAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         let heading = Float(call.getDouble("headingDeg") ?? 0)
         let pitch = Float(call.getDouble("pitchRate") ?? 1)
         let dist = Float(call.getDouble("distGain") ?? 1)
+        let band = call.getString("band") ?? ""
         queue.async { [self] in
             engine?.setPose(eastM: eastM, northM: northM, headingDeg: heading,
-                            pitchRate: pitch, distGain: dist)
+                            pitchRate: pitch, distGain: dist, band: band)
             call.resolve()
         }
     }
@@ -744,5 +899,9 @@ public class BeaconAudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func playCrossing(_ call: CAPPluginCall) {
         queue.async { [self] in engine?.playCrossing(); call.resolve() }
+    }
+
+    @objc func playRouteStart(_ call: CAPPluginCall) {
+        queue.async { [self] in engine?.playRouteStart(); call.resolve() }
     }
 }

@@ -91,3 +91,36 @@ test("LLM transport error is a 502", async () => {
   assert.equal(status, 502);
   assert.match(json.message, /overloaded/);
 });
+
+test("park + nearby context is forwarded, sanitized and capped", async () => {
+  const llm = stubLlm();
+  await handleNlRoute(
+    {
+      utterance: "walk",
+      current_park: "  Central Park  ",
+      nearby_places: ["Great Lawn", 42, "", "x".repeat(200), ...Array(60).fill("Pond")],
+    },
+    llm,
+  );
+  const sent = JSON.parse(llm.calls[0].messages[0].content);
+  assert.equal(sent.current_park, "Central Park");
+  assert.equal(sent.nearby_places[0], "Great Lawn");
+  assert.equal(sent.nearby_places[1].length, 80);
+  assert.equal(sent.nearby_places.length, 40);
+});
+
+test("missing context is sent as null park and empty places", async () => {
+  const llm = stubLlm();
+  await handleNlRoute({ utterance: "walk", nearby_places: "Pond" }, llm);
+  const sent = JSON.parse(llm.calls[0].messages[0].content);
+  assert.equal(sent.current_park, null);
+  assert.deepEqual(sent.nearby_places, []);
+});
+
+test("schema requires the open-ended walk and clarify fields", () => {
+  for (const k of ["walk_minutes", "walk_distance_ft", "clarify"]) {
+    assert.ok(INTENT_SCHEMA.required.includes(k), k);
+    assert.ok(INTENT_SCHEMA.properties[k], k);
+  }
+  assert.deepEqual(INTENT_SCHEMA.properties.clarify.required, ["question", "options"]);
+});

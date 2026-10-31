@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>ARCoreAPIKey</key>
+	<string>AIzaSyAtKlHdKMKQzI6iFVa2AiXAPf-tQGmgjks</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
@@ -42,9 +44,13 @@
 	<key>MWDAT</key>
 	<dict>
 		<key>AppLinkURLScheme</key>
-		<string>pharos://</string>
+		<string>https://pharos-nl.fly.dev/glasses</string>
+		<key>ClientToken</key>
+		<string>AR|1360199432909971|f69692eb28154d5e727bf48ba965b7c9</string>
 		<key>MetaAppID</key>
-		<string>0</string>
+		<string>1360199432909971</string>
+		<key>TeamID</key>
+		<string>JG5P9U7ZNQ</string>
 	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Pharos connects to Meta glasses over Bluetooth to stream the glasses camera and play guidance audio.</string>

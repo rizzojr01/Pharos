@@ -2,7 +2,7 @@
   import Plan from "./Plan.svelte";
   import Navigate from "./Navigate.svelte";
   import { liveAnnouncement } from "./lib/a11y";
-  import { loadCurrentTrip, type Trip } from "./lib/storage";
+  import { clearCurrentTrip, loadCurrentTrip, type Trip } from "./lib/storage";
 
   type Screen = "plan" | "navigate";
 
@@ -34,6 +34,14 @@
   {#if screen === "plan"}
     <Plan
       onPlanned={(t) => { awareChosen = false; trip = t; screen = "navigate"; }}
+      onPlanFailed={() => {
+        // A failed plan replaces nothing -- and must not leave the previous
+        // route loaded as if it were the new one. Drop it (memory + cache)
+        // so the Navigate tab says "no route" instead of silently
+        // auto-starting last time's walk.
+        trip = null;
+        void clearCurrentTrip();
+      }}
       onAware={() => { awareChosen = true; trip = null; screen = "navigate"; }}
     />
   {:else}

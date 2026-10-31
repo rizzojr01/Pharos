@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxsc="https://microsoft.com/Soundscape" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd" version="1.1" creator="Pharos gen_presented_gpx.py">
+  <metadata>
+    <name>russ_robbie__Route_02</name>
+    <desc>Russ/Robbie — prospect_park — as presented on the Pharos beacon comparison page</desc>
+    <time>2026-08-31T20:27:21Z</time>
+  </metadata>
+  <rte>
+    <name>russ_robbie__Route_02</name>
+    <rtept lat="40.665495" lon="-73.971999">
+      <name>starting point trail trip 02 Prospect Park</name>
+    </rtept>
+    <rtept lat="40.665043" lon="-73.972149">
+      <name>Waypoint 2 Trail 2 Prospect Park</name>
+    </rtept>
+    <rtept lat="40.664180" lon="-73.973082">
+      <name>Waypoint 3 trail 02 Prospect Park</name>
+    </rtept>
+    <rtept lat="40.663875" lon="-73.972846">
+      <name>Waypoint 4 Trail 2 Prospect Park</name>
+    </rtept>
+  </rte>
+</gpx>

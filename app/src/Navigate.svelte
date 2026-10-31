@@ -4,11 +4,16 @@
   import {
     bearingDeg,
     haversineFt,
+    polylineLengthFt,
     type LonLat,
   } from "./lib/beacon";
+  import type { HazardWaypoint } from "./lib/hazards";
+  import { buildTrip, PlanError } from "./lib/planTrip";
   import {
     AudioEngine,
     debugAudioRoute,
+    isBandSound,
+    type AlignStyle,
     type AudioMode,
     type BeaconSound,
     type PanMode,
@@ -21,6 +26,7 @@
   } from "./lib/sensors";
   import {
     acquireWakeLock,
+    alignedHaptic,
     announce,
     arrivalHaptic,
     crossingHaptic,
@@ -120,6 +126,7 @@
   } from "./lib/headTracking";
   import { NearbyWatcher } from "./lib/nearby";
   import type { PluginListenerHandle } from "@capacitor/core";
+  import { logTrip } from "./lib/routeLog";
   import { saveCurrentTrip, type Trip } from "./lib/storage";
   import RouteMap from "./RouteMap.svelte";
 
@@ -129,6 +136,30 @@
   }
 
   let { trip = $bindable(), onExit }: Props = $props();
+
+  // The route map stays hidden after planning until explicitly requested:
+  // the primary interface is audio, and auto-showing a map pushes the
+  // status grid and controls below the fold for VoiceOver users.
+  let showMap = $state(false);
+
+  // "Log route": uploads the generated trip (route coords, beacons, NL
+  // input) to the pharos-nl proxy for offline mapping-accuracy evaluation.
+  let logBusy = $state(false);
+  let logStatus = $state<string | null>(null);
+
+  async function onLogRoute() {
+    if (!trip || logBusy) return;
+    logBusy = true;
+    logStatus = null;
+    try {
+      const id = await logTrip(trip);
+      logStatus = `Route logged (${id}).`;
+    } catch (e) {
+      logStatus = `Log failed: ${(e as Error).message}`;
+    } finally {
+      logBusy = false;
+    }
+  }
 
   // Adaptive arrival radius. NYC urban-canyon GPS routinely reports ±15-25 m
   // accuracy, which is 50-80 ft -- *bigger* than any reasonable fixed
@@ -170,12 +201,36 @@
   const IN_CROSSING_FT = 30;
 
   // Off-route detection: if the user's projection onto the route polyline
-  // is more than `OFF_ROUTE_FT` away for `OFF_ROUTE_FIXES` consecutive
-  // GPS fixes, announce "you appear to be off route". Re-announce no
-  // more than once per `OFF_ROUTE_REANNOUNCE_MS` so we don't nag.
-  const OFF_ROUTE_FT = 50;
-  const OFF_ROUTE_FIXES = 3;
+  // is more than the off-route threshold away for `OFF_ROUTE_FIXES`
+  // consecutive GPS fixes, announce "you appear to be off route". The
+  // threshold adapts to GPS accuracy (never below OFF_ROUTE_FT, never
+  // above OFF_ROUTE_MAX_FT) so open-sky walkers hear it fast while an
+  // urban-canyon fix cannot false-alarm. Field testing found the previous
+  // 50 ft / 3 fixes "two beacons too late"; 40 ft / 2 fixes fires within
+  // ~2-4 s of a wrong turn in a park. Re-announce no more than once per
+  // `OFF_ROUTE_REANNOUNCE_MS` so we don't nag.
+  const OFF_ROUTE_FT = 40;
+  const OFF_ROUTE_MAX_FT = 90;
+  const OFF_ROUTE_ACCURACY_MULTIPLIER = 1.5;
+  const OFF_ROUTE_FIXES = 2;
   const OFF_ROUTE_REANNOUNCE_MS = 30_000;
+  // Auto re-route: once off route has been announced and the user keeps
+  // going (this many MORE consecutive off-route fixes, at least
+  // REROUTE_MIN_OFF_FT from the path), plan a fresh route from where they
+  // are through the remaining stops. Rate-limited, and skipped when the
+  // fix is too poor to trust as a new start point.
+  const REROUTE_AFTER_FIXES = 3;
+  const REROUTE_MIN_OFF_FT = 60;
+  const REROUTE_COOLDOWN_MS = 45_000;
+  const REROUTE_MAX_ACCURACY_M = 35;
+  // A trip whose start and end are this close is a loop: destination
+  // arrival must wait until the user has actually walked around (see
+  // finalArrivalAllowed), or standing at the start "arrives" instantly.
+  const LOOP_CLOSE_FT = 150;
+  const LOOP_MIN_PROGRESS = 0.5;
+  // Hazard (construction / closed path) heads-up distance.
+  const HAZARD_WARN_SEC = 12;
+  const HAZARD_MIN_WARN_FT = 80;
 
   // Snap-to-route (map-matching) thresholds. When the toggle is on, we
   // blend the raw GPS reading toward its projection on the route as
@@ -240,6 +295,59 @@
   // decoupled from alignment (alignment is carried by pitch). Slower is
   // calmer / easier to listen to; matches AudioEngine's DEFAULT_PULSE_HZ.
   let pulseHz = $state(1.5);
+  // Alignment style: "normal" (loud/high pitched when facing the beacon)
+  // or "inverted" (calm on-path; pitch, volume, and pulse rate all climb
+  // as the facing drifts off). Persisted -- it's a lasting listenability
+  // preference, like obstacleGuidance below.
+  let alignStyle = $state<AlignStyle>(
+    localStorage.getItem("pharos.alignStyle") === "inverted"
+      ? "inverted"
+      : "normal",
+  );
+  // On-path vibration: a light haptic click when the user's facing enters
+  // the aligned cone toward the next beacon, repeated slowly while it
+  // holds. "on" plays it alongside the beacon audio; "only" additionally
+  // mutes the beacon loop (chimes and obstacle audio stay), making the
+  // haptic the sole alignment channel. Persisted like alignStyle.
+  type AlignedCueMode = "off" | "on" | "only";
+  let alignedCue = $state<AlignedCueMode>(
+    ((): AlignedCueMode => {
+      const saved = localStorage.getItem("pharos.alignedCue");
+      return saved === "off" || saved === "only" ? saved : "on";
+    })(),
+  );
+  // Aligned-cone hysteresis: click on crossing INTO 15 deg, don't re-arm
+  // until the facing swings back OUT past 25 deg -- compass jitter at the
+  // boundary must not machine-gun the haptic. While the cone holds, a slow
+  // repeat reassures "still on path" (essential in "only" mode, where a
+  // single click followed by silence is ambiguous).
+  const ALIGN_HAPTIC_ENTER_DEG = 15;
+  const ALIGN_HAPTIC_EXIT_DEG = 25;
+  const ALIGN_HAPTIC_REPEAT_MS = 2000;
+  let alignedInCone = false;
+  let lastAlignedHapticAt = 0;
+
+  /** Runs on every pose tick (~30 Hz). Heading-trust gated: a dimmed /
+   *  hold-last heading must not click "you're on path" off stale data. */
+  function maintainAlignedHaptic(diffDeg: number): void {
+    if (alignedCue === "off" || headingConfidence < 1) {
+      alignedInCone = false;
+      return;
+    }
+    const abs = Math.abs(diffDeg);
+    if (!alignedInCone) {
+      if (abs <= ALIGN_HAPTIC_ENTER_DEG) {
+        alignedInCone = true;
+        lastAlignedHapticAt = Date.now();
+        void alignedHaptic();
+      }
+    } else if (abs >= ALIGN_HAPTIC_EXIT_DEG) {
+      alignedInCone = false;
+    } else if (Date.now() - lastAlignedHapticAt >= ALIGN_HAPTIC_REPEAT_MS) {
+      lastAlignedHapticAt = Date.now();
+      void alignedHaptic();
+    }
+  }
   // App read-aloud (SpeechSynthesis) on/off. Initialized from the persisted
   // preference; toggling it also persists via setSpeechEnabled().
   let speechOn = $state(isSpeechEnabled());
@@ -290,6 +398,54 @@
     );
   });
 
+  // Named stops already announced as reached (indices into trip.waypoints).
+  // $state so the "Next stop" readout skips them.
+  let waypointAnnounced = $state<Set<number>>(new Set());
+  // Last on-route along-track position (feet), for the distance readout.
+  let userAlongFt = $state<number | null>(null);
+
+  const routeTotalFt = $derived(routeCumFt.length ? routeCumFt[routeCumFt.length - 1] : 0);
+
+  // Loop trips (start == end): the user stands at the destination before
+  // they take a step. Destination arrival is gated on along-route progress.
+  const loopLike = $derived(
+    trip ? haversineFt(trip.start, trip.end) <= LOOP_CLOSE_FT : false,
+  );
+
+  // Each requested waypoint's position along the route, projected with the
+  // previous waypoint as the continuity prior so a loop that re-crosses
+  // itself keeps the stops in walking order.
+  const waypointAlongFts = $derived.by(() => {
+    const t = trip;
+    if (!t?.waypoints?.length || !routeCumFt.length) return [];
+    let prior: number | null = 0;
+    return t.waypoints.map((w) => {
+      const a = projectPointOntoPolylineFt(w, t.route.coords, routeCumFt, prior)
+        .distanceAlongRouteFt;
+      prior = a;
+      return a;
+    });
+  });
+
+  // Distance left to the destination along the route (not as the crow
+  // flies), and the next NAMED stop ahead. Kept distinct from the next
+  // beacon: beacons are steering cues, these answer "how much further".
+  const remainingToEndFt = $derived(
+    userAlongFt == null ? null : Math.max(0, routeTotalFt - userAlongFt),
+  );
+  const nextStop = $derived.by(() => {
+    const t = trip;
+    if (!t?.waypoints || !t.waypointLabels || userAlongFt == null) return null;
+    for (let i = 0; i < t.waypoints.length; i++) {
+      const label = t.waypointLabels[i];
+      if (!label || waypointAnnounced.has(i)) continue;
+      const aheadFt = waypointAlongFts[i] - userAlongFt;
+      if (aheadFt < -PASSED_FT) continue;
+      return { idx: i, label, aheadFt: Math.max(0, aheadFt) };
+    }
+    return null;
+  });
+
   let engine: AudioEngine | null = null;
   let unsubPos: (() => void) | null = null;
   let unsubHeading: (() => void) | null = null;
@@ -298,6 +454,10 @@
   let crossingsAnnounced: Set<number> = new Set();
   let offRouteCount = 0;
   let lastOffRouteAnnounceAt = 0;
+  let hazardsAnnounced: Set<number> = new Set();
+  let autoReroute = $state(localStorage.getItem("pharos.autoReroute") !== "0");
+  let rerouting = $state(false);
+  let lastRerouteAt = 0;
   let backtrackCandidate: { idx: number; count: number } | null = null;
   // Consecutive on-route fixes spent more than one arrival radius past the
   // current target (see MISSED_BEACON_FIXES).
@@ -1599,6 +1759,9 @@
     engine.setHeadingConfidence(headingConfidence);
     engine.setUserPose(effPos, target, headingDeg);
 
+    // On-path vibration: click when the facing enters the aligned cone.
+    maintainAlignedHaptic(diff);
+
     // Everything below this line depends on a NEW position; skip on
     // heading-only updates so the debounced safety logic isn't ticked
     // ~30x per second by the gyro/magnetometer stream.
@@ -1620,20 +1783,28 @@
       // projection is a guess, and dragging the prior with it could latch
       // onto the wrong pavement copy when the user rejoins the route.
       lastProjAlongFt = proj.distanceAlongRouteFt;
+      userAlongFt = proj.distanceAlongRouteFt;
     }
 
     checkCrossings(proj);
+    checkHazards(proj);
+    checkWaypoints(proj, effPos);
     checkOffRoute(proj);
     checkBacktrack(proj);
 
-    if (d <= arrivalRadiusFt) {
+    const isFinal = beaconIdx === totalBeacons - 1;
+    if (d <= arrivalRadiusFt && (!isFinal || finalArrivalAllowed(proj))) {
       missedBeaconCount = 0;
-      const isFinal = beaconIdx === totalBeacons - 1;
       if (isFinal) {
         arrived = true;
         engine.playFinal();
         void finalHaptic();
-        announce("You have arrived at your destination.", { interrupt: true });
+        announce(
+          trip.roundtrip || loopLike
+            ? "You have arrived back where you started."
+            : "You have arrived at your destination.",
+          { interrupt: true },
+        );
         void stop();
       } else {
         // Collapse dense beacons inside one (possibly large) GPS radius into
@@ -1808,11 +1979,20 @@
   // sidewalk that the polyline tracks, this stays small even at the
   // tail of the route. Counter-debounced so a single noisy fix doesn't
   // trigger an alert.
+  function offRouteThresholdFt(): number {
+    const a = position?.accuracyM;
+    if (a == null || !Number.isFinite(a) || a <= 0) return OFF_ROUTE_FT;
+    return Math.min(
+      OFF_ROUTE_MAX_FT,
+      Math.max(OFF_ROUTE_FT, a * FT_PER_M * OFF_ROUTE_ACCURACY_MULTIPLIER),
+    );
+  }
+
   function checkOffRoute(
     proj: { offRouteFt: number } | null,
   ): void {
     if (!proj) return;
-    if (proj.offRouteFt > OFF_ROUTE_FT) {
+    if (proj.offRouteFt > offRouteThresholdFt()) {
       offRouteCount += 1;
       if (offRouteCount === OFF_ROUTE_FIXES) {
         const now = Date.now();
@@ -1820,10 +2000,20 @@
           lastOffRouteAnnounceAt = now;
           const ft = Math.round(proj.offRouteFt);
           announce(
-            `You appear to be off route. ${ft} feet from the path.`,
+            `You appear to be off route. ${ft} feet from the path.` +
+              (autoReroute ? " Keep going and I will re-route." : ""),
             { interrupt: true, dedupeMs: 5000 },
           );
         }
+      } else if (
+        autoReroute &&
+        !rerouting &&
+        offRouteCount >= OFF_ROUTE_FIXES + REROUTE_AFTER_FIXES &&
+        proj.offRouteFt >= REROUTE_MIN_OFF_FT &&
+        (position?.accuracyM ?? Infinity) <= REROUTE_MAX_ACCURACY_M &&
+        Date.now() - lastRerouteAt > REROUTE_COOLDOWN_MS
+      ) {
+        void rerouteFromHere("auto");
       }
     } else {
       // Only announce "back on route" if we'd previously crossed the
@@ -1901,7 +2091,11 @@
   // is actually near the route polyline (otherwise we trust beacon 1).
   function syncStartBeacon(pos: LonLat): void {
     if (!trip || !routeCumFt.length || !beaconAlongFts.length) return;
-    const proj = projectPointOntoPolylineFt(pos, trip.route.coords, routeCumFt);
+    // Prior 0: on a loop (or any route that reuses pavement) the start and
+    // the end project equally well from the same spot. A fresh trip begins
+    // at the beginning, so the tie goes to the start copy -- otherwise the
+    // user "starts" at the final beacon and is told they have arrived.
+    const proj = projectPointOntoPolylineFt(pos, trip.route.coords, routeCumFt, 0);
     if (proj.offRouteFt > SNAP_MAX_OFFROUTE_FT) return;
     const userAlongFt = proj.distanceAlongRouteFt;
     const last = totalBeacons - 1;
@@ -1913,14 +2107,28 @@
     // Baseline forward progress at the resumed start so backtrack hysteresis
     // is measured from here, not from along-route 0.
     maxAlongFt = userAlongFt;
-    // Mute crossings that are now behind the resumed start point so we
-    // don't warn about intersections the user has already walked through.
+    // Mute crossings, hazards and named stops that are now behind the
+    // resumed start point so we don't announce things already walked past.
     if (trip.crossings && trip.crossings.length) {
       const muted = new Set<number>();
       trip.crossings.forEach((c, i) => {
         if (c.distanceAlongRouteFt <= userAlongFt + PASSED_FT) muted.add(i);
       });
       crossingsAnnounced = muted;
+    }
+    if (trip.hazards?.length) {
+      const muted = new Set<number>();
+      trip.hazards.forEach((h, i) => {
+        if (h.distanceAlongRouteFt <= userAlongFt + PASSED_FT) muted.add(i);
+      });
+      hazardsAnnounced = muted;
+    }
+    if (waypointAlongFts.length) {
+      const seen = new Set<number>();
+      waypointAlongFts.forEach((a, i) => {
+        if (a <= userAlongFt + PASSED_FT) seen.add(i);
+      });
+      waypointAnnounced = seen;
     }
     announce(
       `Starting from beacon ${idx} of ${totalBeacons - 1}.`,
@@ -1969,8 +2177,10 @@
       await requestOrientationPermission();
 
       // 2. Audio context (also requires user gesture).
-      engine = new AudioEngine({ mode, panMode, beaconSound, pulseHz });
+      engine = new AudioEngine({ mode, panMode, beaconSound, pulseHz, alignStyle });
       await engine.init();
+      if (alignedCue === "only") engine.setBeaconLevel(0);
+      alignedInCone = false;
 
       // 3. Sensors.
       const handle = await startSensors();
@@ -2034,8 +2244,9 @@
         }).then((h) => { headTrackHandle = h; });
       }
 
-      // 5. Audio loop.
+      // 5. Audio loop, announced by Soundscape's Route Start one-shot.
       engine.start();
+      engine.playRouteStart();
 
       // 5. Wake lock.
       await acquireWakeLock();
@@ -2193,8 +2404,45 @@
   function changeBeaconSound(s: BeaconSound): void {
     beaconSound = s;
     engine?.setBeaconSound(s);
-    const label = s === "sonar" ? "Sonar beacon." : s === "tick" ? "Tick beacon." : "Tone beacon.";
-    announce(label, { dedupeMs: 500 });
+    const labels: Record<BeaconSound, string> = {
+      tone: "Tone beacon.",
+      sonar: "Sonar beacon.",
+      tick: "Tick beacon.",
+      classic: "Classic beacon.",
+      mallet: "Mallet beacon.",
+      new: "New beacon.",
+      ping: "Ping beacon.",
+      signal: "Signal beacon.",
+    };
+    announce(labels[s], { dedupeMs: 500 });
+  }
+
+  function changeAlignStyle(s: AlignStyle): void {
+    if (alignStyle === s) return;
+    alignStyle = s;
+    localStorage.setItem("pharos.alignStyle", s);
+    engine?.setAlignStyle(s);
+    announce(
+      s === "inverted"
+        ? "Inverted beacon: calm on path, insistent off path."
+        : "Standard beacon: brightest when facing it.",
+      { dedupeMs: 500 },
+    );
+  }
+
+  function changeAlignedCue(m: AlignedCueMode): void {
+    if (alignedCue === m) return;
+    alignedCue = m;
+    localStorage.setItem("pharos.alignedCue", m);
+    engine?.setBeaconLevel(m === "only" ? 0 : 1);
+    // Re-arm the cone so enabling mid-alignment gives immediate feedback.
+    alignedInCone = false;
+    const labels: Record<AlignedCueMode, string> = {
+      off: "On-path vibration off.",
+      on: "On-path vibration on.",
+      only: "Vibration only: beacon sound muted, chimes stay on.",
+    };
+    announce(labels[m], { dedupeMs: 500 });
   }
 
   // Live-update the engine as the slider moves (oninput). The audible rate
@@ -2221,6 +2469,213 @@
   }
 
   onDestroy(() => { void stop(); });
+
+  // Destination arrival must be real: within the radius of the end point
+  // AND near the end ALONG the route. On a loop the end point is also the
+  // start point, so the haversine test alone fires the moment navigation
+  // begins; the along-route test (plus a "walked at least half of it"
+  // floor for loops) waits until the user has actually come around. For
+  // A -> B -> C walks whose path brushes past C early, the along-route
+  // test likewise keeps the arrival for the real end of the route.
+  function finalArrivalAllowed(
+    proj: { distanceAlongRouteFt: number; offRouteFt: number } | null,
+  ): boolean {
+    if (!proj || routeTotalFt <= 0) return true;
+    // Far off the polyline the projection is a guess; trust proximity.
+    if (proj.offRouteFt > SNAP_MAX_OFFROUTE_FT) return !loopLike;
+    const nearEndAlong =
+      routeTotalFt - proj.distanceAlongRouteFt <= Math.max(2 * arrivalRadiusFt, 100);
+    if (!nearEndAlong) return false;
+    if (loopLike && maxAlongFt < LOOP_MIN_PROGRESS * routeTotalFt) return false;
+    return true;
+  }
+
+  /** Named intermediate stops ("a water fountain", "Bethesda Fountain"):
+   *  announce arrival prominently and say what comes next and how far. */
+  function checkWaypoints(
+    proj: { distanceAlongRouteFt: number; offRouteFt: number } | null,
+    effPos: LonLat,
+  ): void {
+    const t = trip;
+    if (!t?.waypoints || !t.waypointLabels || !engine) return;
+    const onRoute = proj != null && proj.offRouteFt <= SNAP_MAX_OFFROUTE_FT;
+    for (let i = 0; i < t.waypoints.length; i++) {
+      const label = t.waypointLabels[i];
+      if (!label || waypointAnnounced.has(i)) continue;
+      const along = waypointAlongFts[i];
+      const reached =
+        (onRoute && proj.distanceAlongRouteFt >= along - arrivalRadiusFt) ||
+        haversineFt(effPos, t.waypoints[i]) <= arrivalRadiusFt;
+      if (!reached) continue;
+      waypointAnnounced = new Set([...waypointAnnounced, i]);
+      let nextIdx = -1;
+      for (let j = i + 1; j < t.waypoints.length; j++) {
+        if (t.waypointLabels[j] && !waypointAnnounced.has(j)) {
+          nextIdx = j;
+          break;
+        }
+      }
+      const nextLabel = nextIdx >= 0 ? t.waypointLabels[nextIdx]! : null;
+      const aheadFt = nextIdx >= 0 ? waypointAlongFts[nextIdx] - along : routeTotalFt - along;
+      const dest = t.roundtrip || loopLike ? "back to your start" : "your destination";
+      engine.playArrival();
+      void arrivalHaptic();
+      announce(
+        `You have reached ${label}. ` +
+          (nextLabel ? `Next stop, ${nextLabel}, ` : `Then ${dest}, `) +
+          `${fmtDist(Math.max(0, aheadFt))} ahead.`,
+        { interrupt: true, dedupeMs: 5000 },
+      );
+      break;
+    }
+  }
+
+  /** Mapped construction / closures ahead: heads-up plus the re-route
+   *  offer (the button is on screen; auto re-route also kicks in if the
+   *  closure pushes them off the path). */
+  function checkHazards(
+    proj: { distanceAlongRouteFt: number; offRouteFt: number } | null,
+  ): void {
+    const hazards = trip?.hazards;
+    if (!hazards?.length || !proj || !engine) return;
+    const userAlong = proj.distanceAlongRouteFt;
+    const speedFps =
+      Math.max(DEFAULT_SPEED_MPS, position?.speedMps ?? DEFAULT_SPEED_MPS) * FT_PER_M;
+    const warnFt = Math.max(HAZARD_MIN_WARN_FT, speedFps * HAZARD_WARN_SEC);
+    for (let i = 0; i < hazards.length; i++) {
+      if (hazardsAnnounced.has(i)) continue;
+      const h: HazardWaypoint = hazards[i];
+      const aheadFt = h.distanceAlongRouteFt - userAlong;
+      if (aheadFt < -PASSED_FT) {
+        hazardsAnnounced.add(i);
+        continue;
+      }
+      if (aheadFt > warnFt) break;
+      hazardsAnnounced.add(i);
+      void crossingHaptic();
+      announce(
+        `Caution: ${h.description} mapped ${fmtDist(Math.max(0, aheadFt))} ahead. ` +
+          `If the way is blocked, tap Re-route from here.`,
+        { interrupt: true, dedupeMs: 4000 },
+      );
+      break;
+    }
+  }
+
+  /** Swap in a new trip mid-walk and reset every per-trip counter so the
+   *  first fix re-syncs against the new polyline. */
+  function adoptTrip(next: Trip): void {
+    trip = next;
+    void saveCurrentTrip(next);
+    beaconIdx = 0;
+    startSynced = false;
+    maxAlongFt = 0;
+    lastProjAlongFt = null;
+    userAlongFt = null;
+    offRouteCount = 0;
+    backtrackCandidate = null;
+    missedBeaconCount = 0;
+    crossingsAnnounced = new Set();
+    hazardsAnnounced = new Set();
+    waypointAnnounced = new Set();
+    lastBeaconAnnounceAlongFt = -Infinity;
+  }
+
+  /**
+   * Plan a fresh route from the user's current position through the
+   * stops not yet reached to the original destination, with the trip's
+   * own profile, drift budget and step. Automatic after a persistent
+   * off-route, or on demand (construction, a closed gate, "I'd rather go
+   * this way").
+   */
+  async function rerouteFromHere(reason: "auto" | "manual"): Promise<void> {
+    const t = trip;
+    if (!t || rerouting) return;
+    const pos = userMapPos ?? position?.position ?? null;
+    if (!pos) {
+      announce("I don't have your position yet. Try again in a moment.", { interrupt: true });
+      return;
+    }
+    rerouting = true;
+    lastRerouteAt = Date.now();
+    announce(
+      reason === "auto" ? "Off route. Re-routing from here." : "Re-routing from here.",
+      { interrupt: true },
+    );
+    try {
+      const along = userAlongFt ?? maxAlongFt;
+      const remaining: number[] = [];
+      (t.waypoints ?? []).forEach((_, i) => {
+        if (waypointAlongFts[i] > along + PASSED_FT && !waypointAnnounced.has(i)) {
+          remaining.push(i);
+        }
+      });
+      const next = await buildTrip({
+        start: { pos, label: t.startLabel },
+        end: { pos: t.end, label: t.endLabel },
+        vias: remaining.map((i) => t.waypoints![i]),
+        viaLabels: remaining.map((i) => t.waypointLabels?.[i] ?? null),
+        roundtrip: t.roundtrip,
+        nlUtterance: t.nlUtterance,
+        profile: t.profile ?? "pedestrian",
+        driftFt: t.driftBudgetFt,
+        stepFt: t.stepFt ?? 20,
+        targetLengthFt: t.targetLengthFt,
+        rerouteCount: (t.rerouteCount ?? 0) + 1,
+      });
+      adoptTrip(next);
+      const beacons = Math.max(0, next.tune.result.beacons.length - 1);
+      const lenFt = polylineLengthFt(next.route.coords);
+      const dest = next.roundtrip ? "back to your start" : "to your destination";
+      announce(
+        `New route ready. ${beacons} beacons, ${fmtDist(lenFt)} ${dest}. ` +
+          `Walk to bring the audio to the centre of your hearing.`,
+        { interrupt: true },
+      );
+    } catch (e) {
+      const msg = e instanceof PlanError ? e.message : (e as Error).message;
+      announce(`Re-routing failed: ${msg} Keep following the original route.`, {
+        interrupt: true,
+      });
+    } finally {
+      rerouting = false;
+    }
+  }
+
+  function toggleAutoReroute(on: boolean): void {
+    autoReroute = on;
+    localStorage.setItem("pharos.autoReroute", on ? "1" : "0");
+    announce(on ? "Automatic re-routing on." : "Automatic re-routing off.", {
+      dedupeMs: 500,
+    });
+  }
+
+  /** Speakable distance: feet when close, miles when far. */
+  function fmtDist(ft: number): string {
+    if (ft < 1000) return `${Math.max(10, Math.round(ft / 10) * 10)} feet`;
+    return `${(ft / 5280).toFixed(1)} miles`;
+  }
+
+  /** "Where am I?": the three distances, kept distinct on purpose -- the
+   *  next beacon is a steering cue, the next stop and the destination are
+   *  how much walk is left. */
+  function announceProgress(): void {
+    const t = trip;
+    if (!t) return;
+    const parts: string[] = [];
+    if (distanceFt != null && beaconIdx < totalBeacons) {
+      parts.push(`Next beacon, ${beaconIdx} of ${totalBeacons - 1}, ${fmtDist(distanceFt)} ${fmtBearing(bearingDiff)}.`);
+    }
+    if (nextStop) parts.push(`Next stop, ${nextStop.label}, ${fmtDist(nextStop.aheadFt)} ahead.`);
+    if (remainingToEndFt != null) {
+      const minutes = Math.max(1, Math.round(remainingToEndFt / 256));
+      const dest = t.roundtrip || loopLike ? "Back to your start" : "Your destination";
+      parts.push(`${dest}, ${fmtDist(remainingToEndFt)}, about ${minutes} minutes.`);
+    } else {
+      parts.push("Waiting for a GPS fix to measure the route.");
+    }
+    announce(parts.join(" "), { interrupt: true });
+  }
 
   function fmtBearing(diff: number | null): string {
     if (diff == null) return "--";
@@ -2573,17 +3028,31 @@
       {trip.startLabel ?? "Start"} <span aria-hidden="true">→</span> {trip.endLabel ?? "End"}
     </p>
 
-    <RouteMap
-      routeCoords={trip.route.coords}
-      beacons={trip.tune.result.beacons}
-      beaconKinds={trip.beaconKinds ?? []}
-      nextBeaconIdx={beaconIdx}
-      userPos={userMapPos ?? position?.position ?? null}
-      accuracyM={position?.accuracyM ?? null}
-      arrivalRadiusFt={arrivalRadiusFt}
-      crossings={trip.crossings ?? []}
-      surface={trip.surface ?? []}
-    />
+    <div class="row">
+      <button type="button" onclick={() => (showMap = !showMap)}
+              aria-pressed={showMap}>
+        {showMap ? "Hide map" : "Show map"}
+      </button>
+      <button type="button" onclick={() => void onLogRoute()} disabled={logBusy}>
+        {logBusy ? "Logging..." : "Log route"}
+      </button>
+    </div>
+    {#if logStatus}
+      <p class="muted small" aria-live="polite">{logStatus}</p>
+    {/if}
+    {#if showMap}
+      <RouteMap
+        routeCoords={trip.route.coords}
+        beacons={trip.tune.result.beacons}
+        beaconKinds={trip.beaconKinds ?? []}
+        nextBeaconIdx={beaconIdx}
+        userPos={userMapPos ?? position?.position ?? null}
+        accuracyM={position?.accuracyM ?? null}
+        arrivalRadiusFt={arrivalRadiusFt}
+        crossings={trip.crossings ?? []}
+        surface={trip.surface ?? []}
+      />
+    {/if}
 
     {#if !running && !arrived}
       {#if error}
@@ -2616,6 +3085,18 @@
           <span class="value">{fmtBearing(bearingDiff)}</span>
         </div>
         <div class="cell">
+          <span class="label">{trip.roundtrip || loopLike ? "To start" : "To destination"}</span>
+          <span class="value">
+            {remainingToEndFt == null ? "--" : fmtDist(remainingToEndFt)}
+          </span>
+        </div>
+        <div class="cell">
+          <span class="label">Next stop</span>
+          <span class="value">
+            {nextStop ? `${nextStop.label} · ${fmtDist(nextStop.aheadFt)}` : "—"}
+          </span>
+        </div>
+        <div class="cell">
           <span class="label">GPS</span>
           <span class="value">
             {position == null
@@ -2632,6 +3113,20 @@
           </span>
         </div>
       </div>
+      <div class="row">
+        <button type="button" class="big" onclick={announceProgress}>
+          Where am I?
+        </button>
+        <button type="button" class="big" onclick={() => void rerouteFromHere("manual")}
+                disabled={rerouting}>
+          {rerouting ? "Re-routing..." : "Re-route from here"}
+        </button>
+      </div>
+      {#if trip.rerouteCount}
+        <p class="muted small">
+          Re-routed {trip.rerouteCount === 1 ? "once" : `${trip.rerouteCount} times`} this walk.
+        </p>
+      {/if}
       {#if audioRouteDebug}
         <p class="muted small">Audio route: {audioRouteDebug}</p>
       {/if}
@@ -2657,7 +3152,7 @@
             max="4"
             step="0.1"
             value={pulseHz}
-            disabled={mode !== "rhythmic"}
+            disabled={mode !== "rhythmic" || isBandSound(beaconSound)}
             aria-label="Beacon pulse rate, pulses per second"
             aria-valuetext={`${pulseHz.toFixed(1)} per second`}
             oninput={(e) => setPulseRateLive(+e.currentTarget.value)}
@@ -2666,7 +3161,9 @@
           <span class="rate-end" aria-hidden="true">Fast</span>
           <span class="rate-value" aria-hidden="true">{pulseHz.toFixed(1)}/s</span>
         </div>
-        {#if mode !== "rhythmic"}
+        {#if isBandSound(beaconSound)}
+          <p class="rate-hint">This beacon has a built-in rhythm.</p>
+        {:else if mode !== "rhythmic"}
           <p class="rate-hint">Rate applies in Rhythmic mode.</p>
         {/if}
       </fieldset>
@@ -2694,6 +3191,46 @@
         <button type="button" class:selected={beaconSound === "tick"}
                 aria-pressed={beaconSound === "tick"}
                 onclick={() => changeBeaconSound("tick")}>Tick</button>
+        <!-- Soundscape band sets: alignment picked by track (Behind / A /
+             A+ with its perfect-alignment ding), not by pitch bend. -->
+        <button type="button" class:selected={beaconSound === "classic"}
+                aria-pressed={beaconSound === "classic"}
+                onclick={() => changeBeaconSound("classic")}>Classic</button>
+        <button type="button" class:selected={beaconSound === "mallet"}
+                aria-pressed={beaconSound === "mallet"}
+                onclick={() => changeBeaconSound("mallet")}>Mallet</button>
+        <button type="button" class:selected={beaconSound === "new"}
+                aria-pressed={beaconSound === "new"}
+                onclick={() => changeBeaconSound("new")}>New</button>
+        <button type="button" class:selected={beaconSound === "ping"}
+                aria-pressed={beaconSound === "ping"}
+                onclick={() => changeBeaconSound("ping")}>Ping</button>
+        <button type="button" class:selected={beaconSound === "signal"}
+                aria-pressed={beaconSound === "signal"}
+                onclick={() => changeBeaconSound("signal")}>Signal</button>
+      </fieldset>
+
+      <fieldset class="mode-switch">
+        <legend>Beacon style</legend>
+        <button type="button" class:selected={alignStyle === "normal"}
+                aria-pressed={alignStyle === "normal"}
+                onclick={() => changeAlignStyle("normal")}>Standard</button>
+        <button type="button" class:selected={alignStyle === "inverted"}
+                aria-pressed={alignStyle === "inverted"}
+                onclick={() => changeAlignStyle("inverted")}>Calm on path</button>
+      </fieldset>
+
+      <fieldset class="mode-switch">
+        <legend>On-path vibration</legend>
+        <button type="button" class:selected={alignedCue === "off"}
+                aria-pressed={alignedCue === "off"}
+                onclick={() => changeAlignedCue("off")}>Off</button>
+        <button type="button" class:selected={alignedCue === "on"}
+                aria-pressed={alignedCue === "on"}
+                onclick={() => changeAlignedCue("on")}>With sound</button>
+        <button type="button" class:selected={alignedCue === "only"}
+                aria-pressed={alignedCue === "only"}
+                onclick={() => changeAlignedCue("only")}>Vibration only</button>
       </fieldset>
 
       <fieldset class="mode-switch">
@@ -2714,6 +3251,16 @@
         <button type="button" class:selected={snapToRoute}
                 aria-pressed={snapToRoute}
                 onclick={() => changeSnap(true)}>Snap to route</button>
+      </fieldset>
+
+      <fieldset class="mode-switch">
+        <legend>Off route</legend>
+        <button type="button" class:selected={!autoReroute}
+                aria-pressed={!autoReroute}
+                onclick={() => toggleAutoReroute(false)}>Warn only</button>
+        <button type="button" class:selected={autoReroute}
+                aria-pressed={autoReroute}
+                onclick={() => toggleAutoReroute(true)}>Auto re-route</button>
       </fieldset>
 
       {@render calloutMenu()}
@@ -2740,6 +3287,9 @@
   h1 { font-size: 1.5rem; font-weight: 700; margin: 0.25rem 0 0; }
   .route { font-size: 1.05rem; margin: 0; color: var(--text-muted); }
   .muted { color: var(--text-muted); }
+  .small { font-size: 0.9rem; }
+  .row { display: flex; gap: 0.5rem; }
+  .row button { flex: 1; }
   .scout-note { font-size: 0.9rem; margin: 0.25rem 0 0; }
   .scout-preview {
     display: flex;

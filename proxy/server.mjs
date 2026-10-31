@@ -6,6 +6,10 @@
  *
  *   POST /nl-route  {utterance: string, near: [lon, lat] | null}
  *     -> 200 {intent, model} | 400 | 429 | 502
+ *   POST /log-route {trip payload from the app's "Log route" button}
+ *     -> 200 {ok, id} | 400 | 429      (appended to ROUTE_LOG_DIR as JSONL)
+ *   GET  /route-logs -> NDJSON of everything logged so far. If the
+ *     ROUTE_LOG_TOKEN secret is set, requires ?token=<it> (or Bearer).
  *   GET  /healthz   -> 200 "ok"   (also used by the app as a pre-warm ping)
  *
  * The system prompt is pinned here (prompt-injection boundary — the
@@ -14,7 +18,7 @@
  */
 import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
-import { stat as fsStat } from "node:fs/promises";
+import { appendFile, mkdir, stat as fsStat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -30,6 +34,8 @@ import { INTENT_SCHEMA, SYSTEM_PROMPT } from "./prompt.mjs";
 
 const PORT = Number(process.env.PORT ?? 8080);
 const MAX_UTTERANCE_CHARS = 500;
+const MAX_PLACE_NAME_CHARS = 80;
+const MAX_NEARBY_PLACES = 40;
 
 // CORS matters only for browser dev (vite); the app's CapacitorHttp
 // requests go through native URLSession and skip CORS entirely.
@@ -39,23 +45,27 @@ const ALLOWED_ORIGINS = new Set([
   "http://localhost:5173",
 ]);
 
-// In-memory token bucket per client IP. Single-machine app, so no shared
-// store needed. 10 requests/min, burst 3.
-const BUCKET_CAPACITY = 3;
-const REFILL_PER_MS = 10 / 60_000;
-const buckets = new Map();
-function allowRequest(ip, now = Date.now()) {
-  let b = buckets.get(ip);
-  if (!b) {
-    b = { tokens: BUCKET_CAPACITY, at: now };
-    buckets.set(ip, b);
-  }
-  b.tokens = Math.min(BUCKET_CAPACITY, b.tokens + (now - b.at) * REFILL_PER_MS);
-  b.at = now;
-  if (b.tokens < 1) return false;
-  b.tokens -= 1;
-  return true;
+// In-memory token buckets per client IP. Single-machine app, so no shared
+// store needed. /nl-route: 10 requests/min, burst 3. /log-route gets its
+// own bucket so a burst of route logging never starves NL parsing.
+function makeLimiter(capacity, perMinute) {
+  const refillPerMs = perMinute / 60_000;
+  const buckets = new Map();
+  return function allow(ip, now = Date.now()) {
+    let b = buckets.get(ip);
+    if (!b) {
+      b = { tokens: capacity, at: now };
+      buckets.set(ip, b);
+    }
+    b.tokens = Math.min(capacity, b.tokens + (now - b.at) * refillPerMs);
+    b.at = now;
+    if (b.tokens < 1) return false;
+    b.tokens -= 1;
+    return true;
+  };
 }
+const allowRequest = makeLimiter(3, 10);
+const allowLogRequest = makeLimiter(5, 12);
 
 const client = new Anthropic(); // ANTHROPIC_API_KEY from env (Fly secret)
 
@@ -73,6 +83,20 @@ export async function handleNlRoute(body, llm = client) {
     body.near.every((v) => typeof v === "number" && Number.isFinite(v))
       ? body.near
       : null;
+  // Grounding context from the app (best-effort, both optional): the park
+  // the user is standing in and nearby mapped feature names. Lets the
+  // model repair speech-to-text errors against real names and keep the
+  // walk inside the park. Sanitized hard — it is client input.
+  const current_park =
+    typeof body?.current_park === "string" && body.current_park.trim()
+      ? body.current_park.trim().slice(0, MAX_PLACE_NAME_CHARS)
+      : null;
+  const nearby_places = Array.isArray(body?.nearby_places)
+    ? body.nearby_places
+        .filter((v) => typeof v === "string" && v.trim())
+        .map((v) => v.trim().slice(0, MAX_PLACE_NAME_CHARS))
+        .slice(0, MAX_NEARBY_PLACES)
+    : [];
 
   let msg;
   try {
@@ -89,7 +113,12 @@ export async function handleNlRoute(body, llm = client) {
       messages: [
         {
           role: "user",
-          content: JSON.stringify({ utterance, user_location: near }),
+          content: JSON.stringify({
+            utterance,
+            user_location: near,
+            current_park,
+            nearby_places,
+          }),
         },
       ],
     });
@@ -110,6 +139,78 @@ export async function handleNlRoute(body, llm = client) {
   } catch {
     return { status: 502, json: { error: "llm_failed", message: "unparseable output" } };
   }
+}
+
+// ------------------------------------------------------------------------ //
+// Route logging: the app's "Log route" button posts the full generated
+// trip (NL utterance, route coords, beacons, tuning) so we can evaluate
+// mapping accuracy offline. Appended as one JSON line per log to a file
+// on the Fly volume (fly.toml [mounts] -> /data); falls back to a local
+// ./route-logs dir when /data isn't writable (dev machines, tests).
+// ------------------------------------------------------------------------ //
+const ROUTE_LOG_DIR = process.env.ROUTE_LOG_DIR ?? "/data";
+const ROUTE_LOG_FALLBACK = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "route-logs",
+);
+const ROUTE_LOG_FILE = "route-logs.jsonl";
+const MAX_LOG_BODY_BYTES = 2 * 1024 * 1024;
+
+let logDirPromise = null;
+function routeLogDir() {
+  logDirPromise ??= mkdir(ROUTE_LOG_DIR, { recursive: true })
+    .then(() => ROUTE_LOG_DIR)
+    .catch(() =>
+      mkdir(ROUTE_LOG_FALLBACK, { recursive: true }).then(
+        () => ROUTE_LOG_FALLBACK,
+      ),
+    );
+  return logDirPromise;
+}
+
+let logSeq = 0;
+export async function handleLogRoute(body) {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    return {
+      status: 400,
+      json: { error: "bad_request", message: "JSON object required" },
+    };
+  }
+  const coords = body?.route?.coords;
+  if (!Array.isArray(coords) || coords.length < 2) {
+    return {
+      status: 400,
+      json: { error: "bad_request", message: "route.coords required" },
+    };
+  }
+  const id = `${Date.now().toString(36)}-${(logSeq++).toString(36)}`;
+  const entry = { id, receivedAt: new Date().toISOString(), ...body };
+  const dir = await routeLogDir();
+  try {
+    await appendFile(
+      path.join(dir, ROUTE_LOG_FILE),
+      JSON.stringify(entry) + "\n",
+    );
+  } catch (err) {
+    return {
+      status: 500,
+      json: { error: "log_failed", message: String(err?.message ?? err) },
+    };
+  }
+  return { status: 200, json: { ok: true, id } };
+}
+
+/** Reader auth for GET /route-logs: open when no token is configured
+ *  (single-researcher dev setup), locked to the secret once one is set
+ *  (fly secrets set ROUTE_LOG_TOKEN=... -a pharos-nl). */
+function logReadAllowed(req) {
+  const want = process.env.ROUTE_LOG_TOKEN;
+  if (!want) return true;
+  const url = new URL(req.url, "http://x");
+  const got =
+    url.searchParams.get("token") ??
+    (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+  return got === want;
 }
 
 function corsHeaders(req) {
@@ -213,28 +314,59 @@ export function createProxyServer(llm = client) {
       createReadStream(file).pipe(res);
       return;
     }
-    if (req.method === "OPTIONS" && req.url === "/nl-route") {
+    if (req.method === "GET" && req.url?.startsWith("/route-logs")) {
+      if (!logReadAllowed(req)) {
+        send(res, 403, cors, { error: "forbidden" });
+        return;
+      }
+      const file = path.join(await routeLogDir(), ROUTE_LOG_FILE);
+      let stat;
+      try {
+        stat = await fsStat(file);
+      } catch {
+        res.writeHead(200, { "Content-Type": "application/x-ndjson", ...cors });
+        res.end("");
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": "application/x-ndjson",
+        "Content-Length": String(stat.size),
+        ...cors,
+      });
+      createReadStream(file).pipe(res);
+      return;
+    }
+    if (
+      req.method === "OPTIONS" &&
+      (req.url === "/nl-route" || req.url === "/log-route")
+    ) {
       res.writeHead(204, cors);
       res.end();
       return;
     }
-    if (req.method !== "POST" || req.url !== "/nl-route") {
+    const isNlRoute = req.method === "POST" && req.url === "/nl-route";
+    const isLogRoute = req.method === "POST" && req.url === "/log-route";
+    if (!isNlRoute && !isLogRoute) {
       send(res, 404, cors, { error: "not_found" });
       return;
     }
 
     const ip =
       req.headers["fly-client-ip"] ?? req.socket.remoteAddress ?? "unknown";
-    if (!allowRequest(String(ip))) {
+    const allow = isLogRoute ? allowLogRequest : allowRequest;
+    if (!allow(String(ip))) {
       send(res, 429, cors, { error: "rate_limited" });
       return;
     }
 
+    // Trip payloads carry a full route polyline + beacons, so /log-route
+    // gets a much larger body ceiling than the one-utterance /nl-route.
+    const maxBody = isLogRoute ? MAX_LOG_BODY_BYTES : 4096;
     let raw = "";
     req.setEncoding("utf8");
     for await (const chunk of req) {
       raw += chunk;
-      if (raw.length > 4096) {
+      if (raw.length > maxBody) {
         send(res, 400, cors, { error: "bad_request", message: "body too large" });
         req.destroy();
         return;
@@ -247,7 +379,9 @@ export function createProxyServer(llm = client) {
       send(res, 400, cors, { error: "bad_request", message: "invalid JSON" });
       return;
     }
-    const { status, json } = await handleNlRoute(body, llm);
+    const { status, json } = isLogRoute
+      ? await handleLogRoute(body)
+      : await handleNlRoute(body, llm);
     send(res, status, cors, json);
   });
 }
