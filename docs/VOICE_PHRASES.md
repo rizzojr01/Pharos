@@ -10,24 +10,31 @@ geocoder bias are tuned there. Swap in any named place near you.
 ## What the parser can and cannot do
 
 The proxy (`proxy/prompt.mjs`) turns speech into **named places** plus a
-loop flag, an optional facility stop, and a route-style hint. It does
-**not** understand time, distance, or step counts.
+loop flag, an optional facility stop, a route-style hint, and, for
+open-ended requests, a **duration or distance**. The app (`app/src/lib/
+nlRoute.ts`) does the geometry: it looks up the park you are standing in
+and the named features within a short walk, hands those names to the
+model so it can repair speech-to-text slips ("central park sue" -> Zoo),
+builds candidate loops for "a 20 minute walk", and asks one clarifying
+question when a phrase has two plausible readings.
 
 | Works | Does not work (yet) |
 | --- | --- |
-| "from A to B" | "a 10 minute walk" |
-| "around X and back" | "a one mile loop" |
-| "from A past B to C" | "walk me somewhere quiet" |
-| "with a bathroom stop" | "the same route as yesterday" |
-| "from here" (uses GPS) | "north" / "toward the river" without a place name |
-
-A request with no destination and no place name ("go for a 10 minute
-walk and end up where I started") will fail with *"I didn't understand
-that route. Try rephrasing."* Use a loop phrase from section C instead.
+| "from A to B" | "walk me somewhere quiet" (no place, no length) |
+| "around X and back" | "the same route as yesterday" |
+| "from A past B to C" | "north" / "toward the river" without a place name |
+| "with a bathroom stop" | |
+| "from here" (uses GPS) | |
+| "a 10 minute walk" / "a one mile loop" (section G) | |
 
 Limits: at most 3 named waypoints and 2 facility stops per request.
 Facility words the parser knows: bathroom / restroom, water fountain,
 bench, cafe, shelter.
+
+Hidden assumptions the planner applies: a walk stays in the park you are
+in; "a walk" with no destination ends where it started; a destination
+outside your park is read back with a warning ("... is outside Central
+Park, about 1.2 miles away") and only planned after you confirm.
 
 ## A. Getting to destination A
 
@@ -94,7 +101,7 @@ pedestrian profile. "shortest" and "fastest" select shortest.
 
 1. "Walk me around the flurble." (unknown place, expect the spoken fallback to the search boxes)
 2. "Take me to the reservoir." said from another city (expect "couldn't find ... nearby")
-3. "Go for a 10 minute walk." (no place named, expect "didn't understand that route")
+3. "Take me to Prospect Park." said from inside Central Park (expect the read-back to warn it is outside the park and offer Confirm anyway / Cancel)
 4. Airplane mode, then any phrase (expect the spoken network error; manual planning still works)
 
 ## Proxy check without the app
@@ -107,3 +114,45 @@ curl -X POST https://pharos-nl.fly.dev/nl-route \
 
 Expect `roundtrip: true`, `end_query: null`, and the reservoir in
 `via_queries`.
+
+## G. Open-ended walks (co-planning)
+
+1. "I want to go on a twenty minute walk."
+2. "Take me for a walk." (no length: Pharos assumes 20 minutes)
+3. "A one mile loop from here."
+4. "Stretch my legs for ten minutes."
+5. "A half hour walk, smooth route."
+
+Pharos builds up to three candidate loops that start and end where you
+are, each past two mapped landmarks at about the right distance
+("Option 1: past Bethesda Fountain and Bow Bridge"), reads them out, and
+shows one button per option. Pick one, then Confirm. Before planning,
+Pharos routes the loop and speaks its real length ("This loop is about
+1.1 miles, 22 minutes"). With no landmarks nearby it offers three
+compass-spread loops instead and rescales them to hit the length.
+
+## H. Clarification
+
+1. "Take me to central park center." (expect: "Did you mean the Central
+   Park Zoo, or the center of Central Park?" with answer buttons)
+2. "Walk me to the fountain." when two named fountains are nearby.
+
+Tap an answer (or say the whole request again). Pharos never asks twice:
+the answer is appended to your request and planning continues.
+
+## While walking
+
+- **Where am I?** speaks three distinct distances: the next beacon
+  (steering), the next named stop, and the destination (or back to the
+  start) with an estimated time.
+- Reaching a named stop ("a water fountain", "Bethesda Fountain") is
+  announced with what comes next and how far.
+- Off route is called out after two GPS fixes more than ~40 ft from the
+  path. With **Auto re-route** on (default), continuing off route for a
+  few more seconds re-plans from where you are through the remaining
+  stops. **Re-route from here** does the same on demand.
+- Mapped construction or a closed path on the route is announced about
+  twelve seconds ahead with the re-route suggestion.
+- On a loop, "arrived" is only spoken after you have walked at least half
+  of the route and are back near the start along the path, so standing
+  at the start no longer ends the walk instantly.

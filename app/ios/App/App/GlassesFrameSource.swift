@@ -154,6 +154,13 @@ final class GlassesFrameSource: @unchecked Sendable {
     // MARK: Configure
 
     private static var configuredOnce = false
+    /// True when `Wearables.configure()` threw. Every later SDK entry point
+    /// checks this and degrades to "unsupported" instead of touching
+    /// `Wearables.shared`, which traps when the toolkit is unconfigured.
+    /// That trap is the crash path when the glasses (or Meta AI) are not
+    /// present: an availability probe or a glasses-mode restore on launch
+    /// would otherwise bring the whole app down.
+    private(set) static var configureFailed = false
     /// Idempotent Wearables.configure() (must run before any other SDK
     /// call; AppDelegate invokes this at launch).
     static func ensureConfigured() {
@@ -161,9 +168,15 @@ final class GlassesFrameSource: @unchecked Sendable {
         configuredOnce = true
         do { try Wearables.configure() } catch {
             NSLog("[Glasses] Wearables.configure failed: \(error)")
+            configureFailed = true
+            return
         }
         shared.watchRegistration()
     }
+
+    /// Speakable reason handed to JS when the toolkit is unusable.
+    static let unavailableDetail =
+        "Meta glasses support could not start on this phone. Make sure the Meta AI app is installed, then relaunch Pharos."
 
     /// SDK handles built against a registration die with it. Drop them so
     /// the next connect rebuilds from scratch (the lazy selector accessor
@@ -271,6 +284,13 @@ final class GlassesFrameSource: @unchecked Sendable {
     }
 
     private func startSupervision() {
+        // Unconfigured toolkit (no Meta AI / configure() threw): nothing to
+        // supervise, and the loop below reads `Wearables.shared`.
+        Self.ensureConfigured()
+        guard !Self.configureFailed else {
+            emitStatus("error", detail: Self.unavailableDetail)
+            return
+        }
         lock.lock()
         let already = superviseTask != nil
         lock.unlock()
@@ -402,6 +422,10 @@ final class GlassesFrameSource: @unchecked Sendable {
     /// failing.
     private func connectOnce() async -> ConnectResult {
         Self.ensureConfigured()
+        guard !Self.configureFailed else {
+            emitStatus("error", detail: Self.unavailableDetail)
+            return .failed(Self.unavailableDetail)
+        }
         let wearables = Wearables.shared
 
         // 1. Registration. Right after the user approves in Meta AI and
@@ -863,6 +887,14 @@ public class MetaGlassesPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func glassesAvailability(_ call: CAPPluginCall) {
         Task {
             GlassesFrameSource.ensureConfigured()
+            // Unconfigured toolkit: report "not supported" so the JS side
+            // hides the glasses UI, exactly like a build without the SDK.
+            // (`Wearables.shared` would trap here.)
+            guard !GlassesFrameSource.configureFailed else {
+                call.resolve(["supported": false, "state": "error",
+                              "detail": GlassesFrameSource.unavailableDetail])
+                return
+            }
             let wearables = Wearables.shared
             let registered = wearables.registrationState == .registered
             var permission = "unknown"
@@ -882,6 +914,10 @@ public class MetaGlassesPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func startRegistration(_ call: CAPPluginCall) {
         Task {
             GlassesFrameSource.ensureConfigured()
+            guard !GlassesFrameSource.configureFailed else {
+                call.reject(GlassesFrameSource.unavailableDetail)
+                return
+            }
             do {
                 try await Wearables.shared.startRegistration()
                 call.resolve([
@@ -901,6 +937,10 @@ public class MetaGlassesPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func reregister(_ call: CAPPluginCall) {
         Task {
             GlassesFrameSource.ensureConfigured()
+            guard !GlassesFrameSource.configureFailed else {
+                call.reject(GlassesFrameSource.unavailableDetail)
+                return
+            }
             GlassesFrameSource.shared.setSuppressExternalUnreg(true)
             defer { GlassesFrameSource.shared.setSuppressExternalUnreg(false) }
             GlassesFrameSource.shared.stop()

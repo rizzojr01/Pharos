@@ -11,9 +11,10 @@
 
 import type { BeaconKind, LonLat } from "./beacon";
 import type { TuneResult } from "./beacon";
-import type { RouteResult } from "./routing";
+import type { Profile, RouteResult } from "./routing";
 import type { CrossingWaypoint } from "./crossings";
 import type { ForkWaypoint } from "./forks";
+import type { HazardWaypoint } from "./hazards";
 import type { SurfaceSegment } from "./surface";
 
 export interface Trip {
@@ -26,8 +27,24 @@ export interface Trip {
    *  (natural-language loop/via plans). Absent on plain start->end trips;
    *  route.coords always carries the full resulting polyline either way. */
   waypoints?: LonLat[];
+  /** Speakable name per waypoint, parallel to `waypoints`. null marks a
+   *  geometric via (loop perimeter point, synthetic loop corner) that is
+   *  never announced; named stops are announced on arrival. Absent on
+   *  legacy trips (treat as all null). */
+  waypointLabels?: (string | null)[];
   /** True when the trip was planned as a loop (end == start). */
   roundtrip?: boolean;
+  /** Routing profile the route was fetched with; re-routing reuses it.
+   *  Absent on legacy trips (treat as "pedestrian"). */
+  profile?: Profile;
+  /** Beacon placement resample step the tune ran with; re-routing reuses
+   *  it. Absent on legacy trips (treat as 20). */
+  stepFt?: number;
+  /** Number of times this trip has been re-routed mid-walk (0/absent for
+   *  the originally planned route). */
+  rerouteCount?: number;
+  /** Open-ended walk: the length the loop was aimed at. */
+  targetLengthFt?: number;
   /** The natural-language utterance this plan came from, kept so "Log
    *  route" can pair the generated route with the words that produced it
    *  for offline mapping-accuracy evaluation. Absent on manual plans. */
@@ -47,6 +64,9 @@ export interface Trip {
   /** OSM-sourced walkway forks (decision points) projected onto the route.
    *  Empty/absent when Overpass was unavailable at plan time. */
   forks?: ForkWaypoint[];
+  /** OSM-mapped construction / closed segments projected onto the route.
+   *  Empty/absent when Overpass was unavailable or none were nearby. */
+  hazards?: HazardWaypoint[];
   /** Per-beacon role, parallel to tune.result.beacons: "crossing" beacons
    *  sit at street crossings, render amber, and speak a safety clause.
    *  Absent on legacy trips (treat as all "normal"). */

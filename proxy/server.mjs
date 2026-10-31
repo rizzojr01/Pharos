@@ -34,6 +34,8 @@ import { INTENT_SCHEMA, SYSTEM_PROMPT } from "./prompt.mjs";
 
 const PORT = Number(process.env.PORT ?? 8080);
 const MAX_UTTERANCE_CHARS = 500;
+const MAX_PLACE_NAME_CHARS = 80;
+const MAX_NEARBY_PLACES = 40;
 
 // CORS matters only for browser dev (vite); the app's CapacitorHttp
 // requests go through native URLSession and skip CORS entirely.
@@ -81,6 +83,20 @@ export async function handleNlRoute(body, llm = client) {
     body.near.every((v) => typeof v === "number" && Number.isFinite(v))
       ? body.near
       : null;
+  // Grounding context from the app (best-effort, both optional): the park
+  // the user is standing in and nearby mapped feature names. Lets the
+  // model repair speech-to-text errors against real names and keep the
+  // walk inside the park. Sanitized hard — it is client input.
+  const current_park =
+    typeof body?.current_park === "string" && body.current_park.trim()
+      ? body.current_park.trim().slice(0, MAX_PLACE_NAME_CHARS)
+      : null;
+  const nearby_places = Array.isArray(body?.nearby_places)
+    ? body.nearby_places
+        .filter((v) => typeof v === "string" && v.trim())
+        .map((v) => v.trim().slice(0, MAX_PLACE_NAME_CHARS))
+        .slice(0, MAX_NEARBY_PLACES)
+    : [];
 
   let msg;
   try {
@@ -97,7 +113,12 @@ export async function handleNlRoute(body, llm = client) {
       messages: [
         {
           role: "user",
-          content: JSON.stringify({ utterance, user_location: near }),
+          content: JSON.stringify({
+            utterance,
+            user_location: near,
+            current_park,
+            nearby_places,
+          }),
         },
       ],
     });

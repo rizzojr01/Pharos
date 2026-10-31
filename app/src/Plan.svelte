@@ -3,24 +3,24 @@
 
   import { Geolocation } from "@capacitor/geolocation";
 
+  import { polylineLengthFt, type LonLat } from "./lib/beacon";
   import {
-    classifyBeacons,
-    CORNER_ANCHOR_DEG,
-    polylineLengthFt,
-    tuneDP,
-    TURN_GAIN,
-    type LonLat,
-  } from "./lib/beacon";
-  import { fetchForks } from "./lib/forks";
-  import { fetchRoute, geocode, type GeocodeResult } from "./lib/routing";
-  import { fetchCrossings } from "./lib/crossings";
-  import { fetchSurfaces, summarizeSurface } from "./lib/surface";
+    fetchRoute,
+    geocode,
+    type GeocodeResult,
+    type RouteResult,
+  } from "./lib/routing";
+  import { summarizeSurface } from "./lib/surface";
   import {
+    describeLengthFt,
+    getPlaceContext,
     NlRouteError,
     prewarmNlProxy,
-    resolveNlPlan,
+    refineLoopVias,
+    resolveNlRequest,
     type NlPlan,
   } from "./lib/nlRoute";
+  import { buildTrip, PlanError, summarizeTrip } from "./lib/planTrip";
   import { saveCurrentTrip, type Trip } from "./lib/storage";
   import {
     safeSpeechAvailable,
@@ -41,11 +41,14 @@
 
   interface Props {
     onPlanned: (trip: Trip) => void;
+    /** Planning was attempted and failed: the app must not keep offering
+     *  the previously planned route as if it were the new one. */
+    onPlanFailed?: () => void;
     /** Enter aware mode: the perception session with no route. */
     onAware?: () => void;
   }
 
-  let { onPlanned, onAware }: Props = $props();
+  let { onPlanned, onPlanFailed, onAware }: Props = $props();
 
   let startMode = $state<StartMode>("search");
   let endMode = $state<EndMode>("search");
@@ -120,7 +123,14 @@
       {
         profile: useSmooth ? "pedestrian-smooth" : "pedestrian",
         presetName: p.name,
-        presetCoords: coords,
+        // Testers must walk the same geometry the gh-pages comparison
+        // shows, so the routing backend is skipped entirely.
+        route: {
+          coords,
+          backend: "preset",
+          distanceFt: polylineLengthFt(coords),
+          durationSec: null,
+        },
       },
     );
   }
@@ -130,6 +140,14 @@
   let nlText = $state("");
   let nlBusy = $state(false);
   let nlPlan = $state<NlPlan | null>(null);
+  // Co-planning: a question the model needs answered before it can plan
+  // ("the Zoo or the center of the park?"), or several candidate walks
+  // for an open-ended request ("a 20 minute walk") to choose between.
+  let nlClarify = $state<{ question: string; options: string[] } | null>(null);
+  let nlOptions = $state<Array<{ label: string; plan: NlPlan }> | null>(null);
+  /** The utterance the current question refers to; the chosen answer is
+   *  appended to it so the model applies it instead of asking again. */
+  let nlPendingUtterance = "";
   let micAvailable = $state(false);
   let listening = $state(false);
   let listenHandle: ListenHandle | null = null;
@@ -138,8 +156,10 @@
     void safeSpeechAvailable().then((ok) => (micAvailable = ok));
   });
 
+  /** "lon,lat" / "lat,lon" / "lat lon" / "lat; lon" -- any single
+   *  separator, so a keyboard without a comma key still works. */
   function parseCoords(s: string): LonLat | null {
-    const m = s.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+    const m = s.trim().match(/^(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)$/);
     if (!m) return null;
     const a = parseFloat(m[1]);
     const b = parseFloat(m[2]);
@@ -257,6 +277,8 @@
   interface PlanExtras {
     profile: "pedestrian" | "pedestrian-smooth";
     vias?: LonLat[];
+    /** Speakable names parallel to `vias` (null = silent geometric via). */
+    viaLabels?: (string | null)[];
     roundtrip?: boolean;
     /** NL utterance that produced this plan; stored on the trip so "Log
      *  route" can pair the generated route with its input. */
@@ -264,7 +286,9 @@
     /** Pregenerated route: exact polyline to use instead of calling the
      *  routing backend (gh-pages comparison segments, for testers). */
     presetName?: string;
-    presetCoords?: LonLat[];
+    /** Already-fetched route (presets, refined open-ended loops). */
+    route?: RouteResult;
+    targetLengthFt?: number;
   }
 
   async function planWith(
@@ -276,84 +300,30 @@
     error = null;
     summary = null;
     announce("Planning route.", { interrupt: true });
-    const vias = extras.vias ?? [];
     try {
-      // Preset trips carry their exact published polyline — testers must
-      // walk the same geometry the gh-pages comparison shows, so the
-      // routing backend is skipped entirely.
-      const route = extras.presetCoords
-        ? {
-            coords: extras.presetCoords,
-            backend: "preset",
-            distanceFt: polylineLengthFt(extras.presetCoords),
-            durationSec: null,
-          }
-        : await fetchRoute(s.pos, e.pos, extras.profile, vias);
-      // OSM Overpass queries run in parallel and are best-effort: crossings,
-      // surfaces, and walkway forks never block routing (failure -> []).
-      const [forks, crossings, surface] = await Promise.all([
-        fetchForks(route.coords).catch(() => []),
-        fetchCrossings(route.coords).catch(() => []),
-        fetchSurfaces(route.coords).catch(() => []),
-      ]);
-      // Corner-first (DP) placement: anchors beacons at the sharpest turns
-      // first and needs fewer beacons than the greedy walk at the same drift
-      // budget, so it's the only placement mode. TURN_GAIN biases the split
-      // order toward turn apexes over gentle arcs; the drift guarantee is
-      // still on raw deviation. Sharp-turn apexes (>= CORNER_ANCHOR_DEG),
-      // walkway forks, AND street crossings are MANDATORY beacons regardless
-      // of drift budget -- a corner, decision point, or road crossing whose
-      // deviation is under budget must still be marked (placement runs after
-      // the Overpass fetches for this reason; it is milliseconds, so nothing
-      // is lost vs running them in parallel).
-      const tune = tuneDP(route.coords, driftFt, {
+      // Shared with mid-walk re-routing (lib/planTrip.ts): route fetch,
+      // best-effort OSM enrichments, corner-first beacon placement.
+      const trip = await buildTrip({
+        start: s,
+        end: e,
+        vias: extras.vias,
+        viaLabels: extras.viaLabels,
+        roundtrip: extras.roundtrip,
+        nlUtterance: extras.nlUtterance,
+        presetName: extras.presetName,
+        profile: extras.profile,
+        driftFt,
         stepFt,
-        turnGain: TURN_GAIN,
-        cornerThresholdDeg: CORNER_ANCHOR_DEG,
-        anchorsAlongFt: [
-          ...forks.map((f) => f.distanceAlongRouteFt),
-          ...crossings.map((c) => c.distanceAlongRouteFt),
-        ],
+        route: extras.route,
+        targetLengthFt: extras.targetLengthFt,
       });
-      // Crossing beacons render in a warning color and speak a safety
-      // clause on arrival (see RouteMap + Navigate).
-      const beaconKinds = classifyBeacons(
-        tune.result.indices,
-        stepFt,
-        crossings.map((c) => c.distanceAlongRouteFt),
-      );
-      const lengthFt = polylineLengthFt(route.coords);
-      const trip: Trip = {
-        savedAt: Date.now(),
-        start: s.pos,
-        end: e.pos,
-        startLabel: s.label,
-        endLabel: e.label,
-        ...(vias.length ? { waypoints: vias } : {}),
-        ...(extras.roundtrip ? { roundtrip: true } : {}),
-        ...(extras.nlUtterance ? { nlUtterance: extras.nlUtterance } : {}),
-        ...(extras.presetName ? { presetName: extras.presetName } : {}),
-        driftBudgetFt: driftFt,
-        route,
-        tune,
-        beaconKinds,
-        crossings,
-        surface,
-        forks,
-      };
       await saveCurrentTrip(trip);
-      const crossingSummary =
-        crossings.length === 1
-          ? "1 street crossing"
-          : `${crossings.length} street crossings`;
-      const surf = summarizeSurface(surface);
+      const surf = summarizeSurface(trip.surface ?? []);
       const surfaceSummary =
         surf.pavedFt + surf.unpavedFt === 0
           ? "Surface unknown"
           : `${Math.round(surf.unpavedFraction * 100)}% unpaved`;
-      const forkSummary =
-        forks.length === 1 ? "1 path junction" : `${forks.length} path junctions`;
-      summary = `${tune.beaconCount} beacons over ${Math.round(lengthFt).toLocaleString()} ft. Worst drift ${tune.driftFt.toFixed(1)} ft. ${crossingSummary}. ${forkSummary}. ${surfaceSummary}.`;
+      summary = `${summarizeTrip(trip)} ${surfaceSummary}.`;
       // Don't speak the summary here -- Navigate.svelte:start() will
       // announce "Navigation started. X beacons and Y crossings ahead..."
       // immediately after this returns, and using `interrupt: true` here
@@ -361,8 +331,16 @@
       // the aria-live region for screen readers.
       onPlanned(trip);
     } catch (err) {
-      error = `Routing failed: ${(err as Error).message}`;
-      announce(`Routing failed: ${(err as Error).message}`, { interrupt: true });
+      // A failed plan must never leave the previous route in play: a tester
+      // who taps Navigate after "Routing failed" would otherwise be guided
+      // along last time's walk with no indication anything went wrong.
+      const reason =
+        err instanceof PlanError ? err.message : `Routing failed: ${(err as Error).message}`;
+      error = `${reason} No route is loaded.`;
+      announce(`${reason} No route is loaded. Fix the request and plan again.`, {
+        interrupt: true,
+      });
+      onPlanFailed?.();
     } finally {
       busy = false;
     }
@@ -389,22 +367,52 @@
     }
   }
 
-  async function understand() {
-    if (!nlText.trim() || nlBusy) return;
+  /** Warm everything "Understand" will need: the Fly proxy, and the
+   *  park/nearby-places context for the user's position (cached). */
+  function prewarmNl(): void {
+    prewarmNlProxy();
+    void bestEffortLocation().then((loc) => {
+      if (loc) void getPlaceContext(loc);
+    });
+  }
+
+  async function understand(utterance = nlText) {
+    if (!utterance.trim() || nlBusy) return;
     // Tapping Understand while dictating is a normal flow (the partials
     // already filled the field). End the mic first so the recognizer
     // doesn't outlive planning and doesn't transcribe our own TTS.
     await stopListeningNow();
     nlBusy = true;
     nlPlan = null;
+    nlClarify = null;
+    nlOptions = null;
     error = null;
     try {
       const loc = await bestEffortLocation();
-      const plan = await resolveNlPlan(nlText, loc, (msg) =>
+      const outcome = await resolveNlRequest(utterance, loc, (msg) =>
         announce(msg, { interrupt: true }),
       );
-      nlPlan = plan;
-      announce(`Planning: ${plan.spokenSummary}. Press Confirm to plan.`, {
+      if (outcome.kind === "clarify") {
+        nlPendingUtterance = utterance;
+        nlClarify = { question: outcome.question, options: outcome.options };
+        const spokenOpts = outcome.options
+          .map((o, i) => `${i + 1}: ${o}`)
+          .join(". ");
+        announce(`${outcome.question} ${spokenOpts}. Tap an answer, or say it again.`, {
+          interrupt: true,
+        });
+        return;
+      }
+      if (outcome.kind === "options") {
+        nlOptions = outcome.options;
+        announce(`${outcome.question} Tap one to plan it.`, { interrupt: true });
+        return;
+      }
+      nlPlan = outcome.plan;
+      const confirmHint = outcome.plan.warnings.length
+        ? "Press Confirm to plan anyway, or Cancel."
+        : "Press Confirm to plan.";
+      announce(`Planning: ${outcome.plan.spokenSummary}. ${confirmHint}`, {
         interrupt: true,
       });
     } catch (e) {
@@ -419,6 +427,25 @@
     }
   }
 
+  /** The user picked an answer to the model's question: re-run with the
+   *  answer attached (the prompt treats "To clarify: X" as final). */
+  async function answerClarify(option: string) {
+    nlClarify = null;
+    const base = nlPendingUtterance || nlText;
+    await understand(`${base}. To clarify: ${option}`);
+  }
+
+  /** The user picked one of the candidate open-ended loops. */
+  function chooseOption(i: number) {
+    const o = nlOptions?.[i];
+    if (!o) return;
+    nlOptions = null;
+    nlPlan = o.plan;
+    announce(`Planning: ${o.plan.spokenSummary}. Press Confirm to plan.`, {
+      interrupt: true,
+    });
+  }
+
   async function confirmNlPlan() {
     if (!nlPlan) return;
     const p = nlPlan;
@@ -429,16 +456,48 @@
       p.profile === "pedestrian-smooth" || routePref === "smoothest"
         ? "pedestrian-smooth"
         : "pedestrian";
+    let vias = p.vias;
+    let route: RouteResult | undefined;
+    if (p.targetLengthFt) {
+      // Open-ended loop: route it now and (for synthetic corners) rescale
+      // toward the requested length, then hand the final polyline to the
+      // trip builder so the user hears the real duration before walking.
+      busy = true;
+      error = null;
+      announce("Measuring the loop.", { interrupt: true });
+      try {
+        const refined = await refineLoopVias(
+          p.start.pos, p.vias, p.targetLengthFt,
+          (v) => fetchRoute(p.start.pos, p.end.pos, profile, v),
+          { synthetic: p.synthetic ?? false },
+        );
+        vias = refined.vias;
+        route = refined.route;
+        const len = route.distanceFt ?? polylineLengthFt(route.coords);
+        announce(`This loop is ${describeLengthFt(len)}.`, { interrupt: true });
+      } catch (err) {
+        busy = false;
+        error = `Routing failed: ${(err as Error).message} No route is loaded.`;
+        announce(error, { interrupt: true });
+        onPlanFailed?.();
+        return;
+      }
+    }
     await planWith(p.start, p.end, {
       profile,
-      vias: p.vias,
+      vias,
+      viaLabels: p.viaLabels,
       roundtrip: p.roundtrip,
       nlUtterance: nlText.trim(),
+      route,
+      targetLengthFt: p.targetLengthFt,
     });
   }
 
   function cancelNlPlan() {
     nlPlan = null;
+    nlClarify = null;
+    nlOptions = null;
     announce("Cancelled.", { interrupt: true });
   }
 
@@ -482,7 +541,7 @@
       refreshRouteDebug();
       return;
     }
-    prewarmNlProxy();
+    prewarmNl();
     // Haptic + aria-live only, deliberately NOT spoken: a spoken prompt
     // here holds the shared audio session, gets cancelled milliseconds
     // later by startListening's own cancelSpeech(), and its trailing
@@ -529,11 +588,12 @@
            enterkeyhint="go"
            aria-describedby="nl-help"
            placeholder="From the 90th Street entrance around the reservoir and back"
-           onfocus={prewarmNlProxy}
+           onfocus={prewarmNl}
            onkeydown={(e) => e.key === "Enter" && understand()} />
     <p id="nl-help" class="muted small">
-      Use the keyboard's microphone key to dictate. Loops and landmarks work:
-      "around the reservoir and back".
+      Use the keyboard's microphone key to dictate. Loops, landmarks, and
+      open-ended walks work: "around the reservoir and back", "a 20 minute
+      walk". Pharos asks when a place is ambiguous and offers choices.
     </p>
     {#if audioRouteDebug}
       <p class="muted small">Audio route: {audioRouteDebug}</p>
@@ -544,10 +604,32 @@
           {listening ? "Stop listening" : "Speak"}
         </button>
       {/if}
-      <button type="button" onclick={understand} disabled={nlBusy}>
+      <button type="button" onclick={() => void understand()} disabled={nlBusy}>
         {nlBusy ? "Understanding..." : "Understand"}
       </button>
     </div>
+    {#if nlClarify}
+      <p class="ok" role="status">{nlClarify.question}</p>
+      <div class="choices" role="group" aria-label="Answers">
+        {#each nlClarify.options as opt, i (opt)}
+          <button type="button" class="primary" onclick={() => void answerClarify(opt)}>
+            {i + 1}. {opt}
+          </button>
+        {/each}
+        <button type="button" onclick={cancelNlPlan}>Cancel</button>
+      </div>
+    {/if}
+    {#if nlOptions}
+      <p class="ok" role="status">Choose a walk:</p>
+      <div class="choices" role="group" aria-label="Walk options">
+        {#each nlOptions as o, i (o.label)}
+          <button type="button" class="primary" onclick={() => chooseOption(i)}>
+            {o.label}
+          </button>
+        {/each}
+        <button type="button" onclick={cancelNlPlan}>Cancel</button>
+      </div>
+    {/if}
     {#if nlPlan}
       <p class="ok">{nlPlan.spokenSummary}</p>
       <p class="muted small">
@@ -555,9 +637,16 @@
           ? ` via ${nlPlan.vias.length} waypoint${nlPlan.vias.length === 1 ? "" : "s"}`
           : ""}.
       </p>
+      {#if nlPlan.warnings.length}
+        <ul class="warnings" aria-label="Before you confirm">
+          {#each nlPlan.warnings as w (w)}
+            <li class="warn small">{w}</li>
+          {/each}
+        </ul>
+      {/if}
       <div class="tabs">
-        <button type="button" class="primary" onclick={confirmNlPlan}>
-          Confirm and plan
+        <button type="button" class="primary" onclick={confirmNlPlan} disabled={busy}>
+          {busy ? "Planning..." : nlPlan.warnings.length ? "Confirm anyway and plan" : "Confirm and plan"}
         </button>
         <button type="button" onclick={cancelNlPlan}>Cancel</button>
       </div>
@@ -626,8 +715,15 @@
       {/if}
     {:else if startMode === "coords"}
       <label for="start-c">Start coordinates (lon,lat or lat,lon)</label>
-      <input id="start-c" type="text" inputmode="decimal" placeholder="-73.97, 40.77"
-             bind:value={startCoordsText} />
+      <!-- Plain text keyboard on purpose: iOS's decimal pad has no comma,
+           minus, or Done key, which trapped testers in this field. A space
+           or semicolon separator is accepted too. -->
+      <input id="start-c" type="text" inputmode="text" autocomplete="off"
+             autocapitalize="off" spellcheck="false" enterkeyhint="done"
+             placeholder="-73.97, 40.77"
+             bind:value={startCoordsText}
+             onkeydown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()} />
+      <p class="muted small">Paste or type both numbers; a space works instead of a comma.</p>
     {:else}
       <button type="button" onclick={useCurrentLocation} disabled={locBusy}>
         {locBusy ? "Getting GPS fix..." : currentLoc ? "Refresh current location" : "Use current location"}
@@ -677,8 +773,12 @@
       {/if}
     {:else if endMode === "coords"}
       <label for="end-c">Destination coordinates (lon,lat or lat,lon)</label>
-      <input id="end-c" type="text" inputmode="decimal" placeholder="-73.96, 40.78"
-             bind:value={endCoordsText} />
+      <input id="end-c" type="text" inputmode="text" autocomplete="off"
+             autocapitalize="off" spellcheck="false" enterkeyhint="done"
+             placeholder="-73.96, 40.78"
+             bind:value={endCoordsText}
+             onkeydown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()} />
+      <p class="muted small">Paste or type both numbers; a space works instead of a comma.</p>
     {:else}
       <p class="muted small">Tap the map to drop a destination pin.</p>
       <PickPointMap
@@ -834,6 +934,12 @@
   }
 
   .tabs { display: flex; gap: 0.5rem; }
+  /* Co-planning answers / walk options: one full-width button per
+     choice so each is a big, VoiceOver-friendly target. */
+  .choices { display: flex; flex-direction: column; gap: 0.5rem; }
+  .choices button { text-align: left; }
+  .warnings { margin: 0; padding-left: 1.2rem; }
+  .warn { color: var(--danger-text); }
   .tabs button { flex: 1; }
   /* Mode switchers as iOS-style segmented controls: inset track,
      selected segment filled with accent. */
