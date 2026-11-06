@@ -34,7 +34,24 @@ export const NL_PROXY_URL =
   "https://pharos-nl.fly.dev";
 
 const PROXY_TIMEOUT_MS = 15_000;
-const OVERPASS_TIMEOUT_MS = 8_000;
+const OVERPASS_TIMEOUT_MS = 6_000;
+/** Hard ceiling on waiting for the park/nearby-places context before the
+ *  proxy call. The context only improves the answer; a slow or dead
+ *  Overpass must never block planning. */
+export const CONTEXT_BUDGET_MS = 5_000;
+
+/** Resolve to `fallback` if `p` has not settled within `ms`. Needed because
+ *  CapacitorHttp ignores AbortController, so a native fetch can outlive any
+ *  abort-based timeout. */
+export function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    p.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      () => { clearTimeout(timer); resolve(fallback); },
+    );
+  });
+}
 /** Nominatim fair use is 1 request/second; a plan issues up to 5 lookups. */
 const NOMINATIM_SPACING_MS = 1_100;
 const MAX_VIAS = 3;
@@ -262,21 +279,37 @@ interface OverpassContextElement {
   tags?: Record<string, string>;
 }
 
-/** OverpassQL for fetchPlaceContext. Exported for the tooling mirror. */
-export function placeContextQuery(near: LonLat, radiusM = CONTEXT_RADIUS_M): string {
+/** Parks can be wide; the perimeter of a big park is up to ~700 m from a
+ *  walker standing in its middle, so the park search radius is larger
+ *  than the nearby-places radius. */
+const PARK_RADIUS_M = 1500;
+
+/** OverpassQL for fetchPlaceContext. Exported for the tooling mirror.
+ *
+ *  Deliberately NO `is_in` / area queries: the self-hosted instance runs
+ *  with OVERPASS_USE_AREAS=false (overpass/fly.toml), where area lookups
+ *  are unsupported and timed out (HTTP 504 in the field). Instead, fetch
+ *  the bounding boxes of named parks around the user and pick the one
+ *  that contains them client-side (parsePlaceContext). */
+export function placeContextQuery(
+  near: LonLat,
+  radiusM = CONTEXT_RADIUS_M,
+  parkRadiusM = PARK_RADIUS_M,
+): string {
   const [lon, lat] = near;
   const ll = `${lat},${lon}`;
   const around = `(around:${radiusM},${ll})`;
+  const parkAround = `(around:${parkRadiusM},${ll})`;
   return (
     `[out:json][timeout:8];\n` +
-    `is_in(${ll})->.here;\n` +
     `(\n` +
-    `  area.here["leisure"="park"]["name"];\n` +
-    `  area.here["leisure"="nature_reserve"]["name"];\n` +
-    `  area.here["boundary"="national_park"]["name"];\n` +
+    `  way${parkAround}["leisure"="park"]["name"];\n` +
+    `  relation${parkAround}["leisure"="park"]["name"];\n` +
+    `  way${parkAround}["leisure"="nature_reserve"]["name"];\n` +
+    `  relation${parkAround}["leisure"="nature_reserve"]["name"];\n` +
+    `  relation${parkAround}["boundary"="national_park"]["name"];\n` +
     `)->.parks;\n` +
-    `( way(pivot.parks); rel(pivot.parks); )->.parkobjs;\n` +
-    `.parkobjs out bb tags;\n` +
+    `.parks out bb tags;\n` +
     `(\n` +
     `  node${around}["name"]["tourism"];\n` +
     `  node${around}["name"]["historic"];\n` +
@@ -306,8 +339,9 @@ function elementPos(el: OverpassContextElement): LonLat | null {
 }
 
 /** Turn raw Overpass elements into a PlaceContext. Pure, so it is unit
- *  testable without the network. Picks the LARGEST enclosing park (the
- *  park-level scope, not a sub-park), and dedupes places by name. */
+ *  testable without the network. Picks the LARGEST park whose bounding box
+ *  contains the user (the park-level scope, not a sub-park; a nearby park
+ *  the user is NOT in is ignored), and dedupes places by name. */
 export function parsePlaceContext(
   elements: readonly OverpassContextElement[],
   near: LonLat,
@@ -327,6 +361,10 @@ export function parsePlaceContext(
         el.tags?.boundary === "national_park");
     if (isPark && el.bounds) {
       const b = el.bounds;
+      const contains =
+        near[1] >= b.minlat && near[1] <= b.maxlat &&
+        near[0] >= b.minlon && near[0] <= b.maxlon;
+      if (!contains) continue;
       const area = (b.maxlat - b.minlat) * (b.maxlon - b.minlon);
       if (area > parkArea) {
         parkArea = area;
@@ -391,11 +429,15 @@ export function getPlaceContext(near: LonLat): Promise<PlaceContext> {
   ) {
     return contextCache.promise;
   }
-  const promise = fetchPlaceContext(near).catch(() => ({
-    parkName: null,
-    parkBounds: null,
-    places: [],
-  }));
+  const empty: PlaceContext = { parkName: null, parkBounds: null, places: [] };
+  const promise = fetchPlaceContext(near)
+    .catch(() => empty)
+    .then((ctx) => {
+      // A failed lookup (every Overpass endpoint down) must not be cached
+      // for ten minutes: the next Understand should try again.
+      if (!ctx.parkName && !ctx.places.length) contextCache = null;
+      return ctx;
+    });
   contextCache = { near, at: now, promise };
   return promise;
 }
@@ -413,17 +455,23 @@ export async function parseUtterance(
   const timer = setTimeout(() => ac.abort(), PROXY_TIMEOUT_MS);
   let resp: Response;
   try {
-    resp = await fetch(`${NL_PROXY_URL}/nl-route`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        utterance,
-        near,
-        current_park: context?.parkName ?? null,
-        nearby_places: context?.places.map((p) => p.name) ?? [],
+    // Abort AND race: CapacitorHttp does not honor the abort signal.
+    resp = await Promise.race([
+      fetch(`${NL_PROXY_URL}/nl-route`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          utterance,
+          near,
+          current_park: context?.parkName ?? null,
+          nearby_places: context?.places.map((p) => p.name) ?? [],
+        }),
+        signal: ac.signal,
       }),
-      signal: ac.signal,
-    });
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("proxy timeout")), PROXY_TIMEOUT_MS),
+      ),
+    ]);
   } catch {
     throw new NlRouteError(
       "network",
@@ -887,12 +935,30 @@ export function matchContextPlace(
  *  bias, because planning a Central Park walk from a house upstate is
  *  legitimate. Vias and the destination keep the walkable-from-start
  *  cap, which is what catches wrong-city geocodes. */
-async function resolvePlace(
+interface ResolvedPlace {
+  hit: GeocodeResult | null;
+  /** When nothing usable was within the cap but the geocoder did know the
+   *  name: the nearest rejected candidate, so the error can say "X is 40
+   *  miles from you" instead of "I couldn't find X". */
+  tooFar: { label: string; distanceFt: number } | null;
+}
+
+async function resolvePlaceDetailed(
   query: string,
   near: LonLat | null,
   opts: { polygon?: boolean; maxDistanceFt?: number } = {},
-): Promise<GeocodeResult | null> {
+): Promise<ResolvedPlace> {
   const cap = opts.maxDistanceFt ?? MAX_PLACE_DISTANCE_FT;
+  let tooFar: ResolvedPlace["tooFar"] = null;
+  const noteRejected = (hits: readonly GeocodeResult[]) => {
+    if (!near) return;
+    const nearest = pickNearest(hits, near, Infinity);
+    if (!nearest) return;
+    const d = haversineFt(near, nearest.position);
+    if (!tooFar || d < tooFar.distanceFt) {
+      tooFar = { label: shortLabel(nearest.display), distanceFt: d };
+    }
+  };
   for (const q of queryLadder(query)) {
     const hits = await geocodeSpaced(q, {
       near: near ?? undefined,
@@ -900,7 +966,8 @@ async function resolvePlace(
       limit: 5,
     });
     const best = pickNearest(hits, near, near ? cap : Infinity);
-    if (best) return best;
+    if (best) return { hit: best, tooFar: null };
+    noteRejected(hits);
   }
   // Last rung: hard-bounded search of the bare name. A locally-mapped
   // name can be buried under same-named places elsewhere in the world
@@ -913,9 +980,27 @@ async function resolvePlace(
       polygon: opts.polygon,
       limit: 5,
     });
-    return pickNearest(hits, near, cap);
+    const best = pickNearest(hits, near, cap);
+    if (best) return { hit: best, tooFar: null };
   }
-  return null;
+  return { hit: null, tooFar };
+}
+
+async function resolvePlace(
+  query: string,
+  near: LonLat | null,
+  opts: { polygon?: boolean; maxDistanceFt?: number } = {},
+): Promise<GeocodeResult | null> {
+  return (await resolvePlaceDetailed(query, near, opts)).hit;
+}
+
+/** Spoken failure for a place that exists but is not walkable from the
+ *  start: says how far, and how to phrase a walk that starts there. */
+export function tooFarMessage(label: string, distanceFt: number): string {
+  return (
+    `${label} is about ${milesPhrase(distanceFt)} from you, too far to walk from here. ` +
+    `To plan a walk there, say where to start, for example "from Columbus Circle around ${label}".`
+  );
 }
 
 /** Spoken distance for warnings. */
@@ -960,7 +1045,7 @@ export async function resolveNlRequest(
     opts.context !== undefined
       ? opts.context
       : currentLoc
-        ? await getPlaceContext(currentLoc)
+        ? await withTimeout(getPlaceContext(currentLoc), CONTEXT_BUDGET_MS, null)
         : null;
   const intent = await parseUtterance(utterance, currentLoc, context);
 
@@ -1047,10 +1132,16 @@ export async function resolveNlRequest(
     // Context matches are points; a loop needs the feature's polygon, so
     // for a single roundtrip via always ask Nominatim (it brings geometry).
     const wantPolygon = intent.roundtrip && intent.via_queries.length === 1;
-    const hit =
-      ctxHit && !wantPolygon
-        ? { position: ctxHit.pos, display: ctxHit.name }
-        : await resolvePlace(q, start.pos, { polygon: true });
+    let hit: GeocodeResult | null;
+    if (ctxHit && !wantPolygon) {
+      hit = { position: ctxHit.pos, display: ctxHit.name };
+    } else {
+      const r = await resolvePlaceDetailed(q, start.pos, { polygon: true });
+      hit = r.hit;
+      if (!hit && r.tooFar) {
+        throw new NlRouteError("via", tooFarMessage(r.tooFar.label, r.tooFar.distanceFt));
+      }
+    }
     if (!hit) {
       throw new NlRouteError(
         "via",
@@ -1092,9 +1183,16 @@ export async function resolveNlRequest(
     end = { pos: start.pos, label: start.label };
   } else {
     const ctxHit = context ? matchContextPlace(intent.end_query, context.places) : null;
-    const hit = ctxHit
-      ? { position: ctxHit.pos, display: ctxHit.name }
-      : await resolvePlace(intent.end_query, start.pos);
+    let hit: GeocodeResult | null;
+    if (ctxHit) {
+      hit = { position: ctxHit.pos, display: ctxHit.name };
+    } else {
+      const r = await resolvePlaceDetailed(intent.end_query, start.pos);
+      hit = r.hit;
+      if (!hit && r.tooFar) {
+        throw new NlRouteError("end", tooFarMessage(r.tooFar.label, r.tooFar.distanceFt));
+      }
+    }
     if (!hit) {
       throw new NlRouteError(
         "end",

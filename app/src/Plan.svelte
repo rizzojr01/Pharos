@@ -143,6 +143,10 @@
   // Co-planning: a question the model needs answered before it can plan
   // ("the Zoo or the center of the park?"), or several candidate walks
   // for an open-ended request ("a 20 minute walk") to choose between.
+  /** Spoken/visible failure of the last Understand, shown right under the
+   *  buttons (the page-level status line is at the bottom of the screen,
+   *  which testers missed). */
+  let nlError = $state<string | null>(null);
   let nlClarify = $state<{ question: string; options: string[] } | null>(null);
   let nlOptions = $state<Array<{ label: string; plan: NlPlan }> | null>(null);
   /** The utterance the current question refers to; the chosen answer is
@@ -386,6 +390,7 @@
     nlPlan = null;
     nlClarify = null;
     nlOptions = null;
+    nlError = null;
     error = null;
     try {
       const loc = await bestEffortLocation();
@@ -420,7 +425,7 @@
         e instanceof NlRouteError
           ? e.spoken
           : "Something went wrong understanding that. Try the search boxes instead.";
-      error = spoken;
+      nlError = spoken;
       announce(spoken, { interrupt: true });
     } finally {
       nlBusy = false;
@@ -608,6 +613,9 @@
         {nlBusy ? "Understanding..." : "Understand"}
       </button>
     </div>
+    {#if nlError}
+      <p class="error" role="alert">{nlError}</p>
+    {/if}
     {#if nlClarify}
       <p class="ok" role="status">{nlClarify.question}</p>
       <div class="choices" role="group" aria-label="Answers">
