@@ -9,9 +9,11 @@
   } from "./lib/beacon";
   import type { HazardWaypoint } from "./lib/hazards";
   import { buildTrip, PlanError } from "./lib/planTrip";
+  import { beaconTurns, roundFt, sentence } from "./lib/turns";
   import {
     AudioEngine,
     debugAudioRoute,
+    debugBeaconState,
     isBandSound,
     type AlignStyle,
     type AudioMode,
@@ -228,6 +230,19 @@
   // finalArrivalAllowed), or standing at the start "arrives" instantly.
   const LOOP_CLOSE_FT = 150;
   const LOOP_MIN_PROGRESS = 0.5;
+  // Two-bubble turn confirmation (field-test design). The OUTER bubble is
+  // the adaptive arrival radius: entering it arms the beacon and speaks
+  // "left turn coming up". The INNER bubble (about one GPS accuracy, never
+  // below INNER_MIN_FT, never above the outer) or the along-route position
+  // reaching the beacon speaks "turn left now" and advances. Leaving the
+  // outer bubble past the beacon on the outgoing path is the fallback
+  // confirmation when the inner bubble was missed. An approach cue
+  // ("turn left in about 80 feet") precedes all of it.
+  const INNER_MIN_FT = 15;
+  const INNER_ACCURACY_MULTIPLIER = 1.0;
+  const INNER_ALONG_FT = 10;
+  const APPROACH_SEC = 8;
+  const APPROACH_MIN_FT = 80;
   // Hazard (construction / closed path) heads-up distance.
   const HAZARD_WARN_SEC = 12;
   const HAZARD_MIN_WARN_FT = 80;
@@ -406,6 +421,23 @@
 
   const routeTotalFt = $derived(routeCumFt.length ? routeCumFt[routeCumFt.length - 1] : 0);
 
+  // Manoeuvre at each beacon (bearing change between approach and exit),
+  // for the spoken turn cues.
+  const beaconTurnList = $derived.by(() => {
+    const t = trip;
+    if (!t || !routeCumFt.length || !beaconAlongFts.length) return [];
+    return beaconTurns(t.route.coords, routeCumFt, beaconAlongFts);
+  });
+
+  const innerRadiusFt = $derived.by(() => {
+    const a = position?.accuracyM;
+    const acc =
+      a != null && Number.isFinite(a) && a > 0
+        ? a * FT_PER_M * INNER_ACCURACY_MULTIPLIER
+        : INNER_MIN_FT;
+    return Math.max(INNER_MIN_FT, Math.min(arrivalRadiusFt, acc));
+  });
+
   // Loop trips (start == end): the user stands at the destination before
   // they take a step. Destination arrival is gated on along-route progress.
   const loopLike = $derived(
@@ -455,6 +487,14 @@
   let offRouteCount = 0;
   let lastOffRouteAnnounceAt = 0;
   let hazardsAnnounced: Set<number> = new Set();
+  // Two-bubble state for the current target: which beacon index has been
+  // armed (outer bubble entered) and which has had its approach cue.
+  let armedIdx = -1;
+  let approachAnnouncedIdx = -1;
+  type TurnCues = "standard" | "precise";
+  let turnCues = $state<TurnCues>(
+    localStorage.getItem("pharos.turnCues") === "standard" ? "standard" : "precise",
+  );
   let autoReroute = $state(localStorage.getItem("pharos.autoReroute") !== "0");
   let rerouting = $state(false);
   let lastRerouteAt = 0;
@@ -625,7 +665,9 @@
       return;
     }
     const t = setInterval(() => {
-      void debugAudioRoute().then((s) => { if (s) audioRouteDebug = s; });
+      void Promise.all([debugAudioRoute(), debugBeaconState()]).then(([route, beacon]) => {
+        if (route || beacon) audioRouteDebug = [route, beacon].filter(Boolean).join(" · ");
+      });
     }, 3000);
     return () => clearInterval(t);
   });
@@ -860,6 +902,8 @@
     startSynced = false;
     maxAlongFt = 0;
     lastProjAlongFt = null;
+    armedIdx = -1;
+    approachAnnouncedIdx = -1;
     lastBeaconAnnounceAlongFt = -Infinity;
     stepsState = initialStepsState(stepsState.strideScale);
     lastGpsProj = null;
@@ -1793,7 +1837,10 @@
     checkBacktrack(proj);
 
     const isFinal = beaconIdx === totalBeacons - 1;
-    if (d <= arrivalRadiusFt && (!isFinal || finalArrivalAllowed(proj))) {
+    const confirmed = isFinal
+      ? d <= arrivalRadiusFt && finalArrivalAllowed(proj)
+      : checkTurnBubbles(proj, d);
+    if (confirmed) {
       missedBeaconCount = 0;
       if (isFinal) {
         arrived = true;
@@ -1811,6 +1858,7 @@
         // a single advance + announcement instead of chattering one beacon
         // per fix: fast-forward to the first beacon still ahead of the user.
         const userAlongFt = proj?.distanceAlongRouteFt ?? null;
+        const confirmedTurn = beaconTurnList[beaconIdx] ?? null;
         let landed = beaconIdx + 1;
         if (userAlongFt != null) {
           while (
@@ -1821,6 +1869,8 @@
           }
         }
         beaconIdx = landed;
+        armedIdx = -1;
+        approachAnnouncedIdx = -1;
         // Clear any in-flight backtrack candidate so a counter that was
         // accumulating against the just-passed beacon doesn't immediately
         // snap us back. Without this, a user who lingers in the overlap
@@ -1839,18 +1889,29 @@
         // pipeline gives the timed advance notice, this labels the spot.
         const landedAlongFt = beaconAlongFts[beaconIdx] ?? userAlongFt ?? null;
         const nextIsCrossing = trip.beaconKinds?.[beaconIdx] === "crossing";
+        // "Turn left now." leads the announcement when the confirmed beacon
+        // was a manoeuvre (precise cues only); it always speaks, dense
+        // cluster or not -- the turn is the point.
+        const turnNow =
+          turnCues === "precise" && confirmedTurn && confirmedTurn.kind !== "straight"
+            ? `${sentence(confirmedTurn.phrase)} now. `
+            : "";
         if (nextIsCrossing) {
           if (landedAlongFt != null) lastBeaconAnnounceAlongFt = landedAlongFt;
           announce(
-            `Beacon ${beaconIdx} of ${totalBeacons - 1}. Road crossing ahead — use caution.`,
+            `${turnNow}Beacon ${beaconIdx} of ${totalBeacons - 1}. Road crossing ahead — use caution.`,
             { interrupt: true, dedupeMs: 4000 },
           );
         } else if (
+          turnNow ||
           landedAlongFt == null ||
           landedAlongFt - lastBeaconAnnounceAlongFt >= MIN_BEACON_ANNOUNCE_GAP_FT
         ) {
           if (landedAlongFt != null) lastBeaconAnnounceAlongFt = landedAlongFt;
-          announce(`Beacon ${beaconIdx} of ${totalBeacons - 1}.`, { dedupeMs: 4000 });
+          announce(
+            `${turnNow}Beacon ${beaconIdx} of ${totalBeacons - 1}.`,
+            turnNow ? { interrupt: true, dedupeMs: 4000 } : { dedupeMs: 4000 },
+          );
         }
       }
     } else {
@@ -2470,6 +2531,77 @@
 
   onDestroy(() => { void stop(); });
 
+  /**
+   * Two-bubble confirmation for a non-final beacon. Returns true when the
+   * beacon counts as reached. Side effects: the approach cue and the
+   * "coming up" cue, each once per beacon. In "standard" mode this is the
+   * plain outer-radius test the app always had.
+   */
+  function checkTurnBubbles(
+    proj: { distanceAlongRouteFt: number; offRouteFt: number } | null,
+    d: number,
+  ): boolean {
+    if (turnCues !== "precise") return d <= arrivalRadiusFt;
+    const idx = beaconIdx;
+    const turn = beaconTurnList[idx] ?? null;
+    const along = beaconAlongFts[idx];
+    const onRoute = proj != null && proj.offRouteFt <= SNAP_MAX_OFFROUTE_FT;
+    const aheadFt = onRoute && along != null ? along - proj.distanceAlongRouteFt : null;
+    const speaksTurn = turn != null && turn.kind !== "straight";
+
+    // 1. Approach cue, once, while still outside the outer bubble.
+    if (speaksTurn && approachAnnouncedIdx !== idx && aheadFt != null) {
+      const speedFps =
+        Math.max(DEFAULT_SPEED_MPS, position?.speedMps ?? DEFAULT_SPEED_MPS) * FT_PER_M;
+      const approachFt = Math.max(APPROACH_MIN_FT, speedFps * APPROACH_SEC);
+      if (aheadFt > arrivalRadiusFt && aheadFt <= approachFt) {
+        approachAnnouncedIdx = idx;
+        announce(`${sentence(turn.phrase)} in about ${roundFt(aheadFt)} feet.`, {
+          dedupeMs: 4000,
+        });
+      }
+    }
+
+    // 2. Outer bubble: arm. Approach history: along the route the user must
+    //    arrive from behind the beacon (a fix that jumps in from past it does
+    //    not arm). Without a usable projection, proximity alone arms, as before.
+    const inOuter =
+      d <= arrivalRadiusFt || (aheadFt != null && Math.abs(aheadFt) <= arrivalRadiusFt);
+    if (inOuter && armedIdx !== idx && (aheadFt == null || aheadFt >= -PASSED_FT)) {
+      armedIdx = idx;
+      if (speaksTurn) {
+        const comingUp =
+          turn.kind === "uturn" ? "U-turn coming up." : `${sentence(turn.side!)} turn coming up.`;
+        announce(comingUp, { interrupt: true, dedupeMs: 3000 });
+      }
+    }
+
+    // 3. Inner bubble, or the along-route position reaching the beacon
+    //    (snap removes the sideways GPS error that keeps a walker who is
+    //    standing on the corner "outside" a small circle).
+    if (d <= innerRadiusFt) return true;
+    if (aheadFt != null && aheadFt <= INNER_ALONG_FT && aheadFt >= -arrivalRadiusFt) return true;
+
+    // 4. Fallback: armed, now past the beacon on the outgoing path and out of
+    //    the outer bubble -- the turn happened even though the inner bubble
+    //    never registered.
+    if (armedIdx === idx && aheadFt != null && aheadFt < -PASSED_FT && d > arrivalRadiusFt) {
+      return true;
+    }
+    return false;
+  }
+
+  function changeTurnCues(mode: TurnCues): void {
+    turnCues = mode;
+    localStorage.setItem("pharos.turnCues", mode);
+    announce(
+      mode === "precise"
+        ? "Precise turn cues: turn direction on approach, turn now at the corner."
+        : "Standard beacon cues.",
+      { dedupeMs: 500 },
+    );
+  }
+
   // Destination arrival must be real: within the radius of the end point
   // AND near the end ALONG the route. On a loop the end point is also the
   // start point, so the haversine test alone fires the moment navigation
@@ -2571,6 +2703,8 @@
     startSynced = false;
     maxAlongFt = 0;
     lastProjAlongFt = null;
+    armedIdx = -1;
+    approachAnnouncedIdx = -1;
     userAlongFt = null;
     offRouteCount = 0;
     backtrackCandidate = null;
@@ -3261,6 +3395,16 @@
         <button type="button" class:selected={autoReroute}
                 aria-pressed={autoReroute}
                 onclick={() => toggleAutoReroute(true)}>Auto re-route</button>
+      </fieldset>
+
+      <fieldset class="mode-switch">
+        <legend>Turn cues</legend>
+        <button type="button" class:selected={turnCues === "standard"}
+                aria-pressed={turnCues === "standard"}
+                onclick={() => changeTurnCues("standard")}>Standard</button>
+        <button type="button" class:selected={turnCues === "precise"}
+                aria-pressed={turnCues === "precise"}
+                onclick={() => changeTurnCues("precise")}>Precise</button>
       </fieldset>
 
       {@render calloutMenu()}

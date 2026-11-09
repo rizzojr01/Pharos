@@ -96,6 +96,10 @@ interface BeaconAudioNative {
   }): Promise<void>;
   clearObstacle(): Promise<void>;
   restoreSession(): Promise<void>;
+  debugState(): Promise<{
+    sound: string; mode: string; running: boolean; usingBands: boolean;
+    currentBand: string; players: string; position: string; yawDeg: number;
+  }>;
   debugRoute(): Promise<{
     category: string; options: number; outputs: string; inputs: string;
   }>;
@@ -131,6 +135,22 @@ export async function debugAudioRoute(): Promise<string | null> {
     const r = await NativeBeacon.debugRoute();
     const mic = r.inputs ? ` | mic ${r.inputs}` : "";
     return `${r.category} → ${r.outputs || "none"}${mic}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Native beacon engine internals (sound, band players, position) for the
+ *  on-screen debug readout: lets a field tester report exactly what the
+ *  engine was doing when the beacon "stopped updating". Null off-device. */
+export async function debugBeaconState(): Promise<string | null> {
+  try {
+    const r = await NativeBeacon.debugState();
+    return (
+      `${r.sound}/${r.mode}${r.running ? "" : " (stopped)"}` +
+      (r.usingBands ? ` bands: ${r.currentBand} [${r.players}]` : "") +
+      ` pos ${r.position} yaw ${Math.round(r.yawDeg)}°`
+    );
   } catch {
     return null;
   }
@@ -194,6 +214,28 @@ export function alignmentToLevel(alignment: number, style: AlignStyle): number {
   if (style !== "inverted") return 1;
   const a = Math.max(0, Math.min(1, alignment));
   return 1 - (1 - INVERTED_ALIGNED_LEVEL) * a;
+}
+
+/** Level floor for a band sound when the beacon is directly behind. */
+export const BAND_BEHIND_LEVEL = 0.4;
+
+/**
+ * Front/back cue for band sounds. Band sets carry alignment in the track
+ * (A+ / A / B / behind) and play at pitch 1, so unlike the synth tone they
+ * have no pitch or volume change as the user turns. Sets without a
+ * "behind" track (classic, ping, signal) then sound identical ahead and
+ * behind, and equal-power panning collapses both to the same ear: field
+ * testers heard "one ear only" and "not updating" after switching to
+ * classic. Fade the level from 1 at 90 degrees off-axis down to
+ * BAND_BEHIND_LEVEL at 180 so "behind" is audibly quieter. Sets with their
+ * own behind track keep level 1 (the track is the cue).
+ */
+export function bandLevelFor(sound: BeaconSound, offDeg: number): number {
+  if (!isBandSound(sound)) return 1;
+  if (BAND_SOUNDS[sound].includes("behind")) return 1;
+  const a = Math.min(180, Math.abs(offDeg));
+  if (a <= 90) return 1;
+  return 1 - (1 - BAND_BEHIND_LEVEL) * ((a - 90) / 90);
 }
 
 /** Effective rhythmic pulse rate: the user's base rate in "normal" style;
@@ -603,7 +645,10 @@ export class AudioEngine {
       void NativeBeacon.setPose({
         eastM, northM, headingDeg,
         pitchRate: band ? 1 : alignmentToPitch(this.alignment, this.alignStyle),
-        distGain: dGain * alignmentToLevel(this.alignment, this.alignStyle),
+        distGain:
+          dGain *
+          alignmentToLevel(this.alignment, this.alignStyle) *
+          bandLevelFor(this.beaconSound, this.offDeg),
         band: band ?? "",
       }).catch(() => { /* non-critical */ });
       this.syncNativePulse();
@@ -655,7 +700,9 @@ export class AudioEngine {
 
     setSmooth(
       this.distanceGain.gain,
-      dGain * alignmentToLevel(this.alignment, this.alignStyle),
+      dGain *
+        alignmentToLevel(this.alignment, this.alignStyle) *
+        bandLevelFor(this.beaconSound, this.offDeg),
       t,
     );
     this.applyAlignment(this.alignment);

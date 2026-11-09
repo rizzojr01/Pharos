@@ -18,7 +18,13 @@
  * the perimeter force actual circumnavigation.
  */
 
-import { bearingDeg, haversineFt, polylineLengthFt, type LonLat } from "./beacon.ts";
+import {
+  bearingDeg,
+  haversineFt,
+  polylineLengthFt,
+  resamplePolyline,
+  type LonLat,
+} from "./beacon.ts";
 import { overpassElements } from "./overpass.ts";
 import {
   cumulativePolylineLengthsFt,
@@ -133,6 +139,10 @@ export interface NlPlan {
   /** True when the vias were invented geometrically (no named places) and
    *  may be rescaled toward targetLengthFt after a trial route. */
   synthetic?: boolean;
+  /** Already-routed polyline (loop options are routed before they are
+   *  offered, so a loop that cannot be routed is never suggested). The
+   *  trip builder uses it instead of calling the router again. */
+  route?: RouteResult;
 }
 
 /** What "Understand" produces: a plan awaiting confirmation, a question to
@@ -754,6 +764,42 @@ export async function refineLoopVias(
   }
   return { vias: current, route };
 }
+
+/**
+ * How much of a loop's second half retraces its first half: the fraction
+ * of return-leg sample points within `bufferFt` of the outbound leg. ~0
+ * for a true loop, ~1 for an out-and-back. Lets the planner rank (or
+ * drop) suggested loops the router turned into double-backs.
+ */
+export function loopOverlapFraction(
+  coords: readonly LonLat[],
+  bufferFt = 40,
+  stepFt = 20,
+): number {
+  if (coords.length < 3) return 0;
+  const cum = cumulativePolylineLengthsFt(coords);
+  const total = cum[cum.length - 1];
+  if (total <= 0) return 0;
+  const half = total / 2;
+  const outbound: LonLat[] = [];
+  const back: LonLat[] = [];
+  for (let i = 0; i < coords.length; i++) {
+    if (cum[i] <= half) outbound.push(coords[i]);
+    if (cum[i] >= half) back.push(coords[i]);
+  }
+  if (outbound.length < 2 || back.length < 2) return 0;
+  const outCum = cumulativePolylineLengthsFt(outbound);
+  const samples = resamplePolyline(back, stepFt);
+  if (!samples.length) return 0;
+  let near = 0;
+  for (const p of samples) {
+    if (projectPointOntoPolylineFt(p, outbound, outCum).offRouteFt <= bufferFt) near++;
+  }
+  return near / samples.length;
+}
+
+/** Loops whose return leg retraces more than this are "out and back". */
+export const LOOP_OVERLAP_MAX = 0.6;
 
 // --------------------------------------------------------------------------- //
 // Overpass fallback for feature geometry
