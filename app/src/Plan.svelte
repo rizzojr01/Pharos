@@ -14,6 +14,8 @@
   import {
     describeLengthFt,
     getPlaceContext,
+    LOOP_OVERLAP_MAX,
+    loopOverlapFraction,
     NlRouteError,
     prewarmNlProxy,
     refineLoopVias,
@@ -409,8 +411,29 @@
         return;
       }
       if (outcome.kind === "options") {
-        nlOptions = outcome.options;
-        announce(`${outcome.question} Tap one to plan it.`, { interrupt: true });
+        // Route every candidate now, so a loop the router cannot build is
+        // never offered (field report: "suggested three, one failed to
+        // plan") and each option speaks its real length.
+        announce("Checking those loops.", { interrupt: true });
+        const routed = await routeLoopOptions(outcome.options);
+        if (!routed.length) {
+          nlError =
+            "I couldn't route any of those loops from here. Try naming a place to walk around.";
+          announce(nlError, { interrupt: true });
+          return;
+        }
+        if (routed.length === 1) {
+          nlPlan = routed[0].plan;
+          announce(`Planning: ${routed[0].plan.spokenSummary}. Press Confirm to plan.`, {
+            interrupt: true,
+          });
+          return;
+        }
+        nlOptions = routed;
+        announce(
+          `I found ${routed.length} loops. ${routed.map((o) => o.label).join(". ")}. Tap one to plan it.`,
+          { interrupt: true },
+        );
         return;
       }
       nlPlan = outcome.plan;
@@ -430,6 +453,61 @@
     } finally {
       nlBusy = false;
     }
+  }
+
+  /**
+   * Route every suggested loop in parallel. Drops the ones the router
+   * rejects, prefers real loops over ones that collapsed into an
+   * out-and-back (when at least one real loop survives), orders by
+   * closeness to the requested length, and attaches the routed polyline so
+   * Confirm does not route again.
+   */
+  async function routeLoopOptions(
+    options: Array<{ label: string; plan: NlPlan }>,
+  ): Promise<Array<{ label: string; plan: NlPlan }>> {
+    const results = await Promise.all(
+      options.map(async (o) => {
+        const p = o.plan;
+        const profile =
+          p.profile === "pedestrian-smooth" || routePref === "smoothest"
+            ? "pedestrian-smooth"
+            : "pedestrian";
+        try {
+          const refined = await refineLoopVias(
+            p.start.pos, p.vias, p.targetLengthFt ?? 0,
+            (v) => fetchRoute(p.start.pos, p.end.pos, profile, v),
+            { synthetic: p.synthetic ?? false },
+          );
+          const lenFt = refined.route.distanceFt ?? polylineLengthFt(refined.route.coords);
+          return {
+            o, vias: refined.vias, route: refined.route, lenFt,
+            overlap: loopOverlapFraction(refined.route.coords),
+          };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    const ok = results.filter((r): r is NonNullable<typeof r> => r != null);
+    const real = ok.filter((r) => r.overlap <= LOOP_OVERLAP_MAX);
+    const keep = real.length ? real : ok;
+    const miss = (r: (typeof keep)[number]) =>
+      Math.abs(r.lenFt - (r.o.plan.targetLengthFt ?? r.lenFt));
+    keep.sort((a, b) => miss(a) - miss(b));
+    return keep.map((r, i) => {
+      const base = r.o.label.replace(/^Option \d+: /, "");
+      const note = r.overlap > LOOP_OVERLAP_MAX ? ", mostly out and back" : "";
+      const length = describeLengthFt(r.lenFt);
+      return {
+        label: `Option ${i + 1}: ${base}, ${length}${note}`,
+        plan: {
+          ...r.o.plan,
+          vias: r.vias,
+          route: r.route,
+          spokenSummary: `${r.o.plan.spokenSummary}, ${length}${note}`,
+        },
+      };
+    });
   }
 
   /** The user picked an answer to the model's question: re-run with the
@@ -462,8 +540,8 @@
         ? "pedestrian-smooth"
         : "pedestrian";
     let vias = p.vias;
-    let route: RouteResult | undefined;
-    if (p.targetLengthFt) {
+    let route: RouteResult | undefined = p.route;
+    if (p.targetLengthFt && !route) {
       // Open-ended loop: route it now and (for synthetic corners) rescale
       // toward the requested length, then hand the final polyline to the
       // trip builder so the user hears the real duration before walking.

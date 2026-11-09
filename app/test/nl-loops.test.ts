@@ -297,3 +297,15 @@ describe("tooFarMessage", () => {
     expect(m).toMatch(/from Columbus Circle around Central Park/);
   });
 });
+
+describe("loopOverlapFraction", () => {
+  it("is near 1 for an out-and-back and near 0 for a triangle", async () => {
+    const { loopOverlapFraction } = await import("../src/lib/nlRoute");
+    const far = destinationPoint(START, 0, 2000);
+    const outAndBack: LonLat[] = [START, destinationPoint(START, 0, 1000), far, destinationPoint(START, 0, 1000), START];
+    expect(loopOverlapFraction(outAndBack)).toBeGreaterThan(0.9);
+    const tri: LonLat[] = [START, destinationPoint(START, 0, 2000), destinationPoint(START, 60, 2000), START];
+    expect(loopOverlapFraction(tri)).toBeLessThan(0.15);
+    expect(loopOverlapFraction([START, far])).toBe(0);
+  });
+});

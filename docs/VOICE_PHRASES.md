@@ -124,12 +124,13 @@ Expect `roundtrip: true`, `end_query: null`, and the reservoir in
 5. "A half hour walk, smooth route."
 
 Pharos builds up to three candidate loops that start and end where you
-are, each past two mapped landmarks at about the right distance
-("Option 1: past Bethesda Fountain and Bow Bridge"), reads them out, and
-shows one button per option. Pick one, then Confirm. Before planning,
-Pharos routes the loop and speaks its real length ("This loop is about
-1.1 miles, 22 minutes"). With no landmarks nearby it offers three
-compass-spread loops instead and rescales them to hit the length.
+are, each past two mapped landmarks at about the right distance, routes
+every candidate before offering it (a loop the router cannot build is
+never suggested, and one that collapsed into an out-and-back is dropped
+when a real loop exists), and reads them out with their real length
+("Option 1: past Bethesda Fountain and Bow Bridge, about 1.1 miles, 22
+minutes"). Pick one, then Confirm. With no landmarks nearby it offers
+three compass-spread loops instead and rescales them to hit the length.
 
 ## H. Clarification
 
@@ -153,6 +154,16 @@ the answer is appended to your request and planning continues.
   stops. **Re-route from here** does the same on demand.
 - Mapped construction or a closed path on the route is announced about
   twelve seconds ahead with the re-route suggestion.
+- Turn cues (Precise, the default): each beacon with a bend speaks three
+  times. "Turn left in about 80 feet" on approach, "Left turn coming up"
+  when you enter the beacon's outer radius, and "Turn left now. Beacon 4
+  of 12" when the inner radius or your position along the route confirms
+  it. If the inner radius is missed, leaving the outer radius on the
+  outgoing path confirms the turn. Standard mode keeps the old single
+  "Beacon N of M" at the outer radius.
+- Band beacon sounds without a "behind" track (classic, ping, signal) now
+  fade when the beacon is behind you, so front and back no longer sound
+  the same in one ear.
 - On a loop, "arrived" is only spoken after you have walked at least half
   of the route and are back near the start along the path, so standing
   at the start no longer ends the walk instantly.

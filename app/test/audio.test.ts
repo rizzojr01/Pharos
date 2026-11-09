@@ -121,3 +121,20 @@ describe("clampPulseHz", () => {
     expect(clampPulseHz(Number.POSITIVE_INFINITY)).toBe(1.5);
   });
 });
+
+describe("bandLevelFor (front/back cue for band sounds)", () => {
+  it("leaves synth tones and behind-capable sets alone", async () => {
+    const { bandLevelFor } = await import("../src/lib/audio");
+    expect(bandLevelFor("tone", 180)).toBe(1);
+    expect(bandLevelFor("new", 180)).toBe(1);     // has its own behind track
+    expect(bandLevelFor("mallet", 170)).toBe(1);
+  });
+  it("fades two-track sets when the beacon is behind", async () => {
+    const { bandLevelFor, BAND_BEHIND_LEVEL } = await import("../src/lib/audio");
+    expect(bandLevelFor("classic", 0)).toBe(1);
+    expect(bandLevelFor("classic", 90)).toBe(1);
+    expect(bandLevelFor("classic", 135)).toBeCloseTo((1 + BAND_BEHIND_LEVEL) / 2, 5);
+    expect(bandLevelFor("classic", 180)).toBe(BAND_BEHIND_LEVEL);
+    expect(bandLevelFor("ping", -180)).toBe(BAND_BEHIND_LEVEL);
+  });
+});

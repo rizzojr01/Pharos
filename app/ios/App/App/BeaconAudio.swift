@@ -614,8 +614,40 @@ final class BeaconEngine {
     func setBeaconSound(_ s: String) {
         guard s != sound else { return }
         sound = s
+        // Silence every loop BEFORE swapping assets: a stale synth loop or
+        // the previous set's band players must not keep looping alongside
+        // the new sound (field report: beacon "stuck" after tone -> classic).
+        stopBandRamp()
+        beaconPlayer.stop()
+        for (_, p) in bandPlayers { p.stop() }
         loadBandSet()
+        // The active band is chosen by JS from the previous sound's set; a
+        // name this set lacks (e.g. "behind" from "new", switching to
+        // "classic") would leave every band player at volume 0 until the
+        // next pose with a valid band. Start on the on-axis track instead.
+        if usingBands, bandBufs[currentBand] == nil { currentBand = "a" }
         rebuildLoop()
+    }
+
+    /// Engine internals for the on-screen debug readout (BeaconAudioPlugin
+    /// `debugState`): what is playing, which band is active, where the
+    /// beacon is positioned. Read on the plugin queue like everything else.
+    func debugState() -> [String: Any] {
+        let players = bandPlayers
+            .sorted { $0.key < $1.key }
+            .map { "\($0.key)\($0.value.isPlaying ? "*" : "")=\(String(format: "%.2f", $0.value.volume))" }
+            .joined(separator: " ")
+        let pos = beaconPlayer.position
+        return [
+            "sound": sound,
+            "mode": mode,
+            "running": running,
+            "usingBands": usingBands,
+            "currentBand": currentBand,
+            "players": players,
+            "position": String(format: "e%.0f n%.0f", pos.x, -pos.z),
+            "yawDeg": -Double(envNode.listenerAngularOrientation.yaw),
+        ]
     }
 
     func setPanMode(_ p: String) {
@@ -737,6 +769,7 @@ public class BeaconAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "clearObstacle",   returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "restoreSession",  returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "debugRoute",      returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "debugState",      returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "playArrival",     returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "playFinal",       returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "playCrossing",    returnType: CAPPluginReturnPromise),
@@ -887,6 +920,18 @@ public class BeaconAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             "outputs": outs,
             "inputs": ins,
         ])
+    }
+
+    @objc func debugState(_ call: CAPPluginCall) {
+        queue.async { [self] in
+            guard let engine else {
+                call.resolve(["sound": "none", "mode": "none", "running": false,
+                              "usingBands": false, "currentBand": "", "players": "",
+                              "position": "", "yawDeg": 0])
+                return
+            }
+            call.resolve(engine.debugState())
+        }
     }
 
     @objc func playArrival(_ call: CAPPluginCall) {
