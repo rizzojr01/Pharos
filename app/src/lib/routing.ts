@@ -122,10 +122,29 @@ async function fetchWithTimeout(
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: ac.signal });
+    // Abort AND race the clock: CapacitorHttp's native layer ignores the
+    // abort signal and its own default timeout is ten minutes, so a silent
+    // geocoder or router would otherwise stall planning for that long.
+    return await Promise.race([
+      fetch(url, { ...init, signal: ac.signal }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`timed out after ${timeoutMs / 1000} s`)), timeoutMs),
+      ),
+    ]);
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Distance-sorted copy of geocoder results, nearest to `near` first. */
+export function sortByDistance(
+  results: readonly GeocodeResult[],
+  near: LonLat,
+): GeocodeResult[] {
+  const d = (r: GeocodeResult) =>
+    (r.position[0] - near[0]) ** 2 * Math.cos((near[1] * Math.PI) / 180) ** 2 +
+    (r.position[1] - near[1]) ** 2;
+  return [...results].sort((a, b) => d(a) - d(b));
 }
 
 /** Bend severity: direction changes measured over a +-3-sample (60 ft)

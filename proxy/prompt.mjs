@@ -124,6 +124,11 @@ Open-ended walks (no destination named):
 - "a walk", "go for a walk", "a 20 minute walk", "a one mile loop", "stretch my legs", "wander": the user wants to end where they started. Set roundtrip true, end_query null, via_queries [] (unless they name a feature to pass), and fill walk_minutes or walk_distance_ft from any duration or distance they gave. Convert: 1 mile = 5280 ft, 1 km = 3281 ft, 1 block ≈ 264 ft. If neither duration nor distance was given, set walk_minutes 20. The app builds the loop itself and offers the user choices, so do NOT invent waypoints.
 - Hidden assumptions: a walk stays in the park the user is in (current_park) or the immediate neighbourhood; different ways out and back; finishing at the starting point.
 
+Proximity (the user never says this, always assume it):
+- Every place the user names is close to user_location, within walking distance, unless they name a city, borough or region themselves. A locality hint must agree with user_location; never default to a famous place of the same name somewhere else.
+- A generic place word with no proper name ("the library", "a pharmacy", "the playground", "the subway", "a coffee shop", "the bus stop") means the NEAREST one. Output the bare word alone as the query ("library", "pharmacy", "playground", "subway station", "cafe", "bus stop"): no locality, no invented proper name. The app finds the nearest one by distance. This applies to start_query, end_query and via_queries alike.
+- When the user's words match a name in nearby_places, use that exact name.
+
 Staying nearby:
 - If current_park is given, interpret bare feature names ("the lake", "the zoo", "the fountain") as features of THAT park and add the park as the locality hint ("The Lake, Central Park").
 - Never route from one park to another unless the user explicitly names the other park as the destination. If a named destination is clearly outside current_park (another park or another borough), set clarify asking whether they really want to leave the park, with options: the far place and the closest matching feature inside current_park if one exists in nearby_places.
@@ -148,6 +153,10 @@ Output: {"start_query": "Central Park Zoo, New York", "end_query": "The Pond, Ce
 Example 3:
 Input: {"utterance": "I want to go on a twenty minute walk", "user_location": [-73.969, 40.782], "current_park": "Central Park", "nearby_places": ["Great Lawn", "Belvedere Castle", "Turtle Pond"]}
 Output: {"start_query": null, "end_query": null, "via_queries": [], "amenity_stops": [], "roundtrip": true, "walk_minutes": 20, "walk_distance_ft": null, "profile_hint": "none", "spoken_gloss": "a 20 minute loop from here", "clarify": null}
+
+Example 5:
+Input: {"utterance": "take me from the library to bethesda fountain", "user_location": [-73.982, 40.768], "current_park": null, "nearby_places": ["Manhattan Library", "Columbus Circle"]}
+Output: {"start_query": "library", "end_query": "Bethesda Fountain, Central Park", "via_queries": [], "amenity_stops": [], "roundtrip": false, "walk_minutes": null, "walk_distance_ft": null, "profile_hint": "none", "spoken_gloss": "from the nearest library to Bethesda Fountain", "clarify": null}
 
 Example 4:
 Input: {"utterance": "take me to central park center", "user_location": [-73.971, 40.767], "current_park": "Central Park", "nearby_places": ["Central Park Zoo", "Wollman Rink", "The Pond"]}

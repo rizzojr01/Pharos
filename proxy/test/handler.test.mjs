@@ -124,3 +124,10 @@ test("schema requires the open-ended walk and clarify fields", () => {
   }
   assert.deepEqual(INTENT_SCHEMA.properties.clarify.required, ["question", "options"]);
 });
+
+test("prompt states the proximity assumption and bare generic words", async () => {
+  const { SYSTEM_PROMPT } = await import("../prompt.mjs");
+  assert.match(SYSTEM_PROMPT, /close to user_location/);
+  assert.match(SYSTEM_PROMPT, /means the NEAREST one/);
+  assert.match(SYSTEM_PROMPT, /"start_query": "library"/);
+});
