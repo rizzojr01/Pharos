@@ -3,10 +3,11 @@
 
   import { Geolocation } from "@capacitor/geolocation";
 
-  import { polylineLengthFt, type LonLat } from "./lib/beacon";
+  import { haversineFt, polylineLengthFt, type LonLat } from "./lib/beacon";
   import {
     fetchRoute,
     geocode,
+    sortByDistance,
     type GeocodeResult,
     type RouteResult,
   } from "./lib/routing";
@@ -20,6 +21,7 @@
     prewarmNlProxy,
     refineLoopVias,
     resolveNlRequest,
+    withTimeout,
     type NlPlan,
   } from "./lib/nlRoute";
   import { buildTrip, PlanError, summarizeTrip } from "./lib/planTrip";
@@ -217,11 +219,18 @@
           throw new Error("Location permission denied");
         }
       }
-      const pos = await Geolocation.getCurrentPosition({
-        enableHighAccuracy: true,
-        timeout: 10_000,
-        maximumAge: 0,
-      });
+      // Raced against our own clock: the plugin ignores `timeout` on iOS
+      // and, after one location error, never answers again.
+      const pos = await withTimeout(
+        Geolocation.getCurrentPosition({
+          enableHighAccuracy: true,
+          timeout: 10_000,
+          maximumAge: 0,
+        }),
+        LOCATION_WAIT_MS + 4_000,
+        null,
+      );
+      if (!pos) throw new Error("no GPS fix in time. Move outdoors and try again");
       currentLoc = {
         pos: [pos.coords.longitude, pos.coords.latitude],
         accuracyM: pos.coords.accuracy ?? Number.NaN,
@@ -240,12 +249,38 @@
     }
   }
 
+  /**
+   * Search-box geocoding, nearest first. Places within about 3 miles of
+   * the anchor are searched first (hard-bounded), and only if nothing is
+   * there does the search go worldwide, still biased toward the anchor.
+   * Either way the list is sorted by distance, so "library" shows the
+   * one down the street at the top instead of one in another state.
+   */
+  async function nearbyGeocode(query: string, anchor: LonLat | null): Promise<GeocodeResult[]> {
+    if (!anchor) return geocode(query);
+    const local = await geocode(query, { near: anchor, bounded: true, limit: 8 }).catch(() => []);
+    const hits = local.length ? local : await geocode(query, { near: anchor, limit: 8 });
+    return sortByDistance(hits, anchor);
+  }
+
+  /** Where search results are ranked from: the walker for the start, the
+   *  chosen start (else the walker) for the destination. */
+  let startAnchor = $state<LonLat | null>(null);
+  let endAnchor = $state<LonLat | null>(null);
+
+  function distanceLabel(r: GeocodeResult, anchor: LonLat | null): string {
+    if (!anchor) return "";
+    const ft = haversineFt(anchor, r.position);
+    return ft < 1000 ? ` · ${Math.round(ft / 10) * 10} ft` : ` · ${(ft / 5280).toFixed(1)} mi`;
+  }
+
   async function searchStart() {
     if (!startQuery.trim()) return;
     busy = true;
     error = null;
     try {
-      startResults = await geocode(startQuery);
+      startAnchor = await bestEffortLocation();
+      startResults = await nearbyGeocode(startQuery, startAnchor);
       if (!startResults.length) error = "No results for start";
     } catch (e) {
       error = `Geocode failed: ${(e as Error).message}`;
@@ -259,7 +294,8 @@
     busy = true;
     error = null;
     try {
-      endResults = await geocode(endQuery);
+      endAnchor = resolveStart()?.pos ?? (await bestEffortLocation());
+      endResults = await nearbyGeocode(endQuery, endAnchor);
       if (!endResults.length) error = "No results for end";
     } catch (e) {
       error = `Geocode failed: ${(e as Error).message}`;
@@ -352,17 +388,30 @@
     }
   }
 
+  /** Longest we wait for a one-shot GPS fix before carrying on without. */
+  const LOCATION_WAIT_MS = 7_000;
+
   /** Best-effort location for "from here" utterances: reuse a fix we
    *  already have, else try a quiet one-shot grab. Never blocks the NL
    *  flow — resolveNlPlan speaks a clear error if it truly needs one. */
   async function bestEffortLocation(): Promise<LonLat | null> {
     if (currentLoc) return currentLoc.pos;
     try {
-      const pos = await Geolocation.getCurrentPosition({
-        enableHighAccuracy: true,
-        timeout: 6_000,
-        maximumAge: 60_000,
-      });
+      // The Capacitor Geolocation plugin ignores `timeout` on iOS, and
+      // after its first location error it stops delivering fixes, so this
+      // promise can stay pending forever. Racing it against our own clock
+      // is what keeps "Understanding..." from hanging before any network
+      // request is made.
+      const pos = await withTimeout(
+        Geolocation.getCurrentPosition({
+          enableHighAccuracy: true,
+          timeout: 6_000,
+          maximumAge: 60_000,
+        }),
+        LOCATION_WAIT_MS,
+        null,
+      );
+      if (!pos) return null;
       currentLoc = {
         pos: [pos.coords.longitude, pos.coords.latitude],
         accuracyM: pos.coords.accuracy ?? Number.NaN,
@@ -786,7 +835,9 @@
              aria-describedby="start-help"
              onkeydown={(e) => e.key === "Enter" && searchStart()} />
       <button type="button" onclick={searchStart} disabled={busy}>Find start</button>
-      <p id="start-help" class="muted small">Powered by OpenStreetMap Nominatim.</p>
+      <p id="start-help" class="muted small">
+        Results are listed nearest to you first. Powered by OpenStreetMap Nominatim.
+      </p>
       {#if startResults.length}
         <ul class="results" role="listbox" aria-label="Start search results">
           {#each startResults as r (r.display)}
@@ -794,7 +845,7 @@
               <button type="button"
                       class:selected={startSel === r}
                       aria-pressed={startSel === r}
-                      onclick={() => (startSel = r)}>{r.display}</button>
+                      onclick={() => (startSel = r)}>{r.display}{distanceLabel(r, startAnchor)}</button>
             </li>
           {/each}
         </ul>
@@ -852,7 +903,7 @@
               <button type="button"
                       class:selected={endSel === r}
                       aria-pressed={endSel === r}
-                      onclick={() => (endSel = r)}>{r.display}</button>
+                      onclick={() => (endSel = r)}>{r.display}{distanceLabel(r, endAnchor)}</button>
             </li>
           {/each}
         </ul>

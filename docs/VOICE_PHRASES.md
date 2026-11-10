@@ -141,6 +141,26 @@ three compass-spread loops instead and rescales them to hit the length.
 Tap an answer (or say the whole request again). Pharos never asks twice:
 the answer is appended to your request and planning continues.
 
+## I. Generic places and "near me"
+
+1. "Take me from the library to Bethesda Fountain."
+2. "Walk me to the nearest pharmacy."
+3. "From here to a playground."
+4. "To the subway station, with a water fountain on the way."
+5. "From Lincoln Center to the bus stop."
+
+A generic word with no proper name (library, pharmacy, playground, cafe,
+subway station, bus stop, museum, supermarket, bank, post office, and
+about twenty more) means the nearest one. Pharos looks these up by
+distance on its own map server and reads back the real name ("from
+Manhattan Library to Bethesda Fountain"). Named places are searched
+around you first, so a local name always wins over a same-named place in
+another city. A start that can only be found far away is still usable,
+but the read-back says how far ("The starting point, Zilker Park, is
+about 1,500 miles from where you are") and needs Confirm anyway. With no
+GPS fix, Pharos says it could not check that the place is the one near
+you. The Search boxes rank the same way and show each result's distance.
+
 ## While walking
 
 - **Where am I?** speaks three distinct distances: the next beacon

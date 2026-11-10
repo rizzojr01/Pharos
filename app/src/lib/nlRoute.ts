@@ -981,14 +981,168 @@ export function matchContextPlace(
  *  bias, because planning a Central Park walk from a house upstate is
  *  legitimate. Vias and the destination keep the walkable-from-start
  *  cap, which is what catches wrong-city geocodes. */
+// --------------------------------------------------------------------------- //
+// Generic place words ("the library"): nearest of that kind, not a name search
+// --------------------------------------------------------------------------- //
+
+/**
+ * Category words a walker says without a proper name, mapped to the OSM
+ * tag that defines the kind. "From the library" means the NEAREST library;
+ * a name search for "library" returns whatever places have that word in
+ * their name, anywhere (field report: a library in Texas). These are
+ * answered from our own Overpass server by distance instead. The table is
+ * also the injection guard: only these fixed tag pairs ever reach a query.
+ */
+export const PLACE_CATEGORIES: Record<string, { key: string; value: string; noun: string }> = {
+  library: { key: "amenity", value: "library", noun: "library" },
+  playground: { key: "leisure", value: "playground", noun: "playground" },
+  cafe: { key: "amenity", value: "cafe", noun: "cafe" },
+  "coffee shop": { key: "amenity", value: "cafe", noun: "coffee shop" },
+  restaurant: { key: "amenity", value: "restaurant", noun: "restaurant" },
+  pharmacy: { key: "amenity", value: "pharmacy", noun: "pharmacy" },
+  drugstore: { key: "amenity", value: "pharmacy", noun: "pharmacy" },
+  bathroom: { key: "amenity", value: "toilets", noun: "bathroom" },
+  restroom: { key: "amenity", value: "toilets", noun: "restroom" },
+  toilets: { key: "amenity", value: "toilets", noun: "bathroom" },
+  "water fountain": { key: "amenity", value: "drinking_water", noun: "water fountain" },
+  "drinking fountain": { key: "amenity", value: "drinking_water", noun: "water fountain" },
+  fountain: { key: "amenity", value: "fountain", noun: "fountain" },
+  bench: { key: "amenity", value: "bench", noun: "bench" },
+  "bus stop": { key: "highway", value: "bus_stop", noun: "bus stop" },
+  "subway station": { key: "railway", value: "station", noun: "station" },
+  subway: { key: "railway", value: "station", noun: "station" },
+  "train station": { key: "railway", value: "station", noun: "station" },
+  station: { key: "railway", value: "station", noun: "station" },
+  museum: { key: "tourism", value: "museum", noun: "museum" },
+  supermarket: { key: "shop", value: "supermarket", noun: "supermarket" },
+  "grocery store": { key: "shop", value: "supermarket", noun: "grocery store" },
+  bakery: { key: "shop", value: "bakery", noun: "bakery" },
+  bank: { key: "amenity", value: "bank", noun: "bank" },
+  atm: { key: "amenity", value: "atm", noun: "ATM" },
+  "post office": { key: "amenity", value: "post_office", noun: "post office" },
+  hospital: { key: "amenity", value: "hospital", noun: "hospital" },
+  school: { key: "amenity", value: "school", noun: "school" },
+  church: { key: "amenity", value: "place_of_worship", noun: "place of worship" },
+  park: { key: "leisure", value: "park", noun: "park" },
+  "dog park": { key: "leisure", value: "dog_park", noun: "dog park" },
+  gym: { key: "leisure", value: "fitness_centre", noun: "gym" },
+  hotel: { key: "tourism", value: "hotel", noun: "hotel" },
+  "police station": { key: "amenity", value: "police", noun: "police station" },
+  "fire station": { key: "amenity", value: "fire_station", noun: "fire station" },
+};
+
+/** How far from the anchor a generic place may be. A mile and a half is a
+ *  half-hour walk; beyond it "the library" should not silently mean one
+ *  across town. */
+const CATEGORY_RADIUS_M = 2400;
+
+/**
+ * The category a query names generically, or null when it is a proper
+ * name. Looks only at the leading name ("library, New York" -> "library"),
+ * strips an article or "nearest/closest/local", and requires an exact
+ * table hit, so "Brooklyn Public Library" stays a name search.
+ */
+export function categoryForQuery(query: string): { key: string; value: string; noun: string } | null {
+  const bare = (query.split(",")[0] ?? "")
+    .toLowerCase()
+    .replace(/[.!?'"]/g, "")
+    .replace(/^(the|a|an|my)\s+/, "")
+    .replace(/^(nearest|closest|nearby|local)\s+/, "")
+    .replace(/^(the|a|an)\s+/, "")
+    .trim();
+  return PLACE_CATEGORIES[bare] ?? null;
+}
+
+interface OverpassCategoryElement {
+  type: string;
+  id: number;
+  lat?: number;
+  lon?: number;
+  center?: { lat: number; lon: number };
+  tags?: Record<string, string>;
+}
+
+export function categoryQuery(
+  cat: { key: string; value: string },
+  near: LonLat,
+  radiusM = CATEGORY_RADIUS_M,
+): string {
+  const around = `(around:${radiusM},${near[1]},${near[0]})`;
+  return (
+    `[out:json][timeout:10];\n(\n` +
+    `  node["${cat.key}"="${cat.value}"]${around};\n` +
+    `  way["${cat.key}"="${cat.value}"]${around};\n` +
+    `);\nout center tags;`
+  );
+}
+
+/** Nearest element to `near`; named ones win ties within 150 ft so the
+ *  spoken label is a real name when one is available. Pure, for tests. */
+export function nearestCategoryPlace(
+  elements: readonly OverpassCategoryElement[],
+  near: LonLat,
+  noun: string,
+): { pos: LonLat; label: string; distanceFt: number } | null {
+  let best: { pos: LonLat; label: string; distanceFt: number; named: boolean } | null = null;
+  for (const el of elements) {
+    const lat = el.lat ?? el.center?.lat;
+    const lon = el.lon ?? el.center?.lon;
+    if (lat == null || lon == null) continue;
+    const pos: LonLat = [lon, lat];
+    const d = haversineFt(near, pos);
+    const name = el.tags?.name?.trim();
+    const cand = { pos, label: name || `the nearest ${noun}`, distanceFt: d, named: !!name };
+    if (
+      !best ||
+      d < best.distanceFt - 150 ||
+      (Math.abs(d - best.distanceFt) <= 150 && cand.named && !best.named)
+    ) {
+      best = cand;
+    }
+  }
+  return best ? { pos: best.pos, label: best.label, distanceFt: best.distanceFt } : null;
+}
+
+/** Nearest place of a generic kind around `near`, from Overpass. Null when
+ *  none is mapped within range or the lookup failed (caller falls back to
+ *  the name search). */
+export async function findNearestOfCategory(
+  cat: { key: string; value: string; noun: string },
+  near: LonLat,
+): Promise<{ pos: LonLat; label: string; distanceFt: number } | null> {
+  const elements = await overpassElements<OverpassCategoryElement>(
+    categoryQuery(cat, near), "nlCategory", { timeoutMs: OVERPASS_TIMEOUT_MS },
+  );
+  if (!elements?.length) return null;
+  return nearestCategoryPlace(elements, near, cat.noun);
+}
+
 interface ResolvedPlace {
   hit: GeocodeResult | null;
   /** When nothing usable was within the cap but the geocoder did know the
    *  name: the nearest rejected candidate, so the error can say "X is 40
-   *  miles from you" instead of "I couldn't find X". */
-  tooFar: { label: string; distanceFt: number } | null;
+   *  miles from you" instead of "I couldn't find X". Carries the result so
+   *  a caller that allows far places (the start) can still use it, with a
+   *  spoken warning. */
+  tooFar: { label: string; distanceFt: number; result: GeocodeResult } | null;
 }
 
+/**
+ * Resolve a place name, NEAREST FIRST. The unspoken assumption behind
+ * every request is that named places are near the walker (the anchor:
+ * their position for a start, the start for vias and the destination).
+ *
+ *  1. Generic words ("the library") go to Overpass: the nearest one of
+ *     that kind, by distance.
+ *  2. A hard-bounded name search around the anchor (full query, then the
+ *     bare name). A locally mapped name must win over a same-named place
+ *     elsewhere, which a soft bias only "prefers".
+ *  3. The soft-biased ladder, for names just outside the bounded box but
+ *     within the walkable cap, and for requests with no anchor.
+ *
+ * Anything found only beyond the cap is returned as `tooFar`, never as a
+ * hit, so no caller can use a far-away match silently.
+ */
 async function resolvePlaceDetailed(
   query: string,
   near: LonLat | null,
@@ -1002,10 +1156,35 @@ async function resolvePlaceDetailed(
     if (!nearest) return;
     const d = haversineFt(near, nearest.position);
     if (!tooFar || d < tooFar.distanceFt) {
-      tooFar = { label: shortLabel(nearest.display), distanceFt: d };
+      tooFar = { label: shortLabel(nearest.display), distanceFt: d, result: nearest };
     }
   };
-  for (const q of queryLadder(query)) {
+  const ladder = queryLadder(query);
+
+  if (near) {
+    // 1. Generic category word: nearest of its kind.
+    const cat = categoryForQuery(query);
+    if (cat) {
+      const found = await findNearestOfCategory(cat, near);
+      if (found) {
+        return { hit: { display: found.label, position: found.pos }, tooFar: null };
+      }
+    }
+    // 2. Bounded to the anchor's surroundings.
+    for (const q of [...new Set([ladder[0], ladder[ladder.length - 1]])]) {
+      const hits = await geocodeSpaced(q, {
+        near,
+        bounded: true,
+        polygon: opts.polygon,
+        limit: 10,
+      });
+      const best = pickNearest(hits, near, cap);
+      if (best) return { hit: best, tooFar: null };
+      noteRejected(hits);
+    }
+  }
+  // 3. Soft-biased ladder.
+  for (const q of ladder) {
     const hits = await geocodeSpaced(q, {
       near: near ?? undefined,
       polygon: opts.polygon,
@@ -1015,29 +1194,7 @@ async function resolvePlaceDetailed(
     if (best) return { hit: best, tooFar: null };
     noteRejected(hits);
   }
-  // Last rung: hard-bounded search of the bare name. A locally-mapped
-  // name can be buried under same-named places elsewhere in the world
-  // (soft bias only *prefers* the viewbox); bounded=1 restricts to it.
-  if (near) {
-    const bare = queryLadder(query).at(-1)!;
-    const hits = await geocodeSpaced(bare, {
-      near,
-      bounded: true,
-      polygon: opts.polygon,
-      limit: 5,
-    });
-    const best = pickNearest(hits, near, cap);
-    if (best) return { hit: best, tooFar: null };
-  }
   return { hit: null, tooFar };
-}
-
-async function resolvePlace(
-  query: string,
-  near: LonLat | null,
-  opts: { polygon?: boolean; maxDistanceFt?: number } = {},
-): Promise<GeocodeResult | null> {
-  return (await resolvePlaceDetailed(query, near, opts)).hit;
 }
 
 /** Spoken failure for a place that exists but is not walkable from the
@@ -1100,15 +1257,21 @@ export async function resolveNlRequest(
   }
 
   onProgress?.("Finding places.");
-  // Start.
+  // Start. Resolved nearest-first around the walker, like every other
+  // place. Planning a walk somewhere else ("the zoo" said from upstate)
+  // stays possible, but a start far from the walker is never silent: it
+  // is read back with its distance and needs an explicit Confirm.
   let start: { pos: LonLat; label: string };
+  const startWarnings: string[] = [];
   if (intent.start_query) {
-    // No distance cap on the start: the user's location only biases the
-    // ranking. Remote planning ("the zoo" said from upstate) is valid.
     const ctxHit = context ? matchContextPlace(intent.start_query, context.places) : null;
-    const hit = ctxHit
-      ? { position: ctxHit.pos, display: ctxHit.name }
-      : await resolvePlace(intent.start_query, currentLoc, { maxDistanceFt: Infinity });
+    let hit: { position: LonLat; display: string } | null = null;
+    if (ctxHit) {
+      hit = { position: ctxHit.pos, display: ctxHit.name };
+    } else {
+      const r = await resolvePlaceDetailed(intent.start_query, currentLoc);
+      hit = r.hit ?? r.tooFar?.result ?? null;
+    }
     if (!hit) {
       throw new NlRouteError(
         "start",
@@ -1116,6 +1279,18 @@ export async function resolveNlRequest(
       );
     }
     start = { pos: hit.position, label: shortLabel(hit.display) };
+    if (currentLoc) {
+      const d = haversineFt(currentLoc, start.pos);
+      if (d > FAR_PLACE_WARN_FT) {
+        startWarnings.push(
+          `The starting point, ${start.label}, is about ${milesPhrase(d)} from where you are`,
+        );
+      }
+    } else {
+      startWarnings.push(
+        `I don't have your location, so I could not check that ${start.label} is the one near you`,
+      );
+    }
   } else {
     if (!currentLoc) {
       throw new NlRouteError(
@@ -1154,7 +1329,7 @@ export async function resolveNlRequest(
         degraded: false,
         profile,
         spokenSummary: `a ${minutes} minute loop${where}, ${o.label}`,
-        warnings: [],
+        warnings: [...startWarnings],
         targetLengthFt: targetFt,
         synthetic: o.synthetic,
       };
@@ -1171,7 +1346,7 @@ export async function resolveNlRequest(
   let vias: LonLat[] = [];
   let viaLabels: (string | null)[] = [];
   let degraded = false;
-  const warnings: string[] = [];
+  const warnings: string[] = [...startWarnings];
   const viaResults: GeocodeResult[] = [];
   for (const q of intent.via_queries) {
     const ctxHit = context ? matchContextPlace(q, context.places) : null;
