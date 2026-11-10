@@ -23,39 +23,33 @@ curl -s https://pharos-overpass.fly.dev/api/interpreter \
   --data '[out:json][timeout:10];node["highway"="crossing"](40.66,-73.98,40.67,-73.96);out count;'
 ```
 
-Once the test query answers, flip `[http_service]` in fly.toml to the
-steady-state settings and `fly deploy` again:
-
-```toml
-[http_service]
-  internal_port = 80
-  force_https = true
-  auto_stop_machines = 'suspend'   # pennies when idle; ~seconds to wake
-  auto_start_machines = true
-  min_machines_running = 0
-```
+The machine is configured to stay running (`auto_stop_machines = 'off'`,
+`min_machines_running = 1`). Do not switch it to suspend-when-idle: after
+a resume the Overpass dispatcher returns HTTP 504 for several minutes,
+the app falls over to public mirrors, and route planning in the field
+slows from seconds to minutes (seen October 31, 2026: instant 504s at
+resume and again two minutes later, 200s only after about eight minutes).
 
 ## Refreshing the data
 
-Destroy + recreate the volume, redeploy in phase-1 config, wait for the
-import, flip back to suspend:
+Destroy + recreate the volume, redeploy, wait for the import:
 
 ```sh
 fly volumes destroy <vol-id> -a pharos-overpass
 fly volumes create overpass_db --size 15 --region ewr -a pharos-overpass
-# fly.toml back to phase-1 http_service settings, then:
 fly deploy
 ```
 
 ## Cost
 
-~$2.25/mo for the 15 GB volume; compute is near-zero with suspend
-(the machine only runs while queries arrive). Always-on would add ~$10/mo.
+~$2.25/mo for the 15 GB volume plus roughly $12/mo for the always-on
+2 GB shared machine.
 
 ## Consumers
 
 - `app/src/lib/overpass.ts` — endpoint chain tried in order:
-  `pharos-overpass.fly.dev` → `overpass-api.de` (fallback covers cold
-  starts and anything outside the NY extract).
+  `pharos-overpass.fly.dev` → `overpass.kumi.systems` → `overpass-api.de`
+  (fallbacks cover a restart or deploy and anything outside the NY
+  extract).
 - `tools/gen_compare_page.mts` + `tools/fill_tas_anchors.mts` — generation
   runs use the same chain.
