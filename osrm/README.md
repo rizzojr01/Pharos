@@ -43,13 +43,6 @@ Tools honor `OSRM_FOOT_URL`, e.g.
 
 ## Deploy to Fly.io (production endpoint for the iOS app)
 
-The machine is configured to stay running (`auto_stop_machines = 'off'`,
-`min_machines_running = 1`). Do not switch it to stop- or suspend-when-idle:
-after an idle stop it cold-boots on the next request and `osrm-routed`
-takes about 80 seconds to load both graphs, during which nginx answers
-every route request with a 502.
-
-
 ```sh
 cd osrm
 fly auth login
