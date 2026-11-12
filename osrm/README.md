@@ -63,15 +63,3 @@ app's pedestrian endpoints in `app/src/lib/routing.ts`.
 
 `data/` and `data-smooth/` are gitignored (multi-GB graphs); rebuild both
 before deploying.
-
-**Config-only changes** (anything in `fly.toml`, with no routing-profile
-or map-data change) must NOT go through a plain `fly deploy`: that
-rebuilds the image from the local `data/` folders, and a checkout without
-them ships a router with no graphs. Re-use the image that is already
-running instead:
-
-```sh
-cd osrm
-fly image show -a pharos-osrm          # copy the registry.fly.io/... reference
-fly deploy -a pharos-osrm --image registry.fly.io/pharos-osrm@sha256:<digest>
-```
