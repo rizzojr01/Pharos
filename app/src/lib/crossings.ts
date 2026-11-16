@@ -190,6 +190,71 @@ export function cumulativePolylineLengthsFt(
   return out;
 }
 
+/** Beacons may sit this far "behind" the previous one along the route
+ *  (corner anchoring and crossing beacons nudge positions by a few feet). */
+const BEACON_ORDER_SLACK_FT = 5;
+/** Feet of offset traded per foot of jump ahead of the previous beacon. Small:
+ *  only breaks ties between copies of the same pavement, where the offsets
+ *  are equal, in favour of the nearer one ahead. */
+const BEACON_FORWARD_WEIGHT = 0.05;
+
+/**
+ * Each beacon's distance along the route, in walking order.
+ *
+ * Beacons are placed walking the route start to end, so their along-route
+ * positions never decrease. Projecting each beacon on its own ignored that:
+ * on an out-and-back spur a beacon on the way BACK took the position of the
+ * same spot on the way OUT, and a loop's final beacon (back at the start)
+ * took position 0. Navigate's arrival test, the arrival fast-forward and the
+ * missed-beacon heal compare the walker's along-route position to these
+ * values, so return-leg beacons were confirmed or skipped while the walker
+ * was still walking out (up to ~170 ft early; "Make a U-turn now" ~95 ft
+ * before the turnaround).
+ *
+ * Here each beacon takes the route position that minimises
+ * offset + BEACON_FORWARD_WEIGHT x (jump ahead of the previous beacon),
+ * never more than BEACON_ORDER_SLACK_FT behind it.
+ */
+export function beaconAlongsFt(
+  beacons: readonly LonLat[],
+  coords: readonly LonLat[],
+  cumFt: readonly number[],
+): number[] {
+  const out: number[] = [];
+  let prev = 0;
+  for (const p of beacons) {
+    let bestCost = Infinity;
+    let bestAlong = prev;
+    for (let i = 0; i < coords.length - 1; i++) {
+      const segLen = cumFt[i + 1] - cumFt[i];
+      if (segLen === 0 || cumFt[i + 1] < prev - BEACON_ORDER_SLACK_FT) continue;
+      const a = coords[i];
+      const b = coords[i + 1];
+      // Local equirectangular feet, origin at `a` (as in the projection).
+      const ftPerDegLon = FT_PER_DEG * Math.cos((a[1] * Math.PI) / 180);
+      const bx = (b[0] - a[0]) * ftPerDegLon;
+      const by = (b[1] - a[1]) * FT_PER_DEG;
+      const px = (p[0] - a[0]) * ftPerDegLon;
+      const py = (p[1] - a[1]) * FT_PER_DEG;
+      const segLenSq = bx * bx + by * by;
+      // Clamp to the part of the segment not behind the previous beacon.
+      const tMin = Math.max(0, (prev - BEACON_ORDER_SLACK_FT - cumFt[i]) / segLen);
+      let t = segLenSq > 0 ? (px * bx + py * by) / segLenSq : 0;
+      t = Math.max(tMin, Math.min(1, t));
+      const off = Math.hypot(px - bx * t, py - by * t);
+      const along = cumFt[i] + segLen * t;
+      const cost = off + BEACON_FORWARD_WEIGHT * Math.max(0, along - prev);
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestAlong = along;
+      }
+    }
+    out.push(bestAlong);
+    prev = bestAlong;
+  }
+  return out;
+}
+
 /** Inverse of the projection: the coordinate `alongFt` feet along the
  *  polyline (clamped to its ends). Used by the steps fallback to turn a
  *  dead-reckoned route-along distance back into a map position. */

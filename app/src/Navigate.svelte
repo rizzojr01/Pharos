@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
 
+  import { ArrivalConfirmer, INNER_ALONG_FT } from "./lib/arrival";
   import {
     bearingDeg,
     haversineFt,
@@ -48,6 +49,7 @@
     TURN_GAIN,
   } from "./lib/beacon";
   import {
+    beaconAlongsFt,
     cumulativePolylineLengthsFt,
     pointAtAlongFt,
     projectPointOntoPolylineFt,
@@ -232,15 +234,15 @@
   const LOOP_MIN_PROGRESS = 0.5;
   // Two-bubble turn confirmation (field-test design). The OUTER bubble is
   // the adaptive arrival radius: entering it arms the beacon and speaks
-  // "left turn coming up". The INNER bubble (about one GPS accuracy, never
-  // below INNER_MIN_FT, never above the outer) or the along-route position
-  // reaching the beacon speaks "turn left now" and advances. Leaving the
-  // outer bubble past the beacon on the outgoing path is the fallback
-  // confirmation when the inner bubble was missed. An approach cue
-  // ("turn left in about 80 feet") precedes all of it.
+  // "left turn coming up". Reaching the beacon ALONG the route (or, when
+  // the along-route position is unusable, the INNER bubble: about one GPS
+  // accuracy, never below INNER_MIN_FT, never above the outer) speaks "turn
+  // left now" and advances; see lib/arrival.ts for why the circle alone
+  // fired a radius early. Leaving the outer bubble past the beacon on the
+  // outgoing path is the fallback confirmation. An approach cue ("turn left
+  // in about 80 feet") precedes all of it.
   const INNER_MIN_FT = 15;
   const INNER_ACCURACY_MULTIPLIER = 1.0;
-  const INNER_ALONG_FT = 10;
   const APPROACH_SEC = 8;
   const APPROACH_MIN_FT = 80;
   // Hazard (construction / closed path) heads-up distance.
@@ -403,14 +405,12 @@
   // most-recently-passed beacon -- haversine distance can pick an
   // earlier beacon when the route doubles back or curves tightly,
   // causing a spurious snap to an idx beyond the no-op guard.
+  // See beaconAlongsFt: beacons are chained so a beacon on the return leg
+  // of shared pavement gets its return-leg position, not the outbound one.
   const beaconAlongFts = $derived.by(() => {
     const t = trip;
     if (!t || !routeCumFt.length) return [];
-    return t.tune.result.beacons.map(
-      (b) =>
-        projectPointOntoPolylineFt(b, t.route.coords, routeCumFt)
-          .distanceAlongRouteFt,
-    );
+    return beaconAlongsFt(t.tune.result.beacons, t.route.coords, routeCumFt);
   });
 
   // Named stops already announced as reached (indices into trip.waypoints).
@@ -502,6 +502,8 @@
   // Consecutive on-route fixes spent more than one arrival radius past the
   // current target (see MISSED_BEACON_FIXES).
   let missedBeaconCount = 0;
+  // Consecutive-fix confirmation for the current target (lib/arrival.ts).
+  const arrivalConfirmer = new ArrivalConfirmer();
   // Furthest along-route distance reached this trip (forward-only). Backtrack
   // snap-back is gated on regressing well behind this, so lateral GPS jitter
   // between dense beacons never reverts the target during a transition.
@@ -897,6 +899,7 @@
     lastOffRouteAnnounceAt = 0;
     backtrackCandidate = null;
     missedBeaconCount = 0;
+    arrivalConfirmer.reset();
     userMapPos = null;
     beaconIdx = 0;
     startSynced = false;
@@ -1859,11 +1862,14 @@
         // per fix: fast-forward to the first beacon still ahead of the user.
         const userAlongFt = proj?.distanceAlongRouteFt ?? null;
         const confirmedTurn = beaconTurnList[beaconIdx] ?? null;
+        // Only beacons the walker is already AT (along the route) count as
+        // reached too; skipping everything inside the arrival radius ahead
+        // jumped the target 30-50 ft forward in poor GPS.
         let landed = beaconIdx + 1;
         if (userAlongFt != null) {
           while (
             landed < totalBeacons - 1 &&
-            beaconAlongFts[landed] <= userAlongFt + arrivalRadiusFt
+            beaconAlongFts[landed] <= userAlongFt + INNER_ALONG_FT
           ) {
             landed++;
           }
@@ -2576,19 +2582,17 @@
       }
     }
 
-    // 3. Inner bubble, or the along-route position reaching the beacon
-    //    (snap removes the sideways GPS error that keeps a walker who is
-    //    standing on the corner "outside" a small circle).
-    if (d <= innerRadiusFt) return true;
-    if (aheadFt != null && aheadFt <= INNER_ALONG_FT && aheadFt >= -arrivalRadiusFt) return true;
-
-    // 4. Fallback: armed, now past the beacon on the outgoing path and out of
-    //    the outer bubble -- the turn happened even though the inner bubble
-    //    never registered.
-    if (armedIdx === idx && aheadFt != null && aheadFt < -PASSED_FT && d > arrivalRadiusFt) {
-      return true;
-    }
-    return false;
+    // 3. Reached along the route (or, without a usable projection, inside
+    //    the inner bubble), or armed and clearly past it: confirmed once
+    //    consecutive fixes agree (lib/arrival.ts).
+    return arrivalConfirmer.update(idx, {
+      aheadFt,
+      distFt: d,
+      innerRadiusFt,
+      arrivalRadiusFt,
+      passedFt: PASSED_FT,
+      armed: armedIdx === idx,
+    });
   }
 
   function changeTurnCues(mode: TurnCues): void {
@@ -2709,6 +2713,7 @@
     offRouteCount = 0;
     backtrackCandidate = null;
     missedBeaconCount = 0;
+    arrivalConfirmer.reset();
     crossingsAnnounced = new Set();
     hazardsAnnounced = new Set();
     waypointAnnounced = new Set();
