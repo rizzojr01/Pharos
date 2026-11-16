@@ -11,6 +11,7 @@
     type GeocodeResult,
     type RouteResult,
   } from "./lib/routing";
+  import { parseCoordPair } from "./lib/coords";
   import { summarizeSurface } from "./lib/surface";
   import {
     describeLengthFt,
@@ -164,21 +165,11 @@
     void safeSpeechAvailable().then((ok) => (micAvailable = ok));
   });
 
-  /** "lon,lat" / "lat,lon" / "lat lon" / "lat; lon" -- any single
-   *  separator, so a keyboard without a comma key still works. */
-  function parseCoords(s: string): LonLat | null {
-    const m = s.trim().match(/^(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)$/);
-    if (!m) return null;
-    const a = parseFloat(m[1]);
-    const b = parseFloat(m[2]);
-    // Accept both lon,lat and lat,lon by sniffing magnitude.
-    if (Math.abs(a) <= 90 && Math.abs(b) > 90) return [b, a];
-    return [a, b];
-  }
-
   function resolveStart(): { pos: LonLat; label?: string } | null {
     if (startMode === "coords") {
-      const p = parseCoords(startCoordsText);
+      // Either order; an ambiguous pair is read nearer the walker (or New
+      // York when there is no fix yet). See lib/coords.ts.
+      const p = parseCoordPair(startCoordsText, currentLoc?.pos ?? null);
       return p ? { pos: p, label: startCoordsText } : null;
     }
     if (startMode === "current") {
@@ -194,7 +185,9 @@
 
   function resolveEnd(): { pos: LonLat; label?: string } | null {
     if (endMode === "coords") {
-      const p = parseCoords(endCoordsText);
+      // Anchored on the start: a destination is a walk away from it.
+      const anchor = resolveStart()?.pos ?? currentLoc?.pos ?? null;
+      const p = parseCoordPair(endCoordsText, anchor);
       return p ? { pos: p, label: endCoordsText } : null;
     }
     if (endMode === "map") {
@@ -308,7 +301,12 @@
     const s = resolveStart();
     const e = resolveEnd();
     if (!s || !e) {
-      error = "Pick a start and an end first.";
+      const badCoords =
+        (!s && startMode === "coords" && startCoordsText.trim() ? "Start" : null) ??
+        (!e && endMode === "coords" && endCoordsText.trim() ? "Destination" : null);
+      error = badCoords
+        ? `${badCoords} coordinates not recognised. Enter latitude and longitude, in either order.`
+        : "Pick a start and an end first.";
       return;
     }
     await planWith(s, e, {
