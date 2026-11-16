@@ -225,11 +225,13 @@ interface ProjectionResult {
   segmentIdx: number;
 }
 
-/** Offsets within this of the true minimum count as "equally near" for the
- *  continuity tie-break below. Big enough to cover GPS jitter between two
- *  copies of the same pavement, small enough that a genuinely nearer
- *  parallel path still wins outright. */
-const CONTINUITY_TOLERANCE_FT = 25;
+/** Segments whose offset is within this of the true minimum are candidates
+ *  for the continuity ranking below; anything farther is never picked. Wide
+ *  enough that ~4-6 m of GPS noise pushing a fix toward a nearby parallel
+ *  stretch cannot exclude the pavement the walker is actually on (at 25 ft
+ *  it could, and the projection then latched onto the wrong copy for good).
+ *  The offset still counts inside the window, via the cost below. */
+const CONTINUITY_TOLERANCE_FT = 50;
 
 /**
  * Project a point onto a polyline using a local equirectangular
@@ -246,18 +248,38 @@ const CONTINUITY_TOLERANCE_FT = 25;
  * and fought the missed-beacon heal.
  *
  * Among segments whose offset is within CONTINUITY_TOLERANCE_FT of the
- * minimum, candidates are ranked by along-route displacement from the
- * prior with backward displacement penalized 4x. Position continuity
- * alone cannot resolve the turnaround of a fold — "walking the return
- * copy" and "backtracking the outbound copy" are the same motion — but
- * routes expect forward progress: right past the apex the return copy is
- * a few feet *forward* while the outbound copy is a few feet backward,
- * so the penalty latches the projection onto the return leg within a
- * fix or two. A genuine mid-route backtrack still resolves to the
- * outbound copy, because there the return copy is hundreds of feet
- * forward and loses even against the 4x-penalized backward step.
+ * minimum, the pick minimises
+ *
+ *     offset + CONTINUITY_WEIGHT * displacement from the prior
+ *
+ * with backward displacement penalized 4x. Position continuity alone
+ * cannot resolve the turnaround of a fold — "walking the return copy" and
+ * "backtracking the outbound copy" are the same motion — but routes expect
+ * forward progress: right past the apex the return copy is a few feet
+ * *forward* while the outbound copy is a few feet backward, so the penalty
+ * latches the projection onto the return leg within a fix or two. A
+ * genuine mid-route backtrack still resolves to the outbound copy, because
+ * there the return copy is hundreds of feet forward.
+ *
+ * The offset term matters (field bug N1). Ranking by displacement alone
+ * let the clamped END of the segment just walked win every fix — it sits
+ * exactly at the prior — so on OSM's 10-20 ft segments the projection
+ * stuck at each vertex until the walker was a full tolerance past it and
+ * crept ~20 ft behind. At an out-and-back spur that lag put the outbound
+ * copy inside the window, the projection slid backwards down it, and
+ * Navigate announced "Returning to beacon 41... 38... 36" and then
+ * "Passed beacon 26, continuing to 60". With the offset in the cost, the
+ * segment the walker is actually on (offset ~0, displacement = one step)
+ * beats a stale vertex (offset = one step, displacement 0) by a factor of
+ * 1 / CONTINUITY_WEIGHT, while two copies of the same pavement (equal
+ * offsets) are still decided purely by continuity.
  */
 const BACKWARD_DELTA_PENALTY = 4;
+/** Feet of offset traded per foot of along-route displacement. Below 1 so a
+ *  nearer segment beats a stale vertex; above 0 so equal-offset copies of
+ *  the same pavement are decided by continuity. 0.25 tracked best in the
+ *  N1 walk replays (test/projection.test.ts) with and without GPS noise. */
+const CONTINUITY_WEIGHT = 0.25;
 
 export function projectPointOntoPolylineFt(
   point: LonLat,
@@ -269,8 +291,9 @@ export function projectPointOntoPolylineFt(
   let bestAlong = 0;
   let bestFoot: LonLat = coords[0];
   let bestSeg = 0;
-  // Best among the near-tie candidates, ranked by |along - preferAlongFt|.
-  let prefDelta = Infinity;
+  // Best among the candidates within tolerance, ranked by offset plus
+  // weighted (backward-penalized) displacement from preferAlongFt.
+  let prefCost = Infinity;
   let prefAlong = 0;
   let prefFoot: LonLat = coords[0];
   let prefSeg = 0;
@@ -279,8 +302,8 @@ export function projectPointOntoPolylineFt(
   const passes = preferAlongFt == null ? 1 : 2;
   for (let pass = 0; pass < passes; pass++) {
     // Pass 0 finds the true minimum offset; pass 1 re-walks the segments
-    // and picks, among those within tolerance of it, the one closest to
-    // the caller's prior along-route position.
+    // and picks, among those within tolerance of it, the cheapest by
+    // offset + continuity cost against the caller's prior.
     const cutoff = pass === 0 ? Infinity : bestOff + CONTINUITY_TOLERANCE_FT;
     for (let i = 0; i < coords.length - 1; i++) {
       const a = coords[i];
@@ -317,8 +340,9 @@ export function projectPointOntoPolylineFt(
         const along = cumulative[i] + segLen * t;
         const d = along - (preferAlongFt as number);
         const delta = d >= 0 ? d : -d * BACKWARD_DELTA_PENALTY;
-        if (delta < prefDelta) {
-          prefDelta = delta;
+        const cost = off + CONTINUITY_WEIGHT * delta;
+        if (cost < prefCost) {
+          prefCost = cost;
           prefAlong = along;
           prefFoot = [a[0] + fx / ftPerDegLon, a[1] + fy / FT_PER_DEG];
           prefSeg = i;
@@ -328,7 +352,7 @@ export function projectPointOntoPolylineFt(
     }
   }
 
-  if (preferAlongFt != null && prefDelta < Infinity) {
+  if (preferAlongFt != null && prefCost < Infinity) {
     return {
       foot: prefFoot,
       distanceAlongRouteFt: prefAlong,

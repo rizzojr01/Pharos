@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   cumulativePolylineLengthsFt,
+  pointAtAlongFt,
   projectPointOntoPolylineFt,
 } from "../src/lib/crossings";
 import type { LonLat } from "../src/lib/beacon";
+import spurFixture from "./fixtures/cp-loop-spurs.json";
 
 // ~40.77N Manhattan-ish. 0.001 deg lon ~ 277 ft, 0.001 deg lat ~ 365 ft.
 const A: LonLat = [-73.97, 40.77];
@@ -96,5 +98,119 @@ describe("projectPointOntoPolylineFt continuity prior", () => {
     const p = projectPointOntoPolylineFt(nearEastLeg, L, cum, priorOnNorthLeg);
     expect(p.segmentIdx).toBe(0);
     expect(p.distanceAlongRouteFt).toBeLessThan(cum[1]);
+  });
+});
+
+// --------------------------------------------------------------------------
+// N1 (field-test regression): "Returning to beacon 41... 38... 36" and
+// "Passed beacon 26, continuing to 60" on a loop the walker never turned
+// back on. Root cause: ranking near-tie candidates by along-route distance
+// from the prior ALONE made the clamped end of the segment just walked win
+// every time (it sits exactly at the prior), so on OSM's short segments the
+// projection crept ~20 ft behind the walker. At an out-and-back spur that
+// lag put the outbound copy inside the tie window, and the projection slid
+// backwards down it, tripping backtrack and then missed-beacon self-heal.
+// These walks feed each projection back in as the next prior, exactly as
+// Navigate's update() does, and check the projection keeps up.
+// --------------------------------------------------------------------------
+
+/** The N1 route itself (see the fixture's _note). */
+const CP_LOOP = spurFixture.coords as unknown as LonLat[];
+const CP_STOPS = spurFixture.waypoints as unknown as LonLat[];
+
+const STEP_FT = 1.4 * 3.28084; // one fix per second at walking pace
+
+interface WalkStats {
+  maxLagFt: number;
+  maxLeadFt: number;
+  /** Fixes whose projection sat more than 30 ft behind peak progress --
+   *  the regression Navigate's backtrack check acts on. */
+  behindPeakFixes: number;
+}
+
+/** Walk `coords` start to end at STEP_FT per fix, optionally with seeded,
+ *  temporally correlated GPS noise (AR(1), roughly `noiseM` metres). */
+function walkRoute(coords: LonLat[], noiseM = 0, seed = 1): WalkStats {
+  const cum = cumulativePolylineLengthsFt(coords);
+  const total = cum[cum.length - 1];
+  let s = seed;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const gauss = () =>
+    Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+  let nx = 0;
+  let ny = 0;
+  // Navigate's prior before the first projection is beacon 0, at along 0.
+  let prior: number | null = 0;
+  let peak = 0;
+  const stats: WalkStats = { maxLagFt: 0, maxLeadFt: 0, behindPeakFixes: 0 };
+  for (let along = 0; along <= total; along += STEP_FT) {
+    const truth = pointAtAlongFt(coords, cum, along);
+    nx = 0.8 * nx + 0.6 * gauss() * noiseM;
+    ny = 0.8 * ny + 0.6 * gauss() * noiseM;
+    const pt: LonLat = [
+      truth[0] + nx / (111320 * Math.cos((truth[1] * Math.PI) / 180)),
+      truth[1] + ny / 111320,
+    ];
+    const p = projectPointOntoPolylineFt(pt, coords, cum, prior);
+    const err = p.distanceAlongRouteFt - along;
+    stats.maxLagFt = Math.max(stats.maxLagFt, -err);
+    stats.maxLeadFt = Math.max(stats.maxLeadFt, err);
+    peak = Math.max(peak, p.distanceAlongRouteFt);
+    if (peak - p.distanceAlongRouteFt > 30) stats.behindPeakFixes++;
+    prior = p.distanceAlongRouteFt;
+  }
+  return stats;
+}
+
+/** OSM-style out-and-back spur: 300 ft north in 10 ft segments, back down
+ *  the identical vertices, then 300 ft east. */
+function spurRoute(): LonLat[] {
+  const ftLat = 1 / 364000;
+  const ftLon = 1 / (364000 * Math.cos((40.77 * Math.PI) / 180));
+  const out: LonLat[] = [];
+  for (let f = 0; f <= 300; f += 10) out.push([-73.97, 40.77 + f * ftLat]);
+  for (let f = 290; f >= 0; f -= 10) out.push([-73.97, 40.77 + f * ftLat]);
+  for (let f = 10; f <= 300; f += 10) out.push([-73.97 + f * ftLon, 40.77]);
+  return out;
+}
+
+describe("projection keeps up with a walker (N1)", () => {
+  it("does not lag behind on short segments", () => {
+    const stats = walkRoute(spurRoute());
+    expect(stats.maxLagFt).toBeLessThan(10);
+    expect(stats.maxLeadFt).toBeLessThan(10);
+  });
+
+  it("follows the return leg of an out-and-back spur", () => {
+    expect(walkRoute(spurRoute()).behindPeakFixes).toBe(0);
+  });
+
+  it("tracks the real Central Park loop from the N1 report", () => {
+    const stats = walkRoute(CP_LOOP);
+    expect(stats.maxLagFt).toBeLessThan(10);
+    expect(stats.behindPeakFixes).toBe(0);
+  });
+
+  it("stays on the real loop under ~4 m of correlated GPS noise", () => {
+    for (const seed of [11, 22, 33]) {
+      const stats = walkRoute(CP_LOOP, 4, seed);
+      // Noise moves the projection around, but it must never latch onto a
+      // far copy of the pavement (a jump of hundreds of feet).
+      expect(stats.maxLagFt).toBeLessThan(100);
+      expect(stats.maxLeadFt).toBeLessThan(100);
+      expect(stats.behindPeakFixes).toBeLessThanOrEqual(5);
+    }
+  });
+
+  it("keeps the loop's named stops in walking order", () => {
+    const cum = cumulativePolylineLengthsFt(CP_LOOP);
+    let prior: number | null = 0;
+    const alongs = CP_STOPS.map((w) => {
+      // Stops are place centroids, so they can sit tens of feet off the path.
+      const p = projectPointOntoPolylineFt(w, CP_LOOP, cum, prior);
+      prior = p.distanceAlongRouteFt;
+      return prior;
+    });
+    expect(alongs[1]).toBeGreaterThan(alongs[0]);
   });
 });
