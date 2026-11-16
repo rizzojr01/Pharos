@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, tick } from "svelte";
 
   import { Geolocation } from "@capacitor/geolocation";
 
@@ -31,7 +31,7 @@
     startListening,
     type ListenHandle,
   } from "./lib/speech";
-  import { announce, tickHaptic } from "./lib/a11y";
+  import { announce, focusOnMount, tickHaptic } from "./lib/a11y";
   import { debugAudioRoute } from "./lib/audio";
   import PickPointMap from "./PickPointMap.svelte";
 
@@ -143,6 +143,7 @@
   // proxy) -> geocoded plan awaiting spoken confirmation.
   let nlText = $state("");
   let nlBusy = $state(false);
+  let nlInputEl = $state<HTMLInputElement | null>(null);
   let nlPlan = $state<NlPlan | null>(null);
   // Co-planning: a question the model needs answered before it can plan
   // ("the Zoo or the center of the park?"), or several candidate walks
@@ -431,6 +432,14 @@
     });
   }
 
+  /** Back to the text box when the spoken-walk flow ends without a plan
+   *  (Cancel, an error): the button VoiceOver was on is gone or disabled,
+   *  so focus would otherwise fall to the top of the screen (N3). */
+  async function focusNlInput(): Promise<void> {
+    await tick();
+    nlInputEl?.focus();
+  }
+
   async function understand(utterance = nlText) {
     if (!utterance.trim() || nlBusy) return;
     // Tapping Understand while dictating is a normal flow (the partials
@@ -469,6 +478,7 @@
           nlError =
             "I couldn't route any of those loops from here. Try naming a place to walk around.";
           announce(nlError, { interrupt: true });
+          void focusNlInput();
           return;
         }
         if (routed.length === 1) {
@@ -499,6 +509,7 @@
           : "Something went wrong understanding that. Try the search boxes instead.";
       nlError = spoken;
       announce(spoken, { interrupt: true });
+      void focusNlInput();
     } finally {
       nlBusy = false;
     }
@@ -612,6 +623,7 @@
         error = `Routing failed: ${(err as Error).message} No route is loaded.`;
         announce(error, { interrupt: true });
         onPlanFailed?.();
+        void focusNlInput();
         return;
       }
     }
@@ -624,6 +636,9 @@
       route,
       targetLengthFt: p.targetLengthFt,
     });
+    // Success switches to Navigate (its heading takes focus); a failure
+    // leaves us here with the error in the status line.
+    if (error) void focusNlInput();
   }
 
   function cancelNlPlan() {
@@ -631,6 +646,7 @@
     nlClarify = null;
     nlOptions = null;
     announce("Cancelled.", { interrupt: true });
+    void focusNlInput();
   }
 
   // Routing debug: live session category + hardware route, sampled right
@@ -716,7 +732,7 @@
   <fieldset>
     <legend>Describe your walk</legend>
     <label for="nl-q">Say or type where you want to walk</label>
-    <input id="nl-q" type="text" bind:value={nlText}
+    <input id="nl-q" type="text" bind:value={nlText} bind:this={nlInputEl}
            enterkeyhint="go"
            aria-describedby="nl-help"
            placeholder="From the 90th Street entrance around the reservoir and back"
@@ -744,7 +760,9 @@
       <p class="error" role="alert">{nlError}</p>
     {/if}
     {#if nlClarify}
-      <p class="ok" role="status">{nlClarify.question}</p>
+      <!-- Focus lands here so VoiceOver reads the question, then the
+           answers in order (N3). -->
+      <p class="ok" tabindex="-1" use:focusOnMount>{nlClarify.question}</p>
       <div class="choices" role="group" aria-label="Answers">
         {#each nlClarify.options as opt, i (opt)}
           <button type="button" class="primary" onclick={() => void answerClarify(opt)}>
@@ -755,7 +773,7 @@
       </div>
     {/if}
     {#if nlOptions}
-      <p class="ok" role="status">Choose a walk:</p>
+      <p class="ok" tabindex="-1" use:focusOnMount>Choose a walk:</p>
       <div class="choices" role="group" aria-label="Walk options">
         {#each nlOptions as o, i (o.label)}
           <button type="button" class="primary" onclick={() => chooseOption(i)}>
@@ -766,7 +784,7 @@
       </div>
     {/if}
     {#if nlPlan}
-      <p class="ok">{nlPlan.spokenSummary}</p>
+      <p class="ok" tabindex="-1" use:focusOnMount>{nlPlan.spokenSummary}</p>
       <p class="muted small">
         From {nlPlan.start.label} to {nlPlan.end.label}{nlPlan.vias.length
           ? ` via ${nlPlan.vias.length} waypoint${nlPlan.vias.length === 1 ? "" : "s"}`

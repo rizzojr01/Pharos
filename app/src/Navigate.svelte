@@ -33,6 +33,7 @@
     arrivalHaptic,
     crossingHaptic,
     finalHaptic,
+    focusOnMount,
     isSpeechActiveNow,
     isSpeechEnabled,
     obstacleHaptic,
@@ -2821,7 +2822,10 @@
 </script>
 
 <section class="screen" aria-labelledby="nav-title">
-  <h1 id="nav-title">Navigate</h1>
+  <!-- Takes focus when the screen opens (after Confirm, or the Navigate
+       tab) so VoiceOver starts at the top of the new screen, not on a
+       button of the screen that just went away (N3). -->
+  <h1 id="nav-title" tabindex="-1" use:focusOnMount>Navigate</h1>
 
   <!-- Live callout menu: which channels may speak. Rendered in both aware
        and navigation sessions; changes apply immediately. -->

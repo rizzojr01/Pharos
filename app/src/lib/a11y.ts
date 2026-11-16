@@ -24,6 +24,19 @@ import {
 
 export const liveAnnouncement: Writable<string> = writable("");
 
+/**
+ * Svelte action: move keyboard / VoiceOver focus to this element as soon as
+ * it is rendered. For content that appears because the user activated a
+ * button that the same state change disables or removes (Understand,
+ * an option, Confirm): without it WebKit drops focus to <body> and
+ * VoiceOver restarts from the top of the screen (field bug N3). Use on
+ * elements that render only when their step happens; non-interactive
+ * targets need tabindex="-1".
+ */
+export function focusOnMount(node: HTMLElement): void {
+  node.focus();
+}
+
 // Native TTS (AVSpeechSynthesizer) survives the screen locking; WebKit
 // speechSynthesis doesn't. Probe once at module load; until/unless the
 // probe succeeds every call falls through to speechSynthesis, so web and

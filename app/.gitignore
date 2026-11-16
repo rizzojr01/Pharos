@@ -10,3 +10,5 @@ android/.gradle
 android/app/build
 android/build
 android/local.properties
+test-results
+playwright-report

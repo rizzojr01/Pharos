@@ -10,11 +10,14 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "test:e2e:record": "PHAROS_E2E_RECORD=1 playwright test",
     "cap:sync": "npm run build && cap sync",
     "cap:open:ios": "npm run cap:sync && cap open ios",
     "cap:open:android": "npm run cap:sync && cap open android"
   },
   "devDependencies": {
+    "@playwright/test": "1.49.1",
     "@sveltejs/vite-plugin-svelte": "^6.2.4",
     "@tsconfig/svelte": "^5.0.4",
     "@types/node": "^22.10.0",
