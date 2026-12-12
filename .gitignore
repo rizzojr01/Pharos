@@ -16,3 +16,6 @@ __pycache__/
 .idea/
 .vscode/
 *.swp
+
+# Regression walk run outputs (baseline_*.json are committed)
+tools/regression/runs/
