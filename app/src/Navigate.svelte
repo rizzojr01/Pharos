@@ -646,6 +646,11 @@
   // head tracking usable once its arbitrary reference is learned.
   let lastPocketHeading: number | null = null;
   let headingConfidence = 1;
+  // What the BEACON is steered by (deg + which source won), shown in the
+  // navigation Heading readout. The raw sensor heading can keep turning
+  // while the policy holds a stale value; showing the raw one hid exactly
+  // that failure ("compass says left, beacon says ahead").
+  let audioHeading = $state<{ deg: number; source: string } | null>(null);
   let headYawDeg: number | null = null;
   let headYawAtMs = 0;
   const headCalibrator = new HeadYawCalibrator();
@@ -788,6 +793,17 @@
   let vpsFix: VpsFix | null = null;
   let geoFixHandle: PluginListenerHandle | null = null;
 
+  // Only touch reactive state when the rounded readout would change: this
+  // runs at compass rate.
+  function showAudioHeading(deg: number, source: string): void {
+    if (
+      audioHeading?.source !== source ||
+      Math.round(audioHeading.deg) !== Math.round(deg)
+    ) {
+      audioHeading = { deg, source };
+    }
+  }
+
   function effectiveHeadingDeg(h: HeadingFix): number | null {
     const now = Date.now();
     if (h.source === "gps-course") {
@@ -802,20 +818,24 @@
       const v = chooseHeading(h, vpsFix, now);
       if (v.vps) {
         lastGlassesHeading = v.fix.headingDeg;
+        showAudioHeading(v.fix.headingDeg, "vps");
         return v.fix.headingDeg;
       }
       const g = chooseHeadingGlasses(h, lastCourse, lastGlassesHeading, now);
       if (!g) return null;
       lastGlassesHeading = g.headingDeg;
+      showAudioHeading(g.headingDeg, "glasses");
       return g.headingDeg;
     }
     // Normal mode: Soundscape-style priority policy — calibrated head
-    // yaw > fresh course > recent-course replay > flat-gated compass >
-    // hold-last dimmed. A fresh VPS heading still beats everything.
+    // yaw > hand-held compass > fresh course > recent-course replay >
+    // posture-unknown compass > hold-last dimmed (lib/headingPolicy.ts).
+    // A fresh VPS heading still beats everything.
     const v = chooseHeading(h, vpsFix, now);
     if (v.vps) {
       headingConfidence = 1;
       lastPocketHeading = v.fix.headingDeg;
+      showAudioHeading(v.fix.headingDeg, "vps");
       return v.fix.headingDeg;
     }
     const picked = choosePocketHeading({
@@ -829,10 +849,12 @@
     });
     if (!picked) {
       headingConfidence = HEADING_DIM_GAIN;
+      audioHeading = null;
       return null;
     }
     headingConfidence = picked.confidence;
     lastPocketHeading = picked.headingDeg;
+    showAudioHeading(picked.headingDeg, picked.source);
     // Head-yaw calibration: pair a fresh yaw with a trusted absolute
     // reference (walking course, or a compass fix the posture gate
     // actually validated).
@@ -2402,6 +2424,7 @@
     }
     headYawDeg = null;
     headingConfidence = 1;
+    audioHeading = null;
     if (engine) {
       await engine.stop();
       engine = null;
@@ -3246,9 +3269,16 @@
         <div class="cell">
           <span class="label">Heading</span>
           <span class="value">
-            {heading == null
-              ? "..."
-              : `${Math.round(heading.headingDeg)}° (${heading.source})`}
+            {audioHeading == null
+              ? heading == null
+                ? "..."
+                : `${Math.round(heading.headingDeg)}° (${heading.source})`
+              : audioHeading.source === "last" || audioHeading.source === "course-replay"
+                ? `${Math.round(audioHeading.deg)}° held` +
+                  (heading?.compassDeg != null
+                    ? ` (compass ${Math.round(heading.compassDeg)}°)`
+                    : "")
+                : `${Math.round(audioHeading.deg)}° (${audioHeading.source})`}
           </span>
         </div>
       </div>

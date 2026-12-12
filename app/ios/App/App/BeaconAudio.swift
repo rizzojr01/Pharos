@@ -405,21 +405,24 @@ final class BeaconEngine {
 
         // Interruptions (phone call, Siri): AVAudioEngine stops and does
         // not restart itself. Resume when the interruption ends.
+        // Both observers hop onto the plugin's serial queue: notifications
+        // are posted on arbitrary threads, and restarting the engine there
+        // raced setPose/setBeaconSound mutating the same players (Bluetooth
+        // headsets renegotiate the route often enough to make it matter).
         NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil,
             queue: nil) { [weak self] note in
-                guard let self,
-                      let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                       AVAudioSession.InterruptionType(rawValue: raw) == .ended
                 else { return }
-                self.restartAfterInterruption()
+                queue.async { self?.restartAfterInterruption() }
             }
         // Route/config changes (headphones out, glasses connect) also stop
         // the engine on occasion; same recovery.
         NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine,
             queue: nil) { [weak self] _ in
-                self?.restartAfterInterruption()
+                queue.async { self?.restartAfterInterruption() }
             }
     }
 

@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
   choosePocketHeading,
+  compassPosture,
   COURSE_REPLAY_MAX_AGE_MS,
+  HANDHELD_MAX_TILT_DEG,
   HEAD_YAW_MAX_AGE_MS,
   HEADING_DIM_GAIN,
   HEADING_REPLAY_GAIN,
@@ -13,7 +15,7 @@ import {
   circularStats,
   HeadYawCalibrator,
 } from "../src/lib/headTracking";
-import type { HeadingFix } from "../src/lib/sensors";
+import { tiltFromBetaGamma, type HeadingFix } from "../src/lib/sensors";
 
 const NOW = 1_000_000;
 
@@ -115,11 +117,76 @@ describe("choosePocketHeading", () => {
     expect(c?.confidence).toBe(HEADING_DIM_GAIN);
   });
 
+  // Field report (builds 31-37): beacon stuck "straight ahead" after the
+  // first beacon while the on-screen compass kept turning. The walker
+  // held the phone up at a reading tilt, so the compass was discarded
+  // in favour of the walking course, then course-replay, then hold-last.
+  it("hand-held compass beats the walking course (turning the phone turns the beacon)", () => {
+    const c = choosePocketHeading(inputs({
+      incoming: fix({ source: "gps-course", headingDeg: 10, compassDeg: 275, tiltDeg: 45 }),
+      lastCourse: { headingDeg: 10, atMs: NOW },
+    }));
+    expect(c).toEqual({ headingDeg: 275, source: "compass", confidence: 1 });
+  });
+
+  it("hand-held compass beats the course replay after stopping at a beacon", () => {
+    const c = choosePocketHeading(inputs({
+      incoming: fix({ source: "compass", headingDeg: 270, compassDeg: 270, tiltDeg: 40, flat: false }),
+      lastCourse: { headingDeg: 0, atMs: NOW - 1000 },
+      lastAccepted: 0,
+    }));
+    expect(c).toEqual({ headingDeg: 270, source: "compass", confidence: 1 });
+  });
+
+  it("a reading tilt passes even though it is not 'flat'", () => {
+    const c = choosePocketHeading(inputs({
+      incoming: fix({ source: "compass", headingDeg: 120, tiltDeg: 50, flat: false }),
+      lastAccepted: 0,
+    }));
+    expect(c?.source).toBe("compass");
+    expect(c?.headingDeg).toBe(120);
+  });
+
+  it("an upright/pocketed phone still defers to the walking course", () => {
+    const c = choosePocketHeading(inputs({
+      incoming: fix({ source: "gps-course", headingDeg: 10, compassDeg: 190, tiltDeg: 88 }),
+    }));
+    expect(c).toEqual({ headingDeg: 10, source: "gps-course", confidence: 1 });
+  });
+
+  it("an upright/pocketed phone standing still holds dimmed, as before", () => {
+    const c = choosePocketHeading(inputs({
+      incoming: fix({ source: "compass", headingDeg: 190, compassDeg: 190, tiltDeg: 95, flat: false }),
+      lastAccepted: 30,
+    }));
+    expect(c).toEqual({ headingDeg: 30, source: "last", confidence: HEADING_DIM_GAIN });
+  });
+
+  it("posture: tilt angle wins over the flat flag; flat flag is the fallback", () => {
+    expect(compassPosture(fix({ tiltDeg: HANDHELD_MAX_TILT_DEG }))).toBe("hand");
+    expect(compassPosture(fix({ tiltDeg: HANDHELD_MAX_TILT_DEG + 1 }))).toBe("pocket");
+    expect(compassPosture(fix({ tiltDeg: 30, flat: false }))).toBe("hand");
+    expect(compassPosture(fix({ tiltDeg: 120, flat: true }))).toBe("pocket");
+    expect(compassPosture(fix({ flat: true }))).toBe("hand");
+    expect(compassPosture(fix({ flat: false }))).toBe("pocket");
+    expect(compassPosture(fix({}))).toBe("unknown");
+  });
+
   it("returns null before any heading was ever accepted", () => {
     const c = choosePocketHeading(inputs({
       incoming: fix({ source: "compass", headingDeg: 10, flat: false }),
     }));
     expect(c).toBeNull();
+  });
+});
+
+describe("tiltFromBetaGamma", () => {
+  it("measures the screen's tilt from face-up", () => {
+    expect(tiltFromBetaGamma(0, 0)).toBeCloseTo(0);
+    expect(tiltFromBetaGamma(45, 0)).toBeCloseTo(45);
+    expect(tiltFromBetaGamma(0, -45)).toBeCloseTo(45);
+    expect(tiltFromBetaGamma(90, 0)).toBeCloseTo(90);
+    expect(tiltFromBetaGamma(180, 0)).toBeCloseTo(180);
   });
 });
 

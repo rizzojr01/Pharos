@@ -38,6 +38,9 @@ export interface BackgroundHeadingFix {
    *  measures facing), false = tilted/pocketed (compass measures the
    *  phone's lean, not the user). Absent when no fresh motion sample. */
   flat?: boolean;
+  /** Screen-normal tilt from vertical in degrees (0 = face up, 90 =
+   *  upright/pocketed, 180 = face down). Absent with `flat`. */
+  tiltDeg?: number;
 }
 
 export interface BackgroundLocationPlugin {

@@ -18,6 +18,14 @@
  *
  * Policy: prefer GPS course when speed >= MOVING_SPEED_MPS, otherwise the
  * latest compass heading, otherwise the last known fused heading.
+ *
+ * Every emitted fix ALSO carries the latest compass reading and device
+ * posture (compassDeg / flat / tiltDeg), course fixes included. The
+ * primary headingDeg/source pair above is what glasses mode and the
+ * aware-mode readout consume; the pocket policy (lib/headingPolicy.ts)
+ * needs the compass alongside the course so a phone HELD IN HAND keeps
+ * steering the beacon while walking. Before, a moving fix replaced the
+ * compass outright and turning the phone did nothing.
  */
 
 import { Geolocation, type Position } from "@capacitor/geolocation";
@@ -54,6 +62,14 @@ export interface HeadingFix {
    *  no orientation events, or native motion unavailable) — consumers
    *  should keep legacy behavior (trust) in that case. */
   flat?: boolean;
+  /** Latest compass reading, present on EVERY fix (course fixes too) once
+   *  one has arrived, so the heading policy can prefer a hand-held compass
+   *  over the walking course. */
+  compassDeg?: number;
+  /** Screen-normal tilt from vertical at the compass reading, degrees
+   *  (0 = face up, ~40 = held to read, 90 = upright/pocketed). Absent when
+   *  posture is unknown. */
+  tiltDeg?: number;
 }
 
 interface SensorStores {
@@ -64,6 +80,15 @@ interface SensorStores {
 
 interface SensorHandle extends SensorStores {
   stop: () => Promise<void>;
+}
+
+/** Screen-normal tilt from vertical (deg) from DeviceOrientation beta
+ *  (front-back) and gamma (left-right): cos(tilt) = cos(beta) cos(gamma).
+ *  0 = lying face up, 90 = upright, 180 = face down. */
+export function tiltFromBetaGamma(betaDeg: number, gammaDeg: number): number {
+  const r = Math.PI / 180;
+  const c = Math.cos(betaDeg * r) * Math.cos(gammaDeg * r);
+  return Math.acos(Math.max(-1, Math.min(1, c))) / r;
 }
 
 export async function requestOrientationPermission(): Promise<boolean> {
@@ -97,11 +122,17 @@ export async function startSensors(): Promise<SensorHandle> {
 
   let lastCompassDeg: number | null = null;
   let lastCompassFlat: boolean | undefined;
+  let lastCompassTilt: number | undefined;
   let lastNativeHeadingMs = 0;
   let lastFix: PositionFix | null = null;
 
   const recomputeHeading = () => {
     const now = Date.now();
+    const compass = lastCompassDeg == null ? {} : {
+      compassDeg: lastCompassDeg,
+      ...(lastCompassFlat !== undefined ? { flat: lastCompassFlat } : {}),
+      ...(lastCompassTilt !== undefined ? { tiltDeg: lastCompassTilt } : {}),
+    };
     if (lastFix && lastFix.speedMps != null
         && lastFix.speedMps >= MOVING_SPEED_MPS
         && lastFix.courseDeg != null) {
@@ -109,6 +140,7 @@ export async function startSensors(): Promise<SensorHandle> {
         headingDeg: lastFix.courseDeg,
         source: "gps-course",
         timestamp: now,
+        ...compass,
       });
       return;
     }
@@ -117,7 +149,7 @@ export async function startSensors(): Promise<SensorHandle> {
         headingDeg: lastCompassDeg,
         source: "compass",
         timestamp: now,
-        ...(lastCompassFlat !== undefined ? { flat: lastCompassFlat } : {}),
+        ...compass,
       });
     }
   };
@@ -144,6 +176,7 @@ export async function startSensors(): Promise<SensorHandle> {
       if (typeof e.beta === "number" && typeof e.gamma === "number" &&
           !Number.isNaN(e.beta) && !Number.isNaN(e.gamma)) {
         lastCompassFlat = Math.abs(e.beta) < 30 && Math.abs(e.gamma) < 30;
+        lastCompassTilt = tiltFromBetaGamma(e.beta, e.gamma);
       }
       recomputeHeading();
     }
@@ -193,6 +226,7 @@ export async function startSensors(): Promise<SensorHandle> {
           if (h.accuracy != null && h.accuracy < 0) return; // invalid per CoreLocation
           lastCompassDeg = h.headingDeg;
           lastCompassFlat = h.flat; // undefined when native motion is stale
+          lastCompassTilt = h.tiltDeg;
           lastNativeHeadingMs = Date.now();
           recomputeHeading();
         },

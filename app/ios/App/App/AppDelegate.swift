@@ -40,19 +40,32 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // Called when the application is about to terminate. Save data if appropriate. See also applicationDidEnterBackground:.
     }
 
+    // Pre-scene entry points. Under the UIScene lifecycle (SceneDelegate)
+    // UIKit routes link opens to the scene instead; both share the
+    // handlers below so behavior is identical either way.
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        return Self.handleOpen(url, options: options)
+    }
+
+    func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
+        return Self.handleActivity(userActivity, restorationHandler: restorationHandler)
+    }
+
+    @discardableResult
+    static func handleOpen(_ url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
         #if canImport(MWDATCore)
         // Meta AI app link-flow callbacks (registration / permission
         // grants) come back through the `pharos` URL scheme; hand every
         // URL to the toolkit first — it ignores ones it doesn't own.
         Task { _ = try? await Wearables.shared.handleUrl(url) }
         #endif
-        // Called when the app was launched with a url. Feel free to add additional processing here,
-        // but if you want the App API to support tracking app url opens, make sure to keep this call
-        return ApplicationDelegateProxy.shared.application(app, open: url, options: options)
+        // Keep this call so Capacitor's App API can track app URL opens.
+        return ApplicationDelegateProxy.shared.application(UIApplication.shared, open: url, options: options)
     }
 
-    func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
+    @discardableResult
+    static func handleActivity(_ userActivity: NSUserActivity,
+                               restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void = { _ in }) -> Bool {
         #if canImport(MWDATCore)
         // The Meta AI registration callback can arrive as a universal link
         // (https://pharos-nl.fly.dev/glasses...) instead of the pharos://
@@ -62,10 +75,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             Task { _ = try? await Wearables.shared.handleUrl(url) }
         }
         #endif
-        // Called when the app was launched with an activity, including Universal Links.
-        // Feel free to add additional processing here, but if you want the App API to support
-        // tracking app url opens, make sure to keep this call
-        return ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)
+        // Keep this call so Capacitor's App API sees Universal Links.
+        return ApplicationDelegateProxy.shared.application(UIApplication.shared, continue: userActivity, restorationHandler: restorationHandler)
     }
 
 }

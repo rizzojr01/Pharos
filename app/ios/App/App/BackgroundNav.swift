@@ -77,6 +77,14 @@ public class BackgroundLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
     /// the background while the location watch holds the process alive.
     private let motion = CMMotionManager()
     private var lastIsFlat = false
+    /// Screen-normal tilt from vertical, degrees: 0 = lying face up,
+    /// ~40 = held in front to read, 90 = upright / pocketed, 180 = face
+    /// down. `flat` (< ~28 deg) rejected the ordinary reading posture, so
+    /// the compass was discarded whenever the walker held the phone up to
+    /// use it and the beacon froze at the last heading (field report:
+    /// "stuck straight ahead" while the on-screen compass kept turning).
+    /// JS gates on this with headingPolicy.HANDHELD_MAX_TILT_DEG.
+    private var lastTiltDeg: Double = 90
     private var lastMotionAtMs: Double = 0
 
     @objc func available(_ call: CAPPluginCall) {
@@ -132,8 +140,17 @@ public class BackgroundLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
         if motion.isDeviceMotionAvailable && !motion.isDeviceMotionActive {
             motion.deviceMotionUpdateInterval = 0.5
             motion.startDeviceMotionUpdates(to: OperationQueue()) { [weak self] dm, _ in
-                guard let self, let att = dm?.attitude else { return }
+                guard let self, let dm else { return }
+                let att = dm.attitude
                 self.lastIsFlat = abs(att.roll) < 0.5 && abs(att.pitch) < 0.5
+                // Gravity is (0, 0, -1) g lying face up; the angle between
+                // the screen normal and "up" is acos(-gz / |g|).
+                let g = dm.gravity
+                let mag = (g.x * g.x + g.y * g.y + g.z * g.z).squareRoot()
+                if mag > 0.1 {
+                    let c = max(-1.0, min(1.0, -g.z / mag))
+                    self.lastTiltDeg = acos(c) * 180 / .pi
+                }
                 self.lastMotionAtMs = Date().timeIntervalSince1970 * 1000
             }
         }
@@ -199,6 +216,7 @@ public class BackgroundLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
         // sample is missing/stale so JS keeps today's behavior (trust).
         if Date().timeIntervalSince1970 * 1000 - lastMotionAtMs < 5000 {
             data["flat"] = lastIsFlat
+            data["tiltDeg"] = lastTiltDeg
         }
         notifyListeners("heading", data: data)
     }
