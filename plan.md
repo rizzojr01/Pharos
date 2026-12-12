@@ -30,6 +30,41 @@ screens and no shipping polish.
 
 ---
 
+## Checkpoints: stop, test, then move on
+
+There are eight checkpoints (CP0–CP7). At each one, stop building and test the app
+thoroughly. Move on only when every pass criterion is met. Each checkpoint is
+placed right after the riskiest piece of work, so a problem is caught before
+anything is built on top of it.
+
+**At every checkpoint:**
+1. `npm test` and `npm run check` are clean, and `parity.test.ts` is green.
+2. **Flag-off regression:** run the reference Simulator walk (recorded at CP0)
+   with test mode **off**. The spoken cues must be the same, in the same order, at
+   the same beacons, and no files may be written to `PharosTestLogs/`.
+3. Commit, tag `test-mode-cpN`, and push to `origin/shubham/test-mode`, so there's
+   a known-good point to return to.
+4. Write a short note in `checkpoints.md` (repo root): the date, what was tested,
+   the results and any open issues.
+5. **If a criterion fails:** fix it before continuing. If the fix is a design
+   change, update this plan first.
+
+| CP | After | Main risk it catches | Where tested |
+|---|---|---|---|
+| CP0 | Phase 0 | Plugin/config changes broke the build or the app | Simulator + device |
+| CP1 | T1.3–T1.4 native logger | Dropped fixes, background gaps, battery drain | Simulator + device, screen locked |
+| CP2 | End of Phase 1 | Incomplete or corrupt logs; flag off not truly off | Device, 10-minute walk |
+| CP3 | T2.1 strategies (before they drive navigation) | A method that looks fine on synthetic data but fails on real fixes | Offline, on CP2 recordings |
+| CP4 | T2.2 + T2.4 pipeline + dropdown | Navigation or off-route safety broken by a method | Simulator + supervised device walk |
+| CP5 | End of Phase 2 | Shadow mode too slow or too battery-hungry | Device, 30-minute walk |
+| CP6 | End of Phase 3 | Map slow or crashing on long sessions; wrong stats | Simulator + device |
+| CP7 | End of Phase 4 | Exports or replay disagree with the in-app numbers | Mac |
+
+Device builds: install through Xcode, or TestFlight for walks away from the laptop
+(see `.claude/docs/testflight.md`).
+
+---
+
 ## Data layout (the target every task writes to)
 
 ```
@@ -108,6 +143,22 @@ iPhone: Files → On My iPhone → Pharos → PharosTestLogs/
 - Check: the build runs on the Simulator (see `.claude/docs/ios-build.md`); the Files
   app shows an "On My iPhone → Pharos" folder.
 
+### CHECKPOINT CP0: baseline before any feature code
+**Test:**
+- Build and run on the Simulator and on the iPhone. Plan a route, start, walk it,
+  and arrive.
+- Create the **reference Simulator walk**: one Xcode GPX file
+  (`tools/arrival_sim/data/reference_walk.gpx`) covering at least 2 turns, a
+  crossing and a final destination. Run it with test mode off, then write down the
+  spoken cues in order and which beacon each fired at. Every later checkpoint
+  compares against this.
+- **Battery baseline:** a 30-minute device walk with the current app. Note the
+  battery % used, the phone model and the screen state. CP1 and CP5 compare
+  against it.
+
+**Pass:** the app behaves as before the plugin and Info.plist changes. The
+reference walk and the battery baseline are recorded in `checkpoints.md`.
+
 ---
 
 ## Phase 1 — Capture everything (run real walks after this phase)
@@ -175,6 +226,37 @@ iPhone: Files → On My iPhone → Pharos → PharosTestLogs/
   `PositionFix` (all optional, so production code is unaffected).
 - Web/dev fallback (no native plugin): the JS session writes its own `gps.jsonl`
   from `Geolocation.watchPosition` fixes, with the fields the web API has.
+
+### CHECKPOINT CP1: the native logger captures every fix
+Everything else is built on this, so it gets the most thorough test. For this
+checkpoint, start and stop the native log from a temporary debug button (removed in
+T1.6).
+
+**Test:**
+- **Simulator:** play the reference GPX. Then play a GPX with fixes 0.2 s apart,
+  to force iOS to deliver fixes in batches.
+- **Device, stationary:** 10 minutes standing still (checks that fixes keep coming
+  with no distance filter).
+- **Device, walking:** 20 minutes, in three stretches: screen on (app open), screen
+  locked with the phone in a pocket, and the app in the background behind another
+  app.
+- **Kill test:** force-quit the app mid-walk, then reopen it and check the file.
+- **Motion on:** 10 minutes with 50 Hz motion logging.
+
+**Pass:**
+- `seq` is contiguous (no missing numbers) in every run.
+- In the Simulator batch test, gps.jsonl has as many lines as fixes delivered, and
+  `batch` sizes above 1 appear.
+- With the screen locked or the app in the background, fixes continue at about 1 Hz
+  (longest gap ≤ 3 s outside known GPS dropouts).
+- Standing still still produces about 1 fix per second.
+- After force-quit, at most the last 5 s of data is lost, and the file is valid
+  JSONL (a partial last line is acceptable but must be detected).
+- motion.csv runs at about 50 rows per second, and the posture-based compass logic
+  still works (it shares the motion manager).
+- All fields from the gps.jsonl schema are present, with −1 sentinels kept.
+- Battery: no more than 5 percentage points per 30 minutes above the CP0 baseline
+  without motion (record the figure with motion separately).
 
 ### T1.5 Session recorder `lib/testLog.ts` (M)
 - A class `TestSession` with `start(trip, settings)`, `fix(rec)`, `event(type, data)`,
@@ -258,13 +340,32 @@ One `testSession?.event(...)` call at each site in `Navigate.svelte`:
   app, Save to Files and so on.
 - A Share button on the end-of-walk screen and in Test logs (T3.3).
 
-### Phase 1 done when
-- A Simulator GPX walk and a real 10-minute device walk each produce a session folder
-  with contiguous `seq`, a `fix` record for every gps.jsonl line, events and truth
-  taps, and a summary.
-- The zip AirDrops to the Mac and opens.
-- With test mode off, a walk writes nothing and behaves as before. `npm test` and
-  `npm run check` pass.
+### CHECKPOINT CP2: complete, trustworthy walk recordings
+After this checkpoint, real data collection can start: Prospect Park walks with
+today's tracking behavior, even before Phase 2 exists.
+
+**Test:**
+- Reference Simulator walk with test mode on.
+- **Device:** a 10-minute walk with at least 2 turns, 3 truth taps (one of them
+  undone), a deliberate 100 ft detour off the route (to trigger off-route), half
+  the time with the screen locked, then Share → AirDrop to the Mac.
+- Plan a trip with a natural-language request and check that `_plans/<tripId>.json`
+  holds the route, Overpass and natural-language responses.
+- Turn test mode off in the middle of a walk.
+- Flag-off regression (see the checkpoint rules).
+
+**Pass:**
+- Every gps.jsonl `seq` has a matching `fix` record in analysis.jsonl (or a
+  `skipped` reason).
+- Every event type that happened appears with plausible aheadFt values. Count the
+  turn_now cues heard and compare with the turn_now events logged: they must match.
+- Truth taps are logged with the nearest beacon; the undone tap is flagged, not
+  deleted.
+- `summary.json` agrees with a hand count from the files (fix count, longest gap).
+- The zip opens on the Mac, and every file in it parses.
+- Turning test mode off mid-walk ends the session cleanly (an `end` record is
+  present) and navigation continues.
+- With test mode off, nothing is written and the reference cues are unchanged.
 
 ---
 
@@ -298,6 +399,27 @@ export const STRATEGIES: Record<string, () => GpsStrategy>;
   - `snap-blend` matches today's `effectiveUserPos` output exactly (regression);
   - behavior off-route and with no route.
 
+**Build order for Phase 2:** T2.1 → CP3 → T2.2 → T2.4 → CP4 → T2.3 → CP5.
+The dropdown (T2.4) is built before CP4, so methods can be switched on the device.
+
+### CHECKPOINT CP3: methods proven on real data before they steer anyone
+**Test:**
+- Write a small script, `tools/arrival_sim/strategies_offline.mts` (a first slice of
+  T4.2), that runs every strategy over the gps.jsonl files recorded at CP2.
+- Plot each strategy's track against the raw fixes and the route, using the
+  GeoJSON from the script in geojson.io.
+- Compute the position error at each truth tap for each strategy.
+
+**Pass:**
+- Every strategy runs on every recording without errors, NaN values or
+  positions jumping off the map.
+- `snap-blend` matches today's app positions from the CP2 logs exactly.
+- No strategy is clearly worse than `raw` at truth taps without a known reason. If
+  one is, tune it here, while it still costs nothing.
+- Record the lag of the smoothing strategies (how far behind the walker they run
+  at walking pace): the meeting showed a late bias makes turn cues fire past the
+  corner.
+
 ### T2.2 Pipeline integration (M)
 - Position subscriber (test mode only):
   `raw → choosePosition (VPS) → steps fusion → run strategies → navPos = selected.pos → update(navPos, hd, true, rawPos)`.
@@ -314,6 +436,8 @@ export const STRATEGIES: Record<string, () => GpsStrategy>;
   Off: only the selected one runs.
 - Strategy switch mid-walk: `reset()` the new one, log `strategy_change`.
 
+*(Next: T2.4 dropdown, then CP4, then T2.3.)*
+
 ### T2.3 Shadow arrival confirmers (M)
 - In shadow mode, each non-selected strategy gets its own `ArrivalConfirmer`
   (`lib/arrival.ts`) plus its own armed state, fed from that strategy's projection
@@ -322,6 +446,24 @@ export const STRATEGIES: Record<string, () => GpsStrategy>;
   aheadFt. This gives turn-trigger distances for every method from one walk.
 - It never affects navigation, speech or audio.
 
+### CHECKPOINT CP5: shadow mode is complete and affordable
+**Test:**
+- **Device:** a 30-minute walk with shadow mode on and motion off, then the same
+  route with motion on.
+- Profile one fix's processing time in Safari Web Inspector, connected to the
+  phone, with all 7 strategies and 6 shadow confirmers running.
+
+**Pass:**
+- Every `fix` record holds all 7 strategy outputs, and `shadow_confirm` events
+  appear for at least most of the turn beacons.
+- Shadow confirmers never cause speech, haptics or audio changes.
+- Processing all strategies takes < 20 ms per fix, and the audio stays smooth (no
+  stutter in the beacon tone).
+- Battery: no more than 8 percentage points per 30 minutes above the CP0 baseline
+  without motion. Note the figure with motion.
+- The phone doesn't get noticeably hot.
+- Flag-off regression passes.
+
 ### T2.4 Dropdown UI (S)
 - Test fieldset: a native `<select>` (VoiceOver-friendly) labeled "GPS solution"
   with each strategy's label; a "Shadow all methods" checkbox; and an N select
@@ -329,12 +471,30 @@ export const STRATEGIES: Record<string, () => GpsStrategy>;
 - Changeable while running; speaks "GPS solution: Kalman filter."
 - Saved to the `pharos.test.*` keys.
 
-### Phase 2 done when
-- Strategy unit tests pass and the `snap-blend` regression matches.
-- On a Simulator GPX walk, switching strategies changes the turn timing seen in
-  events, and off-route still fires when walking 100 ft off the route under every
-  strategy.
-- The `fix` records hold all 7 outputs, and `shadow_confirm` events appear.
+### CHECKPOINT CP4: navigation still safe with every method driving it
+This is the first time a new method steers the audio and the turn cues.
+
+**Test:**
+- **Simulator:** the reference walk once per strategy (7 runs), plus a GPX with a
+  100 ft detour off the route and a GPX that doubles back to a past beacon.
+- Switch strategies mid-walk in the Simulator twice.
+- **Supervised device walk** (another person beside you, on a known safe path):
+  15 minutes, switching between `snap-blend`, `kalman-cv` and `along-1d`.
+
+**Pass:**
+- `snap-blend` with test mode on gives the same cues as the CP0 reference. The
+  move into `gpsStrategy.ts` changed nothing.
+- **Off-route fires under every strategy** on the detour GPX, within the same
+  distance as with `raw`. This is the safety criterion: a failure blocks
+  everything after it.
+- Backtrack ("Returning to beacon") works under every strategy.
+- Switching strategies mid-walk causes no jump in the audio direction larger than
+  the difference between the two positions, no repeated or skipped beacon, and
+  logs a `strategy_change`.
+- Turn timing visibly differs between strategies in the events (the dropdown does
+  something).
+- Flag-off regression passes.
+
 
 ---
 
@@ -379,9 +539,25 @@ export const STRATEGIES: Record<string, () => GpsStrategy>;
     `gps_gap` events, batched deliveries.
 - Pure stats helpers live in `lib/testLogStats.ts` and are tested.
 
-### Phase 3 done when
-- A recorded session opens, replays, and the stats table matches hand-computed
-  values for a small fixture session (`app/test/fixtures/session-small/`).
+### CHECKPOINT CP6: the map and stats are correct and hold up on long walks
+**Test:**
+- Unit tests: the stats helpers on `app/test/fixtures/session-small/` (a hand-built
+  session with known answers).
+- Open real sessions: the CP2 walk, the CP5 walk, and a synthetic 2-hour session
+  (generated by script, about 7,200 fixes × 7 tracks).
+- Live map during a 20-minute device walk with test mode on.
+
+**Pass:**
+- The stats table matches the fixture's hand-computed values exactly.
+- On a real session, three turn_now distances checked by hand on the map match the
+  table.
+- The 2-hour session opens in < 5 s on the phone, the time slider scrubs smoothly,
+  and the app doesn't run out of memory.
+- The live map doesn't slow the navigation loop. Audio stays smooth with the map
+  open.
+- Layer toggles work, and the accuracy colors match the reported accuracy.
+- Delete asks for confirmation and removes only that session.
+- With test mode off, the Test logs tab and map layers are not shown.
 
 ---
 
@@ -407,6 +583,24 @@ export const STRATEGIES: Record<string, () => GpsStrategy>;
   re-walking.
 - This replaces the synthetic GPS error model the meeting distrusted with the
   recorded data.
+
+### CHECKPOINT CP7: offline tools agree with the app
+This is the last checkpoint before the Prospect Park walks.
+
+**Test:**
+- Export the CP5 session. Open the GeoJSON in geojson.io and QGIS, and the GPX in
+  any GPX viewer.
+- Run `replay_session.mts` on the CP5 session.
+
+**Pass:**
+- GeoJSON is valid and every layer appears (fixes, every track, events, truth taps,
+  route, beacons).
+- For the selected strategy, the replay's turn-trigger distances match the live
+  `turn_now` events within 1 ft.
+- For shadow strategies, they match the `shadow_confirm` events within 1 ft.
+- The replay's error at truth taps matches the Test logs screen.
+- If any of these differ, the app and the simulator are running different logic.
+  Fix that before collecting field data, or the field results can't be trusted.
 
 ---
 
