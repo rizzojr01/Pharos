@@ -3,6 +3,9 @@
 Verified working 2026-10-11 on macOS 27 / **Xcode 27.0** with an **iOS 26.4** simulator,
 with **zero source changes** (only command-line overrides).
 
+The repo lives at `~/Developer/Pharos` (not iCloud-synced). If a build ever fails with
+duplicate symbols, look for iCloud conflict copies first: `find . -name '* [0-9].*'`.
+
 ## Toolchain requirements
 - Full Xcode (27.0 used). If `xcode-select -p` points at CommandLineTools and you can't sudo,
   prefix every command with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.

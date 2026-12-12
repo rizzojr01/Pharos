@@ -4,6 +4,11 @@ Audio-beacon pedestrian navigation for blind / low-vision walkers. Plants audio
 "beacons" along an OSM pedestrian route and pans a tone toward the next one.
 One Svelte 5 + TS web app, wrapped by **Capacitor 7** into iOS (primary) and Android.
 
+**Location:** the repo lives at `~/Developer/Pharos` (moved off the iCloud-synced
+Desktop on 2026-12-12: iCloud kept creating " 2"/" 3" duplicate files in
+`node_modules`/`ios`, which break the iOS build with duplicate symbols). Don't move
+it back under `~/Desktop` or `~/Documents`.
+
 Read this first; go to the detailed maps only when needed:
 - [.claude/docs/codemap.md](.claude/docs/codemap.md) — file-by-file "where is X" map (web, native iOS, backends, research)
 - [.claude/docs/ios-build.md](.claude/docs/ios-build.md) — how to build/run on the iOS Simulator, toolchain, known pitfalls

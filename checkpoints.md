@@ -16,6 +16,12 @@ byte-identical copies under `ios/App/App` (`config 2.xml`, `config 3.xml`,
 same thing can happen again while the repo lives on the iCloud Desktop:
 if a build fails with duplicate symbols, check for `* [0-9].*` files first.
 
+**Repo moved (2026-12-12, after CP0):** iCloud recreated 3,713 duplicates within
+an hour of the clean-up, so the repo was copied to `~/Developer/Pharos` (rsync
+without `node_modules`, `Pods`, duplicates or iCloud attributes), then
+`npm ci` + `cap sync ios`. Verified: same HEAD, same uncommitted work, `git fsck`
+clean, 0 duplicates, 0 cloud-only files. The Desktop copy was left untouched.
+
 | Check | Result |
 |---|---|
 | `npm test` | 277/277 passed (before and after the reinstall) |
