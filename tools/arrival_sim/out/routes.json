@@ -1,0 +1,2481 @@
+{
+ "variants": [
+  {
+   "id": "old_circle",
+   "label": "Pre-November / standard mode: circle at 1.5x accuracy"
+  },
+  {
+   "id": "current",
+   "label": "Today (precise mode): along-route, 10 ft, 2 fixes; adaptive outer radius"
+  },
+  {
+   "id": "current_wsma",
+   "label": "Today + 3-sample weighted average"
+  },
+  {
+   "id": "lead15",
+   "label": "Along-route, 15 ft lead"
+  },
+  {
+   "id": "fixed25",
+   "label": "Along-route, fixed 25 ft outer radius"
+  },
+  {
+   "id": "two_stage",
+   "label": "Two-stage: 20 ft heads-up, 5 ft confirm (fixed)"
+  },
+  {
+   "id": "two_stage_gap",
+   "label": "Two-stage, outer shrinks to half the beacon gap below 40 ft"
+  },
+  {
+   "id": "proposed",
+   "label": "Proposed: turns as today + weighted average; final along-route with 15 ft lead"
+  },
+  {
+   "id": "proposed_gate",
+   "label": "Proposed + spike gate"
+  }
+ ],
+ "summary": {
+  "old_circle": {
+   "turnMeanSigned": -30.8,
+   "turnMeanAbs": 30.8,
+   "turnMedianAbs": 27,
+   "turnP90Abs": 55.7,
+   "turnP10": -55.7,
+   "turnP90": -10.7,
+   "within10": 0.082,
+   "turnMissRate": 0,
+   "allMissRate": 0,
+   "early25Rate": 0.54,
+   "finalMeanAbs": 27.9,
+   "finalMiss": 0,
+   "hist": [
+    361,
+    353,
+    685,
+    1117,
+    1641,
+    2097,
+    2392,
+    760,
+    34,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  "current": {
+   "turnMeanSigned": -4.9,
+   "turnMeanAbs": 9.9,
+   "turnMedianAbs": 6.6,
+   "turnP90Abs": 22.1,
+   "turnP10": -18.7,
+   "turnP90": 8.4,
+   "within10": 0.504,
+   "turnMissRate": 0.001,
+   "allMissRate": 0,
+   "early25Rate": 0.044,
+   "finalMeanAbs": 23,
+   "finalMiss": 3,
+   "hist": [
+    12,
+    16,
+    36,
+    127,
+    159,
+    314,
+    1247,
+    3268,
+    1635,
+    398,
+    129,
+    50,
+    18,
+    10,
+    4,
+    1
+   ]
+  },
+  "current_wsma": {
+   "turnMeanSigned": -0.9,
+   "turnMeanAbs": 8.8,
+   "turnMedianAbs": 5.7,
+   "turnP90Abs": 19.9,
+   "turnP10": -13.7,
+   "turnP90": 12.2,
+   "within10": 0.546,
+   "turnMissRate": 0.001,
+   "allMissRate": 0,
+   "early25Rate": 0.03,
+   "finalMeanAbs": 22,
+   "finalMiss": 3,
+   "hist": [
+    8,
+    10,
+    32,
+    107,
+    116,
+    177,
+    685,
+    2579,
+    2730,
+    664,
+    183,
+    64,
+    22,
+    10,
+    3,
+    2
+   ]
+  },
+  "lead15": {
+   "turnMeanSigned": -9.7,
+   "turnMeanAbs": 12.3,
+   "turnMedianAbs": 9.5,
+   "turnP90Abs": 24.8,
+   "turnP10": -23.7,
+   "turnP90": 3.1,
+   "within10": 0.429,
+   "turnMissRate": 0.001,
+   "allMissRate": 0,
+   "early25Rate": 0.07,
+   "finalMeanAbs": 23.7,
+   "finalMiss": 2,
+   "hist": [
+    14,
+    43,
+    59,
+    184,
+    220,
+    597,
+    2308,
+    3231,
+    940,
+    209,
+    75,
+    31,
+    8,
+    5,
+    4,
+    1
+   ]
+  },
+  "fixed25": {
+   "turnMeanSigned": -4.8,
+   "turnMeanAbs": 9.7,
+   "turnMedianAbs": 6.5,
+   "turnP90Abs": 21.5,
+   "turnP10": -18.3,
+   "turnP90": 8.4,
+   "within10": 0.503,
+   "turnMissRate": 0.001,
+   "allMissRate": 0.001,
+   "early25Rate": 0.042,
+   "finalMeanAbs": 18.4,
+   "finalMiss": 11,
+   "hist": [
+    7,
+    15,
+    32,
+    114,
+    157,
+    308,
+    1228,
+    3260,
+    1632,
+    401,
+    127,
+    50,
+    16,
+    9,
+    4,
+    0
+   ]
+  },
+  "two_stage": {
+   "turnMeanSigned": 0,
+   "turnMeanAbs": 9.1,
+   "turnMedianAbs": 5.9,
+   "turnP90Abs": 20.8,
+   "turnP10": -13.2,
+   "turnP90": 14.1,
+   "within10": 0.519,
+   "turnMissRate": 0.002,
+   "allMissRate": 0.001,
+   "early25Rate": 0.027,
+   "finalMeanAbs": 13.9,
+   "finalMiss": 23,
+   "hist": [
+    6,
+    7,
+    27,
+    107,
+    91,
+    173,
+    644,
+    2372,
+    2672,
+    803,
+    257,
+    81,
+    21,
+    9,
+    5,
+    0
+   ]
+  },
+  "two_stage_gap": {
+   "turnMeanSigned": -0.2,
+   "turnMeanAbs": 8.9,
+   "turnMedianAbs": 5.6,
+   "turnP90Abs": 20.3,
+   "turnP10": -13,
+   "turnP90": 13.4,
+   "within10": 0.487,
+   "turnMissRate": 0.017,
+   "allMissRate": 0.008,
+   "early25Rate": 0.026,
+   "finalMeanAbs": 13.5,
+   "finalMiss": 89,
+   "hist": [
+    6,
+    7,
+    25,
+    103,
+    83,
+    154,
+    576,
+    2230,
+    2506,
+    676,
+    208,
+    76,
+    17,
+    7,
+    4,
+    0
+   ]
+  },
+  "proposed": {
+   "turnMeanSigned": -0.9,
+   "turnMeanAbs": 8.8,
+   "turnMedianAbs": 5.7,
+   "turnP90Abs": 19.9,
+   "turnP10": -13.7,
+   "turnP90": 12.2,
+   "within10": 0.546,
+   "turnMissRate": 0.001,
+   "allMissRate": 0,
+   "early25Rate": 0.03,
+   "finalMeanAbs": 7.9,
+   "finalMiss": 15,
+   "hist": [
+    8,
+    10,
+    32,
+    107,
+    116,
+    177,
+    685,
+    2579,
+    2730,
+    664,
+    183,
+    64,
+    22,
+    10,
+    3,
+    2
+   ]
+  },
+  "proposed_gate": {
+   "turnMeanSigned": -0.5,
+   "turnMeanAbs": 8.9,
+   "turnMedianAbs": 5.7,
+   "turnP90Abs": 20.1,
+   "turnP10": -13.4,
+   "turnP90": 12.4,
+   "within10": 0.549,
+   "turnMissRate": 0,
+   "allMissRate": 0,
+   "early25Rate": 0.029,
+   "finalMeanAbs": 7.9,
+   "finalMiss": 17,
+   "hist": [
+    5,
+    9,
+    31,
+    106,
+    111,
+    165,
+    670,
+    2577,
+    2756,
+    657,
+    186,
+    67,
+    37,
+    19,
+    9,
+    3
+   ]
+  }
+ },
+ "perRoute": {
+  "sheldon__Test_Route_01__p03-p07": {
+   "old_circle": {
+    "turnAbs": 33.3,
+    "turnSigned": -33.3,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 31.7
+   },
+   "current": {
+    "turnAbs": 9.7,
+    "turnSigned": -3.6,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 28.6
+   },
+   "current_wsma": {
+    "turnAbs": 8.6,
+    "turnSigned": 0.4,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 27.7
+   },
+   "lead15": {
+    "turnAbs": 11,
+    "turnSigned": -7.6,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 29.8
+   },
+   "fixed25": {
+    "turnAbs": 9.7,
+    "turnSigned": -3.6,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 19
+   },
+   "two_stage": {
+    "turnAbs": 9.4,
+    "turnSigned": 1,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 14.5
+   },
+   "two_stage_gap": {
+    "turnAbs": 9.3,
+    "turnSigned": 0.9,
+    "nTurn": 13,
+    "missRate": 0.006,
+    "finalErr": 14.5
+   },
+   "proposed": {
+    "turnAbs": 8.6,
+    "turnSigned": 0.4,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 8.4
+   },
+   "proposed_gate": {
+    "turnAbs": 8.8,
+    "turnSigned": 0.6,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 8.4
+   }
+  },
+  "sheldon__Test_Route_02": {
+   "old_circle": {
+    "turnAbs": 34.4,
+    "turnSigned": -34.3,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 33.4
+   },
+   "current": {
+    "turnAbs": 9.2,
+    "turnSigned": -3.1,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 27
+   },
+   "current_wsma": {
+    "turnAbs": 8.3,
+    "turnSigned": 0.8,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 23.8
+   },
+   "lead15": {
+    "turnAbs": 11.2,
+    "turnSigned": -8.5,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 28.9
+   },
+   "fixed25": {
+    "turnAbs": 9.1,
+    "turnSigned": -3.1,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 18.9
+   },
+   "two_stage": {
+    "turnAbs": 8.2,
+    "turnSigned": 1.4,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 14.8
+   },
+   "two_stage_gap": {
+    "turnAbs": 8.3,
+    "turnSigned": 1.2,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 14.2
+   },
+   "proposed": {
+    "turnAbs": 8.3,
+    "turnSigned": 0.8,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 9.5
+   },
+   "proposed_gate": {
+    "turnAbs": 8.3,
+    "turnSigned": 1,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 9.5
+   }
+  },
+  "sheldon__Test_Route_03__p01-p04": {
+   "old_circle": {
+    "turnAbs": 34.4,
+    "turnSigned": -34.4,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 31.6
+   },
+   "current": {
+    "turnAbs": 10.1,
+    "turnSigned": -5.2,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 31.6
+   },
+   "current_wsma": {
+    "turnAbs": 8.2,
+    "turnSigned": -0.9,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 31.6
+   },
+   "lead15": {
+    "turnAbs": 11,
+    "turnSigned": -9.2,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 31.6
+   },
+   "fixed25": {
+    "turnAbs": 10.1,
+    "turnSigned": -5.2,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 18.9
+   },
+   "two_stage": {
+    "turnAbs": 8.9,
+    "turnSigned": -1.2,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 14.5
+   },
+   "two_stage_gap": {
+    "turnAbs": 8.9,
+    "turnSigned": -1.2,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 14.5
+   },
+   "proposed": {
+    "turnAbs": 8.2,
+    "turnSigned": -0.9,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 7.6
+   },
+   "proposed_gate": {
+    "turnAbs": 8.4,
+    "turnSigned": -0.7,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 7.6
+   }
+  },
+  "sheldon__Test_Route_03__p04-p09": {
+   "old_circle": {
+    "turnAbs": 39.5,
+    "turnSigned": -39.5,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 31.7
+   },
+   "current": {
+    "turnAbs": 11.3,
+    "turnSigned": -5.8,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 31.7
+   },
+   "current_wsma": {
+    "turnAbs": 10.2,
+    "turnSigned": -1,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 31.7
+   },
+   "lead15": {
+    "turnAbs": 13.7,
+    "turnSigned": -10.3,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 31.7
+   },
+   "fixed25": {
+    "turnAbs": 11.2,
+    "turnSigned": -5.7,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 18.5
+   },
+   "two_stage": {
+    "turnAbs": 10.6,
+    "turnSigned": -1.9,
+    "nTurn": 2,
+    "missRate": 0.013,
+    "finalErr": 14.7
+   },
+   "two_stage_gap": {
+    "turnAbs": 10.6,
+    "turnSigned": -1.9,
+    "nTurn": 2,
+    "missRate": 0.013,
+    "finalErr": 14.7
+   },
+   "proposed": {
+    "turnAbs": 10.2,
+    "turnSigned": -1,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 8.6
+   },
+   "proposed_gate": {
+    "turnAbs": 8.9,
+    "turnSigned": 0.3,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 8.6
+   }
+  },
+  "sheldon__Test_Route_04__p01-p06": {
+   "old_circle": {
+    "turnAbs": 36.2,
+    "turnSigned": -36.2,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 28.9
+   },
+   "current": {
+    "turnAbs": 11,
+    "turnSigned": -5.3,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 28.7
+   },
+   "current_wsma": {
+    "turnAbs": 9,
+    "turnSigned": -1.1,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 28.7
+   },
+   "lead15": {
+    "turnAbs": 12,
+    "turnSigned": -9.9,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 28.9
+   },
+   "fixed25": {
+    "turnAbs": 11,
+    "turnSigned": -5.2,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 19.4
+   },
+   "two_stage": {
+    "turnAbs": 9.3,
+    "turnSigned": -0.7,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 16
+   },
+   "two_stage_gap": {
+    "turnAbs": 8.8,
+    "turnSigned": 0.5,
+    "nTurn": 6,
+    "missRate": 0.004,
+    "finalErr": 16
+   },
+   "proposed": {
+    "turnAbs": 9,
+    "turnSigned": -1.1,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 9.3
+   },
+   "proposed_gate": {
+    "turnAbs": 9,
+    "turnSigned": -0.3,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 9.3
+   }
+  },
+  "sheldon__Test_Route_04__p06-p10": {
+   "old_circle": {
+    "turnAbs": 37.4,
+    "turnSigned": -37.4,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 28.6
+   },
+   "current": {
+    "turnAbs": 17.7,
+    "turnSigned": -11.8,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 28.6
+   },
+   "current_wsma": {
+    "turnAbs": 16.5,
+    "turnSigned": -8.4,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 28.6
+   },
+   "lead15": {
+    "turnAbs": 18.6,
+    "turnSigned": -14.8,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 28.6
+   },
+   "fixed25": {
+    "turnAbs": 17.5,
+    "turnSigned": -11.5,
+    "nTurn": 7,
+    "missRate": 0.004,
+    "finalErr": 17.2
+   },
+   "two_stage": {
+    "turnAbs": 17.7,
+    "turnSigned": -8.8,
+    "nTurn": 7,
+    "missRate": 0.004,
+    "finalErr": 11.7
+   },
+   "two_stage_gap": {
+    "turnAbs": 17.9,
+    "turnSigned": -9.2,
+    "nTurn": 7,
+    "missRate": 0.011,
+    "finalErr": 11.7
+   },
+   "proposed": {
+    "turnAbs": 16.5,
+    "turnSigned": -8.4,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 7.4
+   },
+   "proposed_gate": {
+    "turnAbs": 16.4,
+    "turnSigned": -7.8,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 7.4
+   }
+  },
+  "sheldon__Test_Route_05__p01-p04": {
+   "old_circle": {
+    "turnAbs": 35.4,
+    "turnSigned": -35.4,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 29.6
+   },
+   "current": {
+    "turnAbs": 13.1,
+    "turnSigned": -1.5,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 14.7
+   },
+   "current_wsma": {
+    "turnAbs": 11.9,
+    "turnSigned": 2.2,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 15.1
+   },
+   "lead15": {
+    "turnAbs": 14,
+    "turnSigned": -6.7,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 14
+   },
+   "fixed25": {
+    "turnAbs": 12.2,
+    "turnSigned": -1.5,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 9.3
+   },
+   "two_stage": {
+    "turnAbs": 11.7,
+    "turnSigned": 2.5,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 10
+   },
+   "two_stage_gap": {
+    "turnAbs": 11.3,
+    "turnSigned": 1.8,
+    "nTurn": 7,
+    "missRate": 0.032,
+    "finalErr": 12.2
+   },
+   "proposed": {
+    "turnAbs": 11.9,
+    "turnSigned": 2.2,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 16.5
+   },
+   "proposed_gate": {
+    "turnAbs": 11.9,
+    "turnSigned": 3.4,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 16.5
+   }
+  },
+  "sheldon__Test_Route_05__p04-p12": {
+   "old_circle": {
+    "turnAbs": 36.2,
+    "turnSigned": -36.1,
+    "nTurn": 19,
+    "missRate": 0,
+    "finalErr": 36.6
+   },
+   "current": {
+    "turnAbs": 11,
+    "turnSigned": -4.7,
+    "nTurn": 19,
+    "missRate": 0.003,
+    "finalErr": 18.3
+   },
+   "current_wsma": {
+    "turnAbs": 9.4,
+    "turnSigned": -0.2,
+    "nTurn": 19,
+    "missRate": 0.003,
+    "finalErr": 14.4
+   },
+   "lead15": {
+    "turnAbs": 12.7,
+    "turnSigned": -9.2,
+    "nTurn": 19,
+    "missRate": 0.003,
+    "finalErr": 20.6
+   },
+   "fixed25": {
+    "turnAbs": 10.4,
+    "turnSigned": -4.1,
+    "nTurn": 19,
+    "missRate": 0.001,
+    "finalErr": 16.9
+   },
+   "two_stage": {
+    "turnAbs": 9.5,
+    "turnSigned": 1.6,
+    "nTurn": 19,
+    "missRate": 0.001,
+    "finalErr": 12.1
+   },
+   "two_stage_gap": {
+    "turnAbs": 9.1,
+    "turnSigned": 1.4,
+    "nTurn": 19,
+    "missRate": 0.026,
+    "finalErr": 9.1
+   },
+   "proposed": {
+    "turnAbs": 9.4,
+    "turnSigned": -0.2,
+    "nTurn": 19,
+    "missRate": 0.003,
+    "finalErr": 9
+   },
+   "proposed_gate": {
+    "turnAbs": 9.5,
+    "turnSigned": 0.1,
+    "nTurn": 19,
+    "missRate": 0.003,
+    "finalErr": 9
+   }
+  },
+  "sheldon__Test_Route_06": {
+   "old_circle": {
+    "turnAbs": 37.2,
+    "turnSigned": -37.2,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 33.4
+   },
+   "current": {
+    "turnAbs": 10.6,
+    "turnSigned": -5.1,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 33.4
+   },
+   "current_wsma": {
+    "turnAbs": 9.6,
+    "turnSigned": -0.9,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 33.4
+   },
+   "lead15": {
+    "turnAbs": 12.3,
+    "turnSigned": -9.8,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 33.4
+   },
+   "fixed25": {
+    "turnAbs": 10.4,
+    "turnSigned": -4.6,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 18.6
+   },
+   "two_stage": {
+    "turnAbs": 9.8,
+    "turnSigned": -0.4,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 14.5
+   },
+   "two_stage_gap": {
+    "turnAbs": 9.9,
+    "turnSigned": -0.6,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 14.5
+   },
+   "proposed": {
+    "turnAbs": 9.6,
+    "turnSigned": -0.9,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 7.4
+   },
+   "proposed_gate": {
+    "turnAbs": 9.1,
+    "turnSigned": -0.2,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 7.4
+   }
+  },
+  "sheldon__Test_Route_07": {
+   "old_circle": {
+    "turnAbs": 37.4,
+    "turnSigned": -37.3,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 36.7
+   },
+   "current": {
+    "turnAbs": 13.6,
+    "turnSigned": -8.5,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 36
+   },
+   "current_wsma": {
+    "turnAbs": 12.4,
+    "turnSigned": -5.1,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 36
+   },
+   "lead15": {
+    "turnAbs": 15.2,
+    "turnSigned": -13.3,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 36.7
+   },
+   "fixed25": {
+    "turnAbs": 13.3,
+    "turnSigned": -8.2,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 23.2
+   },
+   "two_stage": {
+    "turnAbs": 12.8,
+    "turnSigned": -4.9,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 16.8
+   },
+   "two_stage_gap": {
+    "turnAbs": 13,
+    "turnSigned": -5.1,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 16.8
+   },
+   "proposed": {
+    "turnAbs": 12.4,
+    "turnSigned": -5.1,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 10.5
+   },
+   "proposed_gate": {
+    "turnAbs": 12.6,
+    "turnSigned": -5.1,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 10.5
+   }
+  },
+  "sheldon__Test_Route_09": {
+   "old_circle": {
+    "turnAbs": 36.2,
+    "turnSigned": -36.2,
+    "nTurn": 5,
+    "missRate": 0,
+    "finalErr": 32.3
+   },
+   "current": {
+    "turnAbs": 10.3,
+    "turnSigned": -5,
+    "nTurn": 5,
+    "missRate": 0,
+    "finalErr": 22.5
+   },
+   "current_wsma": {
+    "turnAbs": 9.2,
+    "turnSigned": -0.5,
+    "nTurn": 5,
+    "missRate": 0,
+    "finalErr": 18.2
+   },
+   "lead15": {
+    "turnAbs": 12.3,
+    "turnSigned": -9.1,
+    "nTurn": 5,
+    "missRate": 0,
+    "finalErr": 23.3
+   },
+   "fixed25": {
+    "turnAbs": 10.1,
+    "turnSigned": -4.7,
+    "nTurn": 5,
+    "missRate": 0,
+    "finalErr": 17.4
+   },
+   "two_stage": {
+    "turnAbs": 9.3,
+    "turnSigned": -0.7,
+    "nTurn": 5,
+    "missRate": 0,
+    "finalErr": 11.9
+   },
+   "two_stage_gap": {
+    "turnAbs": 9.4,
+    "turnSigned": -0.7,
+    "nTurn": 5,
+    "missRate": 0.01,
+    "finalErr": 9.3
+   },
+   "proposed": {
+    "turnAbs": 9.2,
+    "turnSigned": -0.5,
+    "nTurn": 5,
+    "missRate": 0,
+    "finalErr": 8.3
+   },
+   "proposed_gate": {
+    "turnAbs": 9.2,
+    "turnSigned": -0.5,
+    "nTurn": 5,
+    "missRate": 0,
+    "finalErr": 8.3
+   }
+  },
+  "sheldon__Test_Route_10": {
+   "old_circle": {
+    "turnAbs": 34,
+    "turnSigned": -34,
+    "nTurn": 12,
+    "missRate": 0,
+    "finalErr": 29.8
+   },
+   "current": {
+    "turnAbs": 9.3,
+    "turnSigned": -2.9,
+    "nTurn": 12,
+    "missRate": 0,
+    "finalErr": 29.8
+   },
+   "current_wsma": {
+    "turnAbs": 8.6,
+    "turnSigned": 1.2,
+    "nTurn": 12,
+    "missRate": 0,
+    "finalErr": 29.8
+   },
+   "lead15": {
+    "turnAbs": 11.1,
+    "turnSigned": -8,
+    "nTurn": 12,
+    "missRate": 0,
+    "finalErr": 29.8
+   },
+   "fixed25": {
+    "turnAbs": 9.2,
+    "turnSigned": -2.8,
+    "nTurn": 12,
+    "missRate": 0,
+    "finalErr": 17.7
+   },
+   "two_stage": {
+    "turnAbs": 9.2,
+    "turnSigned": 1,
+    "nTurn": 12,
+    "missRate": 0,
+    "finalErr": 14.8
+   },
+   "two_stage_gap": {
+    "turnAbs": 8.9,
+    "turnSigned": 0.8,
+    "nTurn": 12,
+    "missRate": 0,
+    "finalErr": 14.8
+   },
+   "proposed": {
+    "turnAbs": 8.6,
+    "turnSigned": 1.2,
+    "nTurn": 12,
+    "missRate": 0,
+    "finalErr": 8.8
+   },
+   "proposed_gate": {
+    "turnAbs": 8.8,
+    "turnSigned": 1.5,
+    "nTurn": 12,
+    "missRate": 0,
+    "finalErr": 8.8
+   }
+  },
+  "sheldon__Test_Route_12__p01-p12": {
+   "old_circle": {
+    "turnAbs": 37.4,
+    "turnSigned": -37.4,
+    "nTurn": 11,
+    "missRate": 0,
+    "finalErr": 39.9
+   },
+   "current": {
+    "turnAbs": 10.8,
+    "turnSigned": -5.5,
+    "nTurn": 11,
+    "missRate": 0,
+    "finalErr": 36.5
+   },
+   "current_wsma": {
+    "turnAbs": 9.5,
+    "turnSigned": -1.2,
+    "nTurn": 11,
+    "missRate": 0,
+    "finalErr": 34.2
+   },
+   "lead15": {
+    "turnAbs": 13.1,
+    "turnSigned": -10.1,
+    "nTurn": 11,
+    "missRate": 0,
+    "finalErr": 37.4
+   },
+   "fixed25": {
+    "turnAbs": 10.3,
+    "turnSigned": -4.9,
+    "nTurn": 11,
+    "missRate": 0.005,
+    "finalErr": 25.3
+   },
+   "two_stage": {
+    "turnAbs": 10,
+    "turnSigned": -1,
+    "nTurn": 11,
+    "missRate": 0.002,
+    "finalErr": 20.3
+   },
+   "two_stage_gap": {
+    "turnAbs": 9.4,
+    "turnSigned": -1,
+    "nTurn": 11,
+    "missRate": 0.005,
+    "finalErr": 20.3
+   },
+   "proposed": {
+    "turnAbs": 9.5,
+    "turnSigned": -1.2,
+    "nTurn": 11,
+    "missRate": 0,
+    "finalErr": 10.2
+   },
+   "proposed_gate": {
+    "turnAbs": 9.6,
+    "turnSigned": -0.5,
+    "nTurn": 11,
+    "missRate": 0,
+    "finalErr": 10.2
+   }
+  },
+  "sheldon__Test_Route_12__p12-p16": {
+   "old_circle": {
+    "turnAbs": 40.4,
+    "turnSigned": -40.3,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 41.8
+   },
+   "current": {
+    "turnAbs": 11.5,
+    "turnSigned": -1.8,
+    "nTurn": 6,
+    "missRate": 0.013,
+    "finalErr": 25.1
+   },
+   "current_wsma": {
+    "turnAbs": 11.5,
+    "turnSigned": 3.5,
+    "nTurn": 6,
+    "missRate": 0.013,
+    "finalErr": 22.5
+   },
+   "lead15": {
+    "turnAbs": 13.4,
+    "turnSigned": -6.2,
+    "nTurn": 6,
+    "missRate": 0.013,
+    "finalErr": 27.8
+   },
+   "fixed25": {
+    "turnAbs": 11.5,
+    "turnSigned": -1.9,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 20
+   },
+   "two_stage": {
+    "turnAbs": 11.5,
+    "turnSigned": 2.9,
+    "nTurn": 6,
+    "missRate": 0.008,
+    "finalErr": 16.1
+   },
+   "two_stage_gap": {
+    "turnAbs": 11.2,
+    "turnSigned": 2.8,
+    "nTurn": 6,
+    "missRate": 0.054,
+    "finalErr": 15
+   },
+   "proposed": {
+    "turnAbs": 11.5,
+    "turnSigned": 3.5,
+    "nTurn": 6,
+    "missRate": 0.013,
+    "finalErr": 13
+   },
+   "proposed_gate": {
+    "turnAbs": 11.9,
+    "turnSigned": 3.6,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 13.5
+   }
+  },
+  "sheldon__Test_Route_13__p01-p06": {
+   "old_circle": {
+    "turnAbs": 35.5,
+    "turnSigned": -35.5,
+    "nTurn": 14,
+    "missRate": 0,
+    "finalErr": 33.3
+   },
+   "current": {
+    "turnAbs": 11.9,
+    "turnSigned": -6.4,
+    "nTurn": 14,
+    "missRate": 0,
+    "finalErr": 12.4
+   },
+   "current_wsma": {
+    "turnAbs": 11,
+    "turnSigned": -2.2,
+    "nTurn": 14,
+    "missRate": 0,
+    "finalErr": 10.6
+   },
+   "lead15": {
+    "turnAbs": 12.8,
+    "turnSigned": -9.4,
+    "nTurn": 14,
+    "missRate": 0,
+    "finalErr": 14.2
+   },
+   "fixed25": {
+    "turnAbs": 10.9,
+    "turnSigned": -5.3,
+    "nTurn": 14,
+    "missRate": 0,
+    "finalErr": 12.2
+   },
+   "two_stage": {
+    "turnAbs": 10.4,
+    "turnSigned": -0.3,
+    "nTurn": 14,
+    "missRate": 0.002,
+    "finalErr": 8.4
+   },
+   "two_stage_gap": {
+    "turnAbs": 9.5,
+    "turnSigned": -1.9,
+    "nTurn": 14,
+    "missRate": 0.055,
+    "finalErr": 9.3
+   },
+   "proposed": {
+    "turnAbs": 11,
+    "turnSigned": -2.2,
+    "nTurn": 14,
+    "missRate": 0,
+    "finalErr": 12.5
+   },
+   "proposed_gate": {
+    "turnAbs": 10.5,
+    "turnSigned": -1.5,
+    "nTurn": 14,
+    "missRate": 0,
+    "finalErr": 12.5
+   }
+  },
+  "sheldon__Test_Route_13__p06-p12": {
+   "old_circle": {
+    "turnAbs": 28.8,
+    "turnSigned": -28.7,
+    "nTurn": 11,
+    "missRate": 0,
+    "finalErr": 28.3
+   },
+   "current": {
+    "turnAbs": 12,
+    "turnSigned": -6.6,
+    "nTurn": 11,
+    "missRate": 0,
+    "finalErr": 22
+   },
+   "current_wsma": {
+    "turnAbs": 10.9,
+    "turnSigned": -2.8,
+    "nTurn": 11,
+    "missRate": 0,
+    "finalErr": 19.2
+   },
+   "lead15": {
+    "turnAbs": 16.7,
+    "turnSigned": -14.2,
+    "nTurn": 11,
+    "missRate": 0,
+    "finalErr": 23
+   },
+   "fixed25": {
+    "turnAbs": 12,
+    "turnSigned": -6.6,
+    "nTurn": 11,
+    "missRate": 0,
+    "finalErr": 17.6
+   },
+   "two_stage": {
+    "turnAbs": 11.9,
+    "turnSigned": -1.9,
+    "nTurn": 11,
+    "missRate": 0,
+    "finalErr": 13.2
+   },
+   "two_stage_gap": {
+    "turnAbs": 11.7,
+    "turnSigned": -3.1,
+    "nTurn": 11,
+    "missRate": 0.002,
+    "finalErr": 10.7
+   },
+   "proposed": {
+    "turnAbs": 10.9,
+    "turnSigned": -2.8,
+    "nTurn": 11,
+    "missRate": 0,
+    "finalErr": 7.9
+   },
+   "proposed_gate": {
+    "turnAbs": 11.2,
+    "turnSigned": -2.4,
+    "nTurn": 11,
+    "missRate": 0,
+    "finalErr": 7.9
+   }
+  },
+  "sheldon__Test_Route_13_part2": {
+   "old_circle": {
+    "turnAbs": 38.3,
+    "turnSigned": -38.3,
+    "nTurn": 10,
+    "missRate": 0,
+    "finalErr": 39
+   },
+   "current": {
+    "turnAbs": 10.9,
+    "turnSigned": -4.9,
+    "nTurn": 10,
+    "missRate": 0,
+    "finalErr": 36.2
+   },
+   "current_wsma": {
+    "turnAbs": 10.1,
+    "turnSigned": -0.7,
+    "nTurn": 10,
+    "missRate": 0,
+    "finalErr": 35.9
+   },
+   "lead15": {
+    "turnAbs": 13,
+    "turnSigned": -9.5,
+    "nTurn": 10,
+    "missRate": 0,
+    "finalErr": 36.2
+   },
+   "fixed25": {
+    "turnAbs": 10.6,
+    "turnSigned": -4.8,
+    "nTurn": 10,
+    "missRate": 0.005,
+    "finalErr": 17.9
+   },
+   "two_stage": {
+    "turnAbs": 10.6,
+    "turnSigned": 0,
+    "nTurn": 10,
+    "missRate": 0.01,
+    "finalErr": 14.5
+   },
+   "two_stage_gap": {
+    "turnAbs": 10.7,
+    "turnSigned": 0,
+    "nTurn": 10,
+    "missRate": 0.01,
+    "finalErr": 14.5
+   },
+   "proposed": {
+    "turnAbs": 10.1,
+    "turnSigned": -0.7,
+    "nTurn": 10,
+    "missRate": 0,
+    "finalErr": 9.7
+   },
+   "proposed_gate": {
+    "turnAbs": 10.3,
+    "turnSigned": -0.4,
+    "nTurn": 10,
+    "missRate": 0,
+    "finalErr": 9.8
+   }
+  },
+  "sheldon__Test_Route_14": {
+   "old_circle": {
+    "turnAbs": 36.1,
+    "turnSigned": -36.1,
+    "nTurn": 3,
+    "missRate": 0,
+    "finalErr": 33.7
+   },
+   "current": {
+    "turnAbs": 9.8,
+    "turnSigned": -4.1,
+    "nTurn": 3,
+    "missRate": 0,
+    "finalErr": 33.7
+   },
+   "current_wsma": {
+    "turnAbs": 8.8,
+    "turnSigned": 0,
+    "nTurn": 3,
+    "missRate": 0,
+    "finalErr": 33.7
+   },
+   "lead15": {
+    "turnAbs": 12.3,
+    "turnSigned": -9.5,
+    "nTurn": 3,
+    "missRate": 0,
+    "finalErr": 33.7
+   },
+   "fixed25": {
+    "turnAbs": 9.8,
+    "turnSigned": -4.1,
+    "nTurn": 3,
+    "missRate": 0,
+    "finalErr": 21.1
+   },
+   "two_stage": {
+    "turnAbs": 9.8,
+    "turnSigned": 0.9,
+    "nTurn": 3,
+    "missRate": 0,
+    "finalErr": 17.6
+   },
+   "two_stage_gap": {
+    "turnAbs": 9.8,
+    "turnSigned": 1.1,
+    "nTurn": 3,
+    "missRate": 0,
+    "finalErr": 17.6
+   },
+   "proposed": {
+    "turnAbs": 8.8,
+    "turnSigned": 0,
+    "nTurn": 3,
+    "missRate": 0,
+    "finalErr": 6.8
+   },
+   "proposed_gate": {
+    "turnAbs": 8.8,
+    "turnSigned": 0.1,
+    "nTurn": 3,
+    "missRate": 0,
+    "finalErr": 6.8
+   }
+  },
+  "sheldon__Test_Route_15__p01-p07": {
+   "old_circle": {
+    "turnAbs": 36.9,
+    "turnSigned": -36.9,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 27.9
+   },
+   "current": {
+    "turnAbs": 10.9,
+    "turnSigned": -4.7,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 24.4
+   },
+   "current_wsma": {
+    "turnAbs": 9.8,
+    "turnSigned": -0.2,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 23.5
+   },
+   "lead15": {
+    "turnAbs": 13.6,
+    "turnSigned": -10.1,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 24.6
+   },
+   "fixed25": {
+    "turnAbs": 10.3,
+    "turnSigned": -4,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 15.5
+   },
+   "two_stage": {
+    "turnAbs": 10.2,
+    "turnSigned": 0.4,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 12
+   },
+   "two_stage_gap": {
+    "turnAbs": 10,
+    "turnSigned": 0.2,
+    "nTurn": 7,
+    "missRate": 0.007,
+    "finalErr": 12
+   },
+   "proposed": {
+    "turnAbs": 9.8,
+    "turnSigned": -0.2,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 8.4
+   },
+   "proposed_gate": {
+    "turnAbs": 9.8,
+    "turnSigned": 0.8,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 8.4
+   }
+  },
+  "russ_robbie__Route_01": {
+   "old_circle": {
+    "turnAbs": 19.7,
+    "turnSigned": -19.7,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 18.8
+   },
+   "current": {
+    "turnAbs": 14.9,
+    "turnSigned": -12.7,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 18.8
+   },
+   "current_wsma": {
+    "turnAbs": 13.9,
+    "turnSigned": -9.9,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 18.8
+   },
+   "lead15": {
+    "turnAbs": 16.5,
+    "turnSigned": -15.3,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 18.8
+   },
+   "fixed25": {
+    "turnAbs": 15.1,
+    "turnSigned": -12.9,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 17.8
+   },
+   "two_stage": {
+    "turnAbs": 14.4,
+    "turnSigned": -8.9,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 14
+   },
+   "two_stage_gap": {
+    "turnAbs": 14.7,
+    "turnSigned": -10,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 14
+   },
+   "proposed": {
+    "turnAbs": 13.9,
+    "turnSigned": -9.9,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 4.6
+   },
+   "proposed_gate": {
+    "turnAbs": 13.6,
+    "turnSigned": -8.8,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 4.6
+   }
+  },
+  "russ_robbie__Route_02": {
+   "old_circle": {
+    "turnAbs": 20.6,
+    "turnSigned": -20.6,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 29.5
+   },
+   "current": {
+    "turnAbs": 10.8,
+    "turnSigned": -8.8,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 29.5
+   },
+   "current_wsma": {
+    "turnAbs": 10.2,
+    "turnSigned": -5.4,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 29.5
+   },
+   "lead15": {
+    "turnAbs": 12.5,
+    "turnSigned": -11.6,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 29.5
+   },
+   "fixed25": {
+    "turnAbs": 10.8,
+    "turnSigned": -8.8,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 29.2
+   },
+   "two_stage": {
+    "turnAbs": 10,
+    "turnSigned": -4.4,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 22.5
+   },
+   "two_stage_gap": {
+    "turnAbs": 10.4,
+    "turnSigned": -4.9,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 22.5
+   },
+   "proposed": {
+    "turnAbs": 10.2,
+    "turnSigned": -5.4,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 8.7
+   },
+   "proposed_gate": {
+    "turnAbs": 10.2,
+    "turnSigned": -5.4,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 8.7
+   }
+  },
+  "russ_robbie__Route_03": {
+   "old_circle": {
+    "turnAbs": 23.6,
+    "turnSigned": -23.5,
+    "nTurn": 12,
+    "missRate": 0,
+    "finalErr": 21.4
+   },
+   "current": {
+    "turnAbs": 6.5,
+    "turnSigned": -3.4,
+    "nTurn": 12,
+    "missRate": 0,
+    "finalErr": 21.4
+   },
+   "current_wsma": {
+    "turnAbs": 5.4,
+    "turnSigned": 0.9,
+    "nTurn": 12,
+    "missRate": 0,
+    "finalErr": 21.4
+   },
+   "lead15": {
+    "turnAbs": 9.3,
+    "turnSigned": -8.2,
+    "nTurn": 12,
+    "missRate": 0,
+    "finalErr": 21.4
+   },
+   "fixed25": {
+    "turnAbs": 6.4,
+    "turnSigned": -3.4,
+    "nTurn": 12,
+    "missRate": 0.002,
+    "finalErr": 21.3
+   },
+   "two_stage": {
+    "turnAbs": 6.2,
+    "turnSigned": 2,
+    "nTurn": 12,
+    "missRate": 0.002,
+    "finalErr": 15.6
+   },
+   "two_stage_gap": {
+    "turnAbs": 6.1,
+    "turnSigned": 2,
+    "nTurn": 12,
+    "missRate": 0.002,
+    "finalErr": 15.6
+   },
+   "proposed": {
+    "turnAbs": 5.4,
+    "turnSigned": 0.9,
+    "nTurn": 12,
+    "missRate": 0,
+    "finalErr": 6.5
+   },
+   "proposed_gate": {
+    "turnAbs": 5.7,
+    "turnSigned": 1.2,
+    "nTurn": 12,
+    "missRate": 0,
+    "finalErr": 6.5
+   }
+  },
+  "russ_robbie__Route_04__p01-p02": {
+   "old_circle": {
+    "turnAbs": null,
+    "turnSigned": null,
+    "nTurn": 0,
+    "missRate": 0,
+    "finalErr": 17.3
+   },
+   "current": {
+    "turnAbs": null,
+    "turnSigned": null,
+    "nTurn": 0,
+    "missRate": 0,
+    "finalErr": 15.9
+   },
+   "current_wsma": {
+    "turnAbs": null,
+    "turnSigned": null,
+    "nTurn": 0,
+    "missRate": 0,
+    "finalErr": 15.9
+   },
+   "lead15": {
+    "turnAbs": null,
+    "turnSigned": null,
+    "nTurn": 0,
+    "missRate": 0,
+    "finalErr": 15.9
+   },
+   "fixed25": {
+    "turnAbs": null,
+    "turnSigned": null,
+    "nTurn": 0,
+    "missRate": 0,
+    "finalErr": 17.7
+   },
+   "two_stage": {
+    "turnAbs": null,
+    "turnSigned": null,
+    "nTurn": 0,
+    "missRate": 0,
+    "finalErr": 12.8
+   },
+   "two_stage_gap": {
+    "turnAbs": null,
+    "turnSigned": null,
+    "nTurn": 0,
+    "missRate": 0,
+    "finalErr": 12.8
+   },
+   "proposed": {
+    "turnAbs": null,
+    "turnSigned": null,
+    "nTurn": 0,
+    "missRate": 0,
+    "finalErr": 3.6
+   },
+   "proposed_gate": {
+    "turnAbs": null,
+    "turnSigned": null,
+    "nTurn": 0,
+    "missRate": 0,
+    "finalErr": 3.8
+   }
+  },
+  "russ_robbie__Route_04__p02-p06": {
+   "old_circle": {
+    "turnAbs": 20.3,
+    "turnSigned": -20.3,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 17.3
+   },
+   "current": {
+    "turnAbs": 5.8,
+    "turnSigned": -2.6,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 15.6
+   },
+   "current_wsma": {
+    "turnAbs": 5.3,
+    "turnSigned": 1.4,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 14.9
+   },
+   "lead15": {
+    "turnAbs": 8.3,
+    "turnSigned": -7.7,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 15.6
+   },
+   "fixed25": {
+    "turnAbs": 5.8,
+    "turnSigned": -2.6,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 17.3
+   },
+   "two_stage": {
+    "turnAbs": 6.4,
+    "turnSigned": 2.2,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 13
+   },
+   "two_stage_gap": {
+    "turnAbs": 6.4,
+    "turnSigned": 2.2,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 13
+   },
+   "proposed": {
+    "turnAbs": 5.3,
+    "turnSigned": 1.4,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 4.7
+   },
+   "proposed_gate": {
+    "turnAbs": 5.3,
+    "turnSigned": 1.6,
+    "nTurn": 6,
+    "missRate": 0,
+    "finalErr": 4.7
+   }
+  },
+  "russ_robbie__Route_05": {
+   "old_circle": {
+    "turnAbs": 23,
+    "turnSigned": -23,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 23.2
+   },
+   "current": {
+    "turnAbs": 5.3,
+    "turnSigned": -3.9,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 23.2
+   },
+   "current_wsma": {
+    "turnAbs": 4.1,
+    "turnSigned": 0.3,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 23.2
+   },
+   "lead15": {
+    "turnAbs": 9.6,
+    "turnSigned": -9.4,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 23.2
+   },
+   "fixed25": {
+    "turnAbs": 5.3,
+    "turnSigned": -3.9,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 26.1
+   },
+   "two_stage": {
+    "turnAbs": 4.9,
+    "turnSigned": 1.5,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 20.7
+   },
+   "two_stage_gap": {
+    "turnAbs": 4.9,
+    "turnSigned": 1.5,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 20.7
+   },
+   "proposed": {
+    "turnAbs": 4.1,
+    "turnSigned": 0.3,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 8.8
+   },
+   "proposed_gate": {
+    "turnAbs": 4.1,
+    "turnSigned": 0.3,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 8.8
+   }
+  },
+  "russ_robbie__Route_07": {
+   "old_circle": {
+    "turnAbs": 23.8,
+    "turnSigned": -23.8,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 20.3
+   },
+   "current": {
+    "turnAbs": 8.9,
+    "turnSigned": -7.1,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 20.3
+   },
+   "current_wsma": {
+    "turnAbs": 7.8,
+    "turnSigned": -3.4,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 20.3
+   },
+   "lead15": {
+    "turnAbs": 11.5,
+    "turnSigned": -10.8,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 20.3
+   },
+   "fixed25": {
+    "turnAbs": 8.8,
+    "turnSigned": -7,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 20.9
+   },
+   "two_stage": {
+    "turnAbs": 6,
+    "turnSigned": 1.1,
+    "nTurn": 13,
+    "missRate": 0.004,
+    "finalErr": 13.6
+   },
+   "two_stage_gap": {
+    "turnAbs": 5.8,
+    "turnSigned": 1.2,
+    "nTurn": 13,
+    "missRate": 0.004,
+    "finalErr": 13.6
+   },
+   "proposed": {
+    "turnAbs": 7.8,
+    "turnSigned": -3.4,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 5.7
+   },
+   "proposed_gate": {
+    "turnAbs": 7.8,
+    "turnSigned": -3.2,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 5.7
+   }
+  },
+  "russ_robbie__Route_08__p03-p07": {
+   "old_circle": {
+    "turnAbs": 16.8,
+    "turnSigned": -16.8,
+    "nTurn": 4,
+    "missRate": 0,
+    "finalErr": 17.3
+   },
+   "current": {
+    "turnAbs": 6.2,
+    "turnSigned": -3.9,
+    "nTurn": 4,
+    "missRate": 0,
+    "finalErr": 5.5
+   },
+   "current_wsma": {
+    "turnAbs": 5.6,
+    "turnSigned": -0.8,
+    "nTurn": 4,
+    "missRate": 0,
+    "finalErr": 3.2
+   },
+   "lead15": {
+    "turnAbs": 8,
+    "turnSigned": -7.2,
+    "nTurn": 4,
+    "missRate": 0,
+    "finalErr": 8.5
+   },
+   "fixed25": {
+    "turnAbs": 6.2,
+    "turnSigned": -3.9,
+    "nTurn": 4,
+    "missRate": 0,
+    "finalErr": 6.7
+   },
+   "two_stage": {
+    "turnAbs": 6.2,
+    "turnSigned": -0.7,
+    "nTurn": 4,
+    "missRate": 0,
+    "finalErr": 3.8
+   },
+   "two_stage_gap": {
+    "turnAbs": 5.4,
+    "turnSigned": 0.2,
+    "nTurn": 4,
+    "missRate": 0.044,
+    "finalErr": 0.9
+   },
+   "proposed": {
+    "turnAbs": 5.6,
+    "turnSigned": -0.8,
+    "nTurn": 4,
+    "missRate": 0,
+    "finalErr": 1.8
+   },
+   "proposed_gate": {
+    "turnAbs": 5.6,
+    "turnSigned": -0.7,
+    "nTurn": 4,
+    "missRate": 0,
+    "finalErr": 1.7
+   }
+  },
+  "russ_robbie__Route_09": {
+   "old_circle": {
+    "turnAbs": 23.5,
+    "turnSigned": -23.5,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 25.2
+   },
+   "current": {
+    "turnAbs": 8.6,
+    "turnSigned": -5.8,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 19.8
+   },
+   "current_wsma": {
+    "turnAbs": 8.1,
+    "turnSigned": -1.6,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 18.3
+   },
+   "lead15": {
+    "turnAbs": 17.9,
+    "turnSigned": -16.7,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 20.6
+   },
+   "fixed25": {
+    "turnAbs": 8.6,
+    "turnSigned": -5.8,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 22.2
+   },
+   "two_stage": {
+    "turnAbs": 6.5,
+    "turnSigned": 2.1,
+    "nTurn": 8,
+    "missRate": 0.019,
+    "finalErr": 17
+   },
+   "two_stage_gap": {
+    "turnAbs": 6.4,
+    "turnSigned": 1.4,
+    "nTurn": 8,
+    "missRate": 0.031,
+    "finalErr": 16.5
+   },
+   "proposed": {
+    "turnAbs": 8.1,
+    "turnSigned": -1.6,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 7.3
+   },
+   "proposed_gate": {
+    "turnAbs": 8,
+    "turnSigned": -1.2,
+    "nTurn": 8,
+    "missRate": 0,
+    "finalErr": 7
+   }
+  },
+  "russ_robbie__Route_10": {
+   "old_circle": {
+    "turnAbs": 20.6,
+    "turnSigned": -20.6,
+    "nTurn": 9,
+    "missRate": 0,
+    "finalErr": 18.6
+   },
+   "current": {
+    "turnAbs": 7.1,
+    "turnSigned": -2.5,
+    "nTurn": 9,
+    "missRate": 0.003,
+    "finalErr": 14.5
+   },
+   "current_wsma": {
+    "turnAbs": 6.1,
+    "turnSigned": 1.7,
+    "nTurn": 9,
+    "missRate": 0,
+    "finalErr": 12.7
+   },
+   "lead15": {
+    "turnAbs": 8.9,
+    "turnSigned": -6.1,
+    "nTurn": 9,
+    "missRate": 0.003,
+    "finalErr": 16.2
+   },
+   "fixed25": {
+    "turnAbs": 7.4,
+    "turnSigned": -2.9,
+    "nTurn": 9,
+    "missRate": 0,
+    "finalErr": 17.3
+   },
+   "two_stage": {
+    "turnAbs": 7.5,
+    "turnSigned": 2.3,
+    "nTurn": 9,
+    "missRate": 0.003,
+    "finalErr": 12.9
+   },
+   "two_stage_gap": {
+    "turnAbs": 6.4,
+    "turnSigned": 1.2,
+    "nTurn": 9,
+    "missRate": 0.056,
+    "finalErr": 7.3
+   },
+   "proposed": {
+    "turnAbs": 6.1,
+    "turnSigned": 1.7,
+    "nTurn": 9,
+    "missRate": 0,
+    "finalErr": 6
+   },
+   "proposed_gate": {
+    "turnAbs": 6.4,
+    "turnSigned": 2.1,
+    "nTurn": 9,
+    "missRate": 0,
+    "finalErr": 5.6
+   }
+  },
+  "russ_robbie__Route_12": {
+   "old_circle": {
+    "turnAbs": 25.7,
+    "turnSigned": -25.7,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 24.3
+   },
+   "current": {
+    "turnAbs": 7.1,
+    "turnSigned": -3.8,
+    "nTurn": 13,
+    "missRate": 0.002,
+    "finalErr": 10.4
+   },
+   "current_wsma": {
+    "turnAbs": 5.6,
+    "turnSigned": 0.4,
+    "nTurn": 13,
+    "missRate": 0.002,
+    "finalErr": 7.9
+   },
+   "lead15": {
+    "turnAbs": 9.6,
+    "turnSigned": -8.3,
+    "nTurn": 13,
+    "missRate": 0,
+    "finalErr": 12.2
+   },
+   "fixed25": {
+    "turnAbs": 7.1,
+    "turnSigned": -3.7,
+    "nTurn": 13,
+    "missRate": 0.002,
+    "finalErr": 10.9
+   },
+   "two_stage": {
+    "turnAbs": 6.4,
+    "turnSigned": 1.5,
+    "nTurn": 13,
+    "missRate": 0.002,
+    "finalErr": 7.9
+   },
+   "two_stage_gap": {
+    "turnAbs": 5.8,
+    "turnSigned": 1.1,
+    "nTurn": 13,
+    "missRate": 0.048,
+    "finalErr": 5.9
+   },
+   "proposed": {
+    "turnAbs": 5.6,
+    "turnSigned": 0.4,
+    "nTurn": 13,
+    "missRate": 0.002,
+    "finalErr": 6.4
+   },
+   "proposed_gate": {
+    "turnAbs": 5.8,
+    "turnSigned": 0.9,
+    "nTurn": 13,
+    "missRate": 0.002,
+    "finalErr": 7
+   }
+  },
+  "russ_robbie__Route_13": {
+   "old_circle": {
+    "turnAbs": 21.1,
+    "turnSigned": -21.1,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 16.4
+   },
+   "current": {
+    "turnAbs": 5,
+    "turnSigned": -0.9,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 16.4
+   },
+   "current_wsma": {
+    "turnAbs": 5.1,
+    "turnSigned": 2.1,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 16.4
+   },
+   "lead15": {
+    "turnAbs": 8.1,
+    "turnSigned": -7,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 16.4
+   },
+   "fixed25": {
+    "turnAbs": 5,
+    "turnSigned": -0.9,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 18.1
+   },
+   "two_stage": {
+    "turnAbs": 5.2,
+    "turnSigned": 1.8,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 13.3
+   },
+   "two_stage_gap": {
+    "turnAbs": 5.2,
+    "turnSigned": 1.8,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 13.3
+   },
+   "proposed": {
+    "turnAbs": 5.1,
+    "turnSigned": 2.1,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 5.9
+   },
+   "proposed_gate": {
+    "turnAbs": 5.1,
+    "turnSigned": 2.1,
+    "nTurn": 1,
+    "missRate": 0,
+    "finalErr": 5.9
+   }
+  },
+  "russ_robbie__Route_14": {
+   "old_circle": {
+    "turnAbs": 18.4,
+    "turnSigned": -18.3,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 14.1
+   },
+   "current": {
+    "turnAbs": 5.9,
+    "turnSigned": -2.7,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 13.2
+   },
+   "current_wsma": {
+    "turnAbs": 4.9,
+    "turnSigned": 0.5,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 13.2
+   },
+   "lead15": {
+    "turnAbs": 19.5,
+    "turnSigned": -19,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 13.2
+   },
+   "fixed25": {
+    "turnAbs": 5.8,
+    "turnSigned": -2.8,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 17.3
+   },
+   "two_stage": {
+    "turnAbs": 5.9,
+    "turnSigned": 1.7,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 11.3
+   },
+   "two_stage_gap": {
+    "turnAbs": 5.9,
+    "turnSigned": 1.7,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 11.3
+   },
+   "proposed": {
+    "turnAbs": 4.9,
+    "turnSigned": 0.5,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 4.9
+   },
+   "proposed_gate": {
+    "turnAbs": 5.2,
+    "turnSigned": 0.9,
+    "nTurn": 2,
+    "missRate": 0,
+    "finalErr": 4.9
+   }
+  },
+  "russ_robbie__Route_15": {
+   "old_circle": {
+    "turnAbs": 20.5,
+    "turnSigned": -20.5,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 29.7
+   },
+   "current": {
+    "turnAbs": 5.7,
+    "turnSigned": -3.7,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 13.3
+   },
+   "current_wsma": {
+    "turnAbs": 4.7,
+    "turnSigned": -0.2,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 11.6
+   },
+   "lead15": {
+    "turnAbs": 8.3,
+    "turnSigned": -7.6,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 16.9
+   },
+   "fixed25": {
+    "turnAbs": 5.7,
+    "turnSigned": -3.7,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 16.9
+   },
+   "two_stage": {
+    "turnAbs": 5.2,
+    "turnSigned": 0.5,
+    "nTurn": 7,
+    "missRate": 0.004,
+    "finalErr": 10.1
+   },
+   "two_stage_gap": {
+    "turnAbs": 5.1,
+    "turnSigned": 0.4,
+    "nTurn": 7,
+    "missRate": 0.018,
+    "finalErr": 5.7
+   },
+   "proposed": {
+    "turnAbs": 4.7,
+    "turnSigned": -0.2,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 4.6
+   },
+   "proposed_gate": {
+    "turnAbs": 4.6,
+    "turnSigned": 0,
+    "nTurn": 7,
+    "missRate": 0,
+    "finalErr": 4.1
+   }
+  }
+ },
+ "good": "russ_robbie__Route_15",
+ "poor": "sheldon__Test_Route_04__p06-p10",
+ "nWalks": 40,
+ "nRoutes": 33
+}

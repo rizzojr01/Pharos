@@ -1,0 +1,272 @@
+[
+ {
+  "id": "central_park_1",
+  "park": "central_park",
+  "type": "Drinking fountain",
+  "lon": -73.970955,
+  "lat": 40.768585,
+  "pharosFt": 21.8,
+  "soundscapeFt": 17.5
+ },
+ {
+  "id": "central_park_2",
+  "park": "central_park",
+  "type": "Monument fountain",
+  "lon": -73.970582,
+  "lat": 40.769456,
+  "pharosFt": 25.8,
+  "soundscapeFt": 25.08
+ },
+ {
+  "id": "central_park_3",
+  "park": "central_park",
+  "type": "Drinking fountain",
+  "lon": -73.970204,
+  "lat": 40.770073,
+  "pharosFt": 25.08,
+  "soundscapeFt": 10.0
+ },
+ {
+  "id": "central_park_4",
+  "park": "central_park",
+  "type": "Drinking fountain + dog bowl",
+  "lon": -73.96884,
+  "lat": 40.77107,
+  "pharosFt": 21.83,
+  "soundscapeFt": 7.0
+ },
+ {
+  "id": "central_park_5",
+  "park": "central_park",
+  "type": "Drinking fountain",
+  "lon": -73.972023,
+  "lat": 40.772416,
+  "pharosFt": 28.75,
+  "soundscapeFt": 21.0
+ },
+ {
+  "id": "central_park_6",
+  "park": "central_park",
+  "type": "Drinking fountain",
+  "lon": -73.971609,
+  "lat": 40.773537,
+  "pharosFt": 27.5,
+  "soundscapeFt": 29.25
+ },
+ {
+  "id": "central_park_7",
+  "park": "central_park",
+  "type": "Drinking fountain + dog bowl",
+  "lon": -73.972405,
+  "lat": 40.774578,
+  "pharosFt": 61.08,
+  "soundscapeFt": 25.75
+ },
+ {
+  "id": "central_park_8",
+  "park": "central_park",
+  "type": "Drinking fountain",
+  "lon": -73.975935,
+  "lat": 40.773691,
+  "pharosFt": 19.5,
+  "soundscapeFt": 16.5
+ },
+ {
+  "id": "central_park_9",
+  "park": "central_park",
+  "type": "Drinking fountain",
+  "lon": -73.976831,
+  "lat": 40.771759,
+  "pharosFt": 2.9,
+  "soundscapeFt": 6.6
+ },
+ {
+  "id": "central_park_10",
+  "park": "central_park",
+  "type": "Drinking fountain",
+  "lon": -73.977626,
+  "lat": 40.771487,
+  "pharosFt": 35.1,
+  "soundscapeFt": 21.0
+ },
+ {
+  "id": "central_park_11",
+  "park": "central_park",
+  "type": "Drinking fountain + dog bowl",
+  "lon": -73.976933,
+  "lat": 40.769345,
+  "pharosFt": 31.75,
+  "soundscapeFt": 13.6
+ },
+ {
+  "id": "central_park_12",
+  "park": "central_park",
+  "type": "Drinking fountain + dog bowl",
+  "lon": -73.978009,
+  "lat": 40.769864,
+  "pharosFt": 44.0,
+  "soundscapeFt": 29.1
+ },
+ {
+  "id": "central_park_13",
+  "park": "central_park",
+  "type": "Drinking fountain (pair)",
+  "lon": -73.980773,
+  "lat": 40.76909,
+  "pharosFt": 37.75,
+  "soundscapeFt": 12.0
+ },
+ {
+  "id": "central_park_14",
+  "park": "central_park",
+  "type": "Drinking fountain",
+  "lon": -73.981071,
+  "lat": 40.768413,
+  "pharosFt": 34.0,
+  "soundscapeFt": 20.6
+ },
+ {
+  "id": "central_park_15",
+  "park": "central_park",
+  "type": "Drinking fountain",
+  "lon": -73.980958,
+  "lat": 40.768059,
+  "pharosFt": 53.25,
+  "soundscapeFt": 16.5
+ },
+ {
+  "id": "prospect_park_1",
+  "park": "prospect_park",
+  "type": "Drinking fountain",
+  "lon": -73.970436,
+  "lat": 40.672117,
+  "pharosFt": 29.0,
+  "soundscapeFt": 10.25
+ },
+ {
+  "id": "prospect_park_2",
+  "park": "prospect_park",
+  "type": "Drinking fountain",
+  "lon": -73.970069,
+  "lat": 40.671921,
+  "pharosFt": 26.1,
+  "soundscapeFt": 5.25
+ },
+ {
+  "id": "prospect_park_3",
+  "park": "prospect_park",
+  "type": "Drinking fountain",
+  "lon": -73.96915,
+  "lat": 40.6704,
+  "pharosFt": 34.25,
+  "soundscapeFt": 13.25
+ },
+ {
+  "id": "backup_prospect_park_1",
+  "park": "prospect_park",
+  "type": "Drinking fountain",
+  "lon": -73.971648,
+  "lat": 40.668799,
+  "pharosFt": 35.6,
+  "soundscapeFt": 22.6
+ },
+ {
+  "id": "prospect_park_5",
+  "park": "prospect_park",
+  "type": "Drinking fountain",
+  "lon": -73.969362,
+  "lat": 40.668112,
+  "pharosFt": 33.5,
+  "soundscapeFt": 25.25
+ },
+ {
+  "id": "prospect_park_6",
+  "park": "prospect_park",
+  "type": "Drinking fountain",
+  "lon": -73.971412,
+  "lat": 40.665535,
+  "pharosFt": 24.25,
+  "soundscapeFt": 26.0
+ },
+ {
+  "id": "prospect_park_7",
+  "park": "prospect_park",
+  "type": "Bottle filler fountain",
+  "lon": -73.972108,
+  "lat": 40.665075,
+  "pharosFt": 35.0,
+  "soundscapeFt": 20.75
+ },
+ {
+  "id": "prospect_park_8",
+  "park": "prospect_park",
+  "type": "Bottle filler fountain",
+  "lon": -73.973731,
+  "lat": 40.664507,
+  "pharosFt": 14.0,
+  "soundscapeFt": 15.25
+ },
+ {
+  "id": "prospect_park_9",
+  "park": "prospect_park",
+  "type": "Drinking fountain (high-low)",
+  "lon": -73.976453,
+  "lat": 40.661363,
+  "pharosFt": 35.75,
+  "soundscapeFt": 13.25
+ },
+ {
+  "id": "prospect_park_10",
+  "park": "prospect_park",
+  "type": "Drinking fountain (high-low)",
+  "lon": -73.976462,
+  "lat": 40.66106,
+  "pharosFt": 15.25,
+  "soundscapeFt": 6.5
+ },
+ {
+  "id": "prospect_park_11",
+  "park": "prospect_park",
+  "type": "Bottle filler (high-low)",
+  "lon": -73.975773,
+  "lat": 40.660165,
+  "pharosFt": 22.75,
+  "soundscapeFt": 10.75
+ },
+ {
+  "id": "prospect_park_12",
+  "park": "prospect_park",
+  "type": "Drinking fountain (high-low)",
+  "lon": -73.973859,
+  "lat": 40.660772,
+  "pharosFt": 21.0,
+  "soundscapeFt": 7.6
+ },
+ {
+  "id": "prospect_park_13",
+  "park": "prospect_park",
+  "type": "Bottle filler (high-low)",
+  "lon": -73.969857,
+  "lat": 40.660802,
+  "pharosFt": 4.0,
+  "soundscapeFt": 6.25
+ },
+ {
+  "id": "prospect_park_14",
+  "park": "prospect_park",
+  "type": "Drinking fountain + dog bowl",
+  "lon": -73.967964,
+  "lat": 40.661604,
+  "pharosFt": 20.75,
+  "soundscapeFt": 14.25
+ },
+ {
+  "id": "prospect_park_15",
+  "park": "prospect_park",
+  "type": "Drinking fountain",
+  "lon": -73.965858,
+  "lat": 40.661651,
+  "pharosFt": 17.5,
+  "soundscapeFt": 19.5
+ }
+]

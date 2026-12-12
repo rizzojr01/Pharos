@@ -1,0 +1,572 @@
+<title>Pharos Arrival Simulation</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: one reading column (~70ch) with figures that widen to 1080px; a field-notebook feel -- cool paper, ink, one beacon-blue accent. */
+:root {
+  --bg: #f3f5f6; --surface: #ffffff; --ink: #14202b; --muted: #566572; --faint: #8a98a3; --rule: #d8dfe4; --wash: #e8eef1;
+  --accent: #1f5fa8;
+  --s-proposed: #2a78d6; --s-today: #eb6834; --s-sound: #1baf7a; --s-other: #9aa6b0;
+  --early: #b8541f; --late: #4b55c4; --good: #2c7a4b; --bad: #b3362f;
+  --f-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0e151b; --surface: #151f27; --ink: #e5ecf1; --muted: #9fb0bc; --faint: #6f808c; --rule: #273541; --wash: #1b2731;
+  --accent: #6aa8ec; --s-proposed: #3987e5; --s-today: #d95926; --s-sound: #199e70; --s-other: #5f6f7b;
+  --early: #e58a52; --late: #8d93f0; --good: #5cc08a; --bad: #ef7d74; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #0e151b; --surface: #151f27; --ink: #e5ecf1; --muted: #9fb0bc; --faint: #6f808c; --rule: #273541; --wash: #1b2731;
+  --accent: #6aa8ec; --s-proposed: #3987e5; --s-today: #d95926; --s-sound: #199e70; --s-other: #5f6f7b;
+  --early: #e58a52; --late: #8d93f0; --good: #5cc08a; --bad: #ef7d74; color-scheme: dark; }
+
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 15.5px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 1080px; margin: 0 auto; padding-block: 40px 80px; display: grid; gap: 56px; }
+.col { max-width: 72ch; }
+section { display: grid; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--f-display); text-wrap: balance; margin: 0; line-height: 1.15; }
+h1 { font-size: clamp(2rem, 4.5vw, 2.9rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.55rem; font-weight: 600; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 600; }
+p { margin: 0; }
+.eyebrow { font-family: var(--f-mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.lede { font-size: 1.12rem; color: var(--ink); max-width: 64ch; }
+.meta { color: var(--muted); font-size: 14px; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+code { background: var(--wash); padding: 1px 5px; border-radius: 4px; }
+ul, ol { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+a { color: var(--accent); }
+.num { font-variant-numeric: tabular-nums; }
+
+header.top { display: grid; gap: 14px; border-bottom: 1px solid var(--rule); padding-bottom: 28px; }
+
+.verdict { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.verdict > div { padding: 18px 20px; display: grid; gap: 4px; align-content: start; min-width: 0; }
+.verdict > div + div { border-left: 1px solid var(--rule); }
+.verdict .k { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.verdict .v { font-family: var(--f-display); font-size: 2.3rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.verdict .v small { font-size: 1rem; color: var(--muted); font-weight: 500; }
+.verdict .d { font-size: 13.5px; color: var(--muted); }
+.sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
+@media (max-width: 680px) { .verdict { grid-template-columns: 1fr; } .verdict > div + div { border-left: 0; border-top: 1px solid var(--rule); } }
+
+.findings { counter-reset: f; list-style: none; padding: 0; display: grid; gap: 12px; }
+.findings li { display: grid; grid-template-columns: 26px 1fr; gap: 10px; }
+.findings li::before { counter-increment: f; content: counter(f); font-family: var(--f-mono); font-size: 12px; color: var(--accent); border: 1px solid var(--accent); border-radius: 50%; width: 22px; height: 22px; display: grid; place-items: center; margin-top: 2px; }
+
+.tablewrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-weight: 600; font-size: 12.5px; color: var(--muted); background: var(--wash); white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr.hl td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.tag { font-family: var(--f-mono); font-size: 11.5px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--rule); color: var(--muted); white-space: nowrap; }
+.early { color: var(--early); } .late { color: var(--late); } .goodc { color: var(--good); } .badc { color: var(--bad); }
+
+figure { margin: 0; display: grid; gap: 10px; background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 18px; min-width: 0; }
+figcaption { font-size: 13.5px; color: var(--muted); max-width: 80ch; }
+figure .ft { font-family: var(--f-display); font-weight: 600; font-size: 15px; }
+svg text { font-family: var(--f-body); fill: var(--muted); font-size: 12px; }
+svg .lbl { fill: var(--ink); font-size: 12.5px; }
+svg .val { fill: var(--ink); font-family: var(--f-mono); font-size: 11.5px; }
+.chart { width: 100%; height: auto; display: block; overflow: visible; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+
+.callout { border-left: 3px solid var(--accent); padding: 4px 0 4px 16px; display: grid; gap: 6px; max-width: 72ch; }
+.note { font-size: 14px; color: var(--muted); }
+
+/* Journey viewer */
+.jv { display: grid; gap: 14px; }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.seg button { font: inherit; font-size: 13.5px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); padding: 6px 12px; border-radius: 999px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.seg button:focus-visible, input:focus-visible, tr[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.jv-main { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .jv-main { grid-template-columns: 1fr; } }
+.mapbox { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 10px; display: grid; gap: 8px; min-width: 0; }
+#map { width: 100%; height: auto; aspect-ratio: 1 / 1; display: block; }
+.readout { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; font-size: 12.5px; }
+.readout div { display: grid; gap: 1px; } .readout b { font-family: var(--f-mono); font-weight: 500; font-size: 14px; font-variant-numeric: tabular-nums; }
+.readout span { color: var(--muted); }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.evlog { max-height: 560px; overflow: auto; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); }
+.evlog table { font-size: 13px; }
+.evlog td { padding: 7px 10px; }
+.evlog tr { cursor: pointer; }
+.evlog tr.future td { opacity: 0.45; }
+.evlog tr.now td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.evlog .say { font-weight: 500; }
+.evlog .rule { color: var(--muted); font-size: 12px; display: block; margin-top: 2px; }
+.kind { font-family: var(--f-mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.jv-sum { font-size: 14.5px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+<header class="top">
+  <div class="eyebrow">Pharos · field-test replay · 11 December 2026</div>
+  <h1>Why the destination fires early, and what fixes it</h1>
+  <p class="lede">We replayed the December fountain test and the October route walks in a simulator that runs the app's own arrival code on realistic GPS. Today's destination rule stops walkers about 29 ft from the destination, matching the 28 ft measured in the field. Confirming the destination along the route, with a short last leg to the place itself, brings that to about 8 ft. That is better than the 15 ft our Soundscape model gives.</p>
+  <p class="meta">Prepared for the Pharos team (Giles, Todd, JR) by Shubham Tanwar. Simulation code: <code>tools/arrival_sim/</code> on branch <code>shubham/fix-beacon-arrival</code>. All results are simulated. No new field data was collected.</p>
+</header>
+
+<section>
+  <div class="verdict" id="verdict"></div>
+  <p class="note">Mean distance from the destination when the walker stops after "You have arrived" (3,000 simulated walks to the 30 test fountains). Field result for comparison: Pharos 28.0 ft, Soundscape 16.3 ft.</p>
+</section>
+
+<section class="col">
+  <h2>Findings</h2>
+  <ol class="findings">
+    <li><span><b>The destination circle is the cause, and the simulation reproduces it.</b> Today's rule fires on the first fix inside a circle of 1.5 × reported accuracy (15–50 ft). In simulation it stops walkers a mean <span class="num" data-k="f.current.mean"></span> ft from the fountain, against 28.0 ft in the field. Soundscape's model gives <span class="num" data-k="f.soundscape.mean"></span> ft against 16.3 ft in the field.</span></li>
+    <li><span><b>Shrinking the circle is not enough.</b> A fixed 25 ft circle, the Soundscape radius, still gives <span class="num" data-k="f.fixed25.mean"></span> ft. Any circle fires on the approach. Moving the destination onto the along-route test removes that bias.</span></li>
+    <li><span><b>The destination needs its own last leg.</b> The router stops at the nearest path, a median 9.6 ft from the fountain and up to 72 ft away. Without a leg to the fountain itself, along-route arrival gives <span class="num" data-k="f.along.mean"></span> ft and misses <span class="num" data-k="f.along.missPct"></span>% of arrivals. With the leg it gives <span class="num" data-k="f.along_leg.mean"></span> ft.</span></li>
+    <li><span><b>Once arrival is measured along the route, it fires slightly late, not early.</b> GPS lag, the second confirming fix and the walker's reaction all push the same way. A 3-sample average on its own makes the destination worse (<span class="num" data-k="f.along_leg_wsma.mean"></span> ft). A 5 ft confirmation also makes it worse (<span class="num" data-k="f.two_stage.mean"></span> ft, about 11 ft past). Starting confirmation 15 ft out and smoothing gives the best result: <span class="num" data-k="f.proposed_gate.mean"></span> ft, with <span class="num" data-k="f.proposed_gate.within10"></span>% of stops within 10 ft.</span></li>
+    <li><span><b>For turns, today's precise mode already works. The moving average improves it a little.</b> On the 33 October routes, the old circle called turns about 31 ft early. Today's along-route rule averages <span class="num" data-k="r.current.turnMeanAbs"></span> ft of error, and adding the weighted average brings that to <span class="num" data-k="r.current_wsma.turnMeanAbs"></span> ft with almost no early bias. A fixed outer radius instead of an adaptive one changes nothing measurable for confirmation. Shrinking the outer radius on tight zigzags makes missed turns about 17 times more common.</span></li>
+    <li><span><b>Three edge cases need handling before shipping:</b> (a) a GPS spike can confirm a turn and skip several beacons; (b) a short last leg creates two beacons a few feet apart; (c) a few route ends hook back, so the along-route position never reaches the final beacon. All three, and the fixes for them, are below.</span></li>
+  </ol>
+</section>
+
+<section>
+  <div class="col" style="display:grid;gap:12px">
+    <h2>What we had to work with</h2>
+    <p>No walk has ever been recorded fix by fix. The app logs the planned route, not the GPS it saw. So the simulation is built from the routes and the field measurements we do have, and checked against them.</p>
+  </div>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Source</th><th>What it contains</th><th>How the simulation uses it</th></tr></thead>
+    <tbody>
+      <tr><td><code>GPS Accuracy Test Points…xlsx</code></td><td>30 fountains (15 per park): coordinates, and how far from the fountain each app said "arrived"</td><td>The <b>only arrival-timing data</b>. Calibration target and fountain locations.</td></tr>
+      <tr><td><code>app/public/presets/routes.json</code></td><td>The exact polylines of the 33 Sheldon and Russ/Robbie routes walked in October</td><td>Routes for the turn-beacon simulation</td></tr>
+      <tr><td><code>Field_Testing_Tables.xlsx</code></td><td>Per-beacon distance from the intended junction (121 Pharos beacons)</td><td>Not used. It measures <b>where beacons were placed</b>, not when they fired.</td></tr>
+      <tr><td>Self-hosted OSRM (<code>pharos-osrm.fly.dev</code>)</td><td>The app's own foot router</td><td>Approach route to each fountain, starting from the previous fountain</td></tr>
+      <tr><td>Phone GPS traces</td><td class="badc">None recorded</td><td>Replaced by a calibrated GPS model (below)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <div class="col" style="display:grid;gap:12px">
+    <h2>How the simulation works</h2>
+    <p>Each simulated walk has four parts. The parts marked <span class="tag">app code</span> are the app's own TypeScript modules, imported unchanged. Navigate.svelte is a component and can't be imported, so its arrival path is copied line for line with the same constant names.</p>
+  </div>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Part</th><th>What it does</th><th>Source</th></tr></thead>
+    <tbody>
+      <tr><td>Walker</td><td>Walks the route at 1.3 m/s (±0.1), then straight to the destination. If no "arrived" comes, keeps walking past it: a beacon-follower doesn't know where the fountain is, so late arrivals cost overshoot. Stops 1 s after "arrived".</td><td><span class="tag">model</span></td></tr>
+      <tr><td>Phone GPS</td><td>One fix per second. Error is correlated 2-D noise whose size tracks the reported accuracy. Reported accuracy wanders slowly, with occasional spikes (accuracy × 2.2 for 3 s, plus a real jump).</td><td><span class="tag">model, calibrated</span></td></tr>
+      <tr><td>Pharos arrival</td><td>Route projection with continuity prior, beacon placement, turn phrases, the 2-fix along-route confirmer. Also the snap blend, adaptive radius, approach and "coming up" cues, fast-forward, missed-beacon skip, off-route alert, <code>finalArrivalAllowed</code>, and the final circle.</td><td><span class="tag">app code</span> <code>crossings.ts</code> <code>beacon.ts</code> <code>turns.ts</code> <code>arrival.ts</code>, plus <code>Navigate.svelte</code> copied</td></tr>
+      <tr><td>Soundscape</td><td>Simple Kalman filter on position (process noise 3 m/s, measurement noise = reported accuracy). Arrives when the filtered position is within 25 ft of the fountain itself.</td><td><span class="tag">model</span></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <div class="col" style="display:grid;gap:12px">
+    <h2>Calibration against the fountain test</h2>
+    <p>We searched 225 GPS settings: accuracy level per park, how honest the reported accuracy is, how long errors persist, and fix lag. We kept the setting under which <b>both</b> today's Pharos rule and the Soundscape model reproduce the field means and spreads in each park. Fitting two different apps with one GPS model is the main check that the model is realistic.</p>
+  </div>
+  <div class="tablewrap"><table id="calTable"></table></div>
+  <div class="callout">
+    <p><b>What the calibration does and doesn't show.</b> It matches the overall distribution of arrival errors. It does not predict individual fountains: the correlation between simulated and measured error per fountain is <span class="num" data-k="corr"></span>, because each field value is a single noisy trial. Six different settings fit about equally well, so every comparison below was re-run under all six (see "Do the results depend on the GPS model?").</p>
+    <p class="note">Chosen setting: reported accuracy median <span data-k="cal.accCP"></span> m in Central Park and <span data-k="cal.accPP"></span> m in Prospect Park. True error about <span data-k="calScale"></span> of what the phone reports, errors persisting about <span data-k="cal.errTauS"></span> s, no extra fix lag.</p>
+  </div>
+  <div class="grid2" id="valCharts"></div>
+</section>
+
+<section>
+  <div class="col" style="display:grid;gap:12px">
+    <h2>Destination arrival: every rule on the same walks</h2>
+    <p>Every rule below ran on the same 3,000 simulated walks to the 30 fountains, so the differences come only from the rules.</p>
+  </div>
+  <figure>
+    <div class="ft">Distance from the fountain where the walker stopped</div>
+    <div class="legend"><span><i class="sw" style="background:var(--s-today)"></i>today's rule</span><span><i class="sw" style="background:var(--s-sound)"></i>Soundscape model</span><span><i class="sw" style="background:var(--s-proposed)"></i>proposed rule</span><span><i class="sw" style="background:var(--s-other)"></i>other options</span><span>dot = mean, bar = middle 80% of walks</span></div>
+    <svg id="ruleChart" class="chart" role="img" aria-label="Mean and spread of arrival error for each rule"></svg>
+    <figcaption>Hover a row for its numbers. The table below has the same data, plus whether each rule tends to stop early or late.</figcaption>
+  </figure>
+  <div class="tablewrap"><table id="ruleTable"></table></div>
+  <p class="note">"Early / late" is measured along the walked path: positive means the walker stopped before the destination. The miss column counts walks where the rule never fired before the walker was 80 ft past the destination.</p>
+</section>
+
+<section>
+  <div class="col" style="display:grid;gap:12px">
+    <h2>Turn beacons on the October routes</h2>
+    <p>The same model was run on the 33 routes walked in October, 40 walks each: <span class="num" data-k="r.turnCount"></span> turn cues per rule. Error is where the walker really was when "Turn … now" played, minus the turn beacon. Negative means early.</p>
+  </div>
+  <figure>
+    <div class="ft">When "Turn … now" plays, relative to the corner</div>
+    <div class="legend"><span><i class="sw" style="background:var(--s-today)"></i>old circle (before November, or standard mode)</span><span><i class="sw" style="background:var(--s-sound)"></i>today, precise mode</span><span><i class="sw" style="background:var(--s-proposed)"></i>proposed (today + weighted average)</span></div>
+    <svg id="turnChart" class="chart" role="img" aria-label="Distribution of turn cue timing for three rules"></svg>
+    <figcaption>Share of turn cues in each 10 ft band. Zero is the corner. Left of zero is early. Hover a point for its share.</figcaption>
+  </figure>
+  <div class="tablewrap"><table id="turnTable"></table></div>
+</section>
+
+<section>
+  <div class="col" style="display:grid;gap:12px">
+    <h2>Four journeys, cue by cue</h2>
+    <p>Each journey is one simulated walk played through today's rules and the proposed rules on the same GPS fixes. Pick a journey, then drag the slider or click a cue. The log shows what the walker heard, the rule and threshold that fired it, the values the app saw, and where the walker really was.</p>
+    <p class="note">The good and poor routes are the October routes with the lowest and highest simulated turn error under today's rules, each shown with a typical walk. The fountain walks were chosen from 300 simulated walks so that today's error is close to what the field measured at that fountain.</p>
+  </div>
+  <div class="jv">
+    <div class="seg" id="jvPick" role="group" aria-label="Journey"></div>
+    <div class="seg" id="jvRule" role="group" aria-label="Rules">
+      <button type="button" data-r="0" aria-pressed="true">Today's rules</button>
+      <button type="button" data-r="1" aria-pressed="false">Proposed rules</button>
+    </div>
+    <p class="jv-sum" id="jvSum"></p>
+    <div class="jv-main">
+      <div class="mapbox">
+        <svg id="map" role="img" aria-label="Map of the walk: route, beacons, true path and GPS fixes"></svg>
+        <label for="jvT" class="note" id="jvTl">Time</label>
+        <input type="range" id="jvT" min="1" max="100" value="1">
+        <div class="readout" id="jvRead"></div>
+        <div class="legend" style="font-size:12px">
+          <span><i class="sw" style="background:var(--rule)"></i>route</span>
+          <span><i class="sw" style="background:var(--ink)"></i>true path</span>
+          <span><i class="sw" style="background:var(--faint)"></i>GPS fixes</span>
+          <span><i class="sw" style="background:var(--bad)"></i>spike</span>
+          <span><i class="sw" style="background:var(--accent)"></i>beacons</span>
+          <span>dashed ring = arrival radius in force</span>
+        </div>
+      </div>
+      <div class="evlog"><table><thead><tr><th class="n">t (s)</th><th>Walker hears · rule that fired</th><th>App saw</th><th>Truth</th></tr></thead><tbody id="jvLog"></tbody></table></div>
+    </div>
+  </div>
+</section>
+
+<section class="col">
+  <h2>Answers to the meeting's questions</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Question</th><th>Answer from the simulation</th></tr></thead>
+    <tbody>
+      <tr><td>Use snap-to-route (along-route arrival) for every beacon, including the destination?</td><td><b>Yes.</b> It is the largest single gain: 29 → about 9 ft. It needs the last-leg rules below, or off-path destinations get missed.</td></tr>
+      <tr><td>Rules for placing the destination beacon</td><td>If the place is within 15 ft of the route end, keep the route end. If the leg is under 40 ft, the place <b>replaces</b> the route-end beacon. If longer, keep both (the route end marks "leave the path here").</td></tr>
+      <tr><td>3-sample moving average</td><td><b>Use it, with the 15 ft lead on the final beacon.</b> It reduces early turn cues (4.4% → 3.0% more than 25 ft early) and centres turn timing (−4.9 → −0.9 ft). On the destination by itself it adds about 1 s of lag and makes arrival later. Weighting by accuracy made no measurable difference over 3 samples. Keep it for spikes.</td></tr>
+      <tr><td>Adaptive vs fixed thresholds</td><td>Once confirmation is along the route, the outer radius only sets when "coming up" plays, and confirmation accuracy is the same (9.9 vs 9.7 ft for turns). For the destination, a fixed 25 ft circle (25.1 ft) barely beats adaptive (29.4 ft). The circle shape matters, not its size.</td></tr>
+      <tr><td>Two-stage: 20 ft heads-up, 5 ft confirm</td><td>A 20 ft heads-up is fine. A <b>5 ft confirmation is too late</b> at 1 fix per second: the destination lands about 11 ft past (13.7 ft mean). For turns it matches the moving average (9.1 vs 8.8 ft) and adds nothing.</td></tr>
+      <tr><td>Adaptive thresholds for beacons under 100 ft apart</td><td>Shrinking the outer radius to half the gap raised missed turns from 0.2% to 1.7% and helped nothing else. <b>Don't ship it.</b></td></tr>
+      <tr><td>Brief accuracy spikes (Giles)</td><td>Confirmed in simulation as a real failure: two spike fixes can trigger "passed" and skip several beacons (the poor-fountain journey, t = 22–28 s). A route-speed gate on fixes (no faster than 10 ft/s + accuracy) is cheap. Its measured effect is small (turn misses 0.1% → 0.0%), and a run of three bad fixes still gets through, so treat it as a safeguard.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="col">
+  <h2>Proposed rules, as they would go into the dev build</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Setting</th><th>Today</th><th>Proposed</th></tr></thead>
+    <tbody>
+      <tr><td>Destination confirmation</td><td>Straight-line distance ≤ 1.5 × accuracy (15–50 ft), 1 fix</td><td>Along-route: ≤ 15 ft short of the destination, sideways offset ≤ 30 ft (or at/past the end), 2 fixes</td></tr>
+      <tr><td>Destination safety net</td><td>none</td><td>Straight-line distance ≤ 10 ft on 2 fixes (20 ft brought back early firing)</td></tr>
+      <tr><td>Last leg</td><td>none (beacon at the route end)</td><td>gap ≤ 15 ft: none · under 40 ft: place replaces route-end beacon · longer: both</td></tr>
+      <tr><td>Turn confirmation</td><td>Along-route ≤ 10 ft, 2 fixes</td><td>unchanged</td></tr>
+      <tr><td>Smoothing</td><td>none</td><td>3-sample accuracy-weighted average of the along-route position; arrival only; reset after a 3 s gap, a jump over 150 ft, a re-route or a snap-back</td></tr>
+      <tr><td>Spike gate</td><td>none</td><td>Ignore a fix for arrival if its route position moved faster than 10 ft/s + accuracy (at most 3 in a row)</td></tr>
+      <tr><td>Outer radius ("coming up")</td><td>1.5 × accuracy, 15–50 ft</td><td>unchanged for now; a fixed value is a UX choice, not an accuracy one</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="col">
+  <h2>Edge cases found</h2>
+  <ul>
+    <li><b>GPS spike skips beacons.</b> Two consecutive spike fixes projected 165 ft ahead along the route. The beacon was armed, so the "passed" rule confirmed it, and the fast-forward then skipped four beacons. It also triggered a false "off route". The spike gate addresses the arrival part.</li>
+    <li><b>Two beacons a few feet apart.</b> Adding the fountain after a route end 9 ft away created a "Turn left now" beacon that delayed the final one. Fixed by the replace rule.</li>
+    <li><b>Route ends that hook back.</b> On a few October routes the polyline turns back in its last 30 ft. The walker's route position stops short of the final beacon, and <span class="num" data-k="r.proposed_gate.finalMiss"></span> of <span class="num" data-k="r.finalTotal"></span> simulated route-end arrivals never fired. The 10 ft safety net catches some. Trimming end hooks when the trip is planned is the proper fix.</li>
+    <li><b>Destinations far off the path.</b> Two Prospect Park fountains are 64–72 ft from the nearest routable path. A straight leg works in simulation, but a real walker crosses unmapped ground there. For long legs we recommend saying so ("Leaving the path. The fountain is 70 ft ahead.") and agreeing a maximum leg length with Giles.</li>
+  </ul>
+</section>
+
+<section>
+  <div class="col" style="display:grid;gap:12px">
+    <h2>Do the results depend on the GPS model?</h2>
+    <p>Every rule re-run under the six best-fitting GPS settings, 40 walks per fountain each. The ranking never changes. The proposed rules beat the Soundscape model under every setting.</p>
+  </div>
+  <div class="tablewrap"><table id="sensTable"></table></div>
+</section>
+
+<section class="col">
+  <h2>Limits of this analysis</h2>
+  <ul>
+    <li>These are simulated walks on real routes, not replays of real walks. The model matches the field distribution, not individual trials.</li>
+    <li>The phone's reported accuracy during the tests was never recorded. The model infers it (about 7 m in Central Park, 4 m in Prospect Park).</li>
+    <li>Walkers move at a steady pace and stop 1 s after "arrived". Real blind walkers slow down near a destination, which would shrink the late bias of the along-route rules.</li>
+    <li>Beacon placement leaves out the Overpass crossing and fork anchors (it needs network access per route). Turn beacons at corners are unaffected.</li>
+    <li>The Soundscape model is a reconstruction (Kalman filter plus a 25 ft radius), not Soundscape's code. It reproduces Soundscape's field result to within 2 ft.</li>
+  </ul>
+</section>
+
+<section class="col">
+  <h2>Next steps</h2>
+  <ol>
+    <li>Add a fix logger to the dev build (time, position, reported accuracy, beacon index, every cue), plus an "I'm here" button for ground truth. The next field walk then becomes a real replay.</li>
+    <li>Implement the proposed rules in the dev build behind the in-app threshold settings Giles asked for, with today's rules as the default.</li>
+    <li>Re-run the 30-fountain test with the dev build, alternating app order and logging fixes. Success: Pharos mean below Soundscape, and at least 24 of 30 within 25 ft.</li>
+    <li>Fix route-end hooks at planning time, and agree the long-leg behaviour with Giles.</li>
+  </ol>
+</section>
+
+<section class="col">
+  <h2>Reproduce</h2>
+  <div class="tablewrap"><table><tbody>
+    <tr><td><code>node tools/arrival_sim/fetch_fountain_routes.mts</code></td><td>approach routes from the app's router (network)</td></tr>
+    <tr><td><code>node tools/arrival_sim/run_fountains.mts</code></td><td>calibration, destination rules, sensitivity (about 40 s)</td></tr>
+    <tr><td><code>node tools/arrival_sim/run_routes.mts</code></td><td>turn beacons on the October routes, and the journeys (about 15 s)</td></tr>
+    <tr><td><code>node tools/arrival_sim/build_report_data.mts</code></td><td>data for this page</td></tr>
+  </tbody></table></div>
+  <p class="note">Every run uses fixed random seeds, so the numbers on this page reproduce exactly.</p>
+</section>
+</div>
+
+<script id="summary" type="application/json">__SUMMARY__</script>
+<script>
+(() => {
+const S = JSON.parse(document.getElementById("summary").textContent);
+const F = S.fountain, R = S.routes;
+const $ = (s, el = document) => el.querySelector(s);
+const NS = "http://www.w3.org/2000/svg";
+const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+const fmt = (x, d = 1) => x == null || Number.isNaN(x) ? "–" : (+x).toFixed(d);
+
+// Derived values for inline numbers
+const turnCount = Math.round(R.current.hist.reduce((a, b) => a + b, 0));
+const vals = {
+  corr: fmt(S.corrCurrent, 2), "r.turnCount": turnCount.toLocaleString(),
+  "cal.accCP": S.calibration.accCP, "cal.accPP": S.calibration.accPP, "cal.errTauS": S.calibration.errTauS,
+  calScale: Math.round(S.calibration.errScale * 100) + "%", "r.finalTotal": (S.nRoutes * S.nRouteWalks).toLocaleString(),
+};
+document.querySelectorAll("[data-k]").forEach((n) => {
+  const k = n.dataset.k;
+  if (k in vals) { n.textContent = vals[k]; return; }
+  const [src, id, field] = k.split(".");
+  const v = (src === "f" ? F : R)[id]?.[field];
+  n.textContent = typeof v === "number" ? (Number.isInteger(v) ? v : fmt(v)) : "–";
+});
+
+// Verdict tiles
+const tiles = [
+  ["Today's rule", "var(--s-today)", F.current, "field: 28.0 ft"],
+  ["Soundscape model", "var(--s-sound)", F.soundscape, "field: 16.3 ft"],
+  ["Proposed rules", "var(--s-proposed)", F.proposed_gate, "simulated only"],
+];
+$("#verdict").innerHTML = tiles.map(([k, c, s, f]) => `<div><span class="k"><i class="sw" style="background:${c}"></i>${k}</span><span class="v">${fmt(s.mean)}<small> ft</small></span><span class="d">${fmt(s.within25, 0)}% within 25 ft · ${fmt(s.within10, 0)}% within 10 ft · ${f}</span></div>`).join("");
+
+// Calibration table
+const cal = [["Pharos today, Central Park", 31.3, F.current.cp], ["Pharos today, Prospect Park", 24.6, F.current.pp], ["Pharos today, both", 28.0, F.current.mean],
+  ["Soundscape, Central Park", 18.1, F.soundscape.cp], ["Soundscape, Prospect Park", 14.4, F.soundscape.pp], ["Soundscape, both", 16.3, F.soundscape.mean]];
+$("#calTable").innerHTML = `<thead><tr><th>Mean arrival error</th><th class="n">Field (n = 15 / 30)</th><th class="n">Simulated (n = 1,500 / 3,000)</th><th class="n">Difference</th></tr></thead><tbody>` +
+  cal.map(([k, f, s]) => `<tr><td>${k}</td><td class="n">${fmt(f)} ft</td><td class="n">${fmt(s)} ft</td><td class="n">${s - f >= 0 ? "+" : "−"}${fmt(Math.abs(s - f))} ft</td></tr>`).join("") + "</tbody>";
+
+// Validation histograms: field (dots) vs simulated (bars), 5 ft bins
+function histChart(container, title, simH, fieldH, color) {
+  const fig = document.createElement("figure");
+  fig.innerHTML = `<div class="ft">${title}</div><div class="legend"><span><i class="sw" style="background:${color}"></i>simulated</span><span><i class="sw" style="background:var(--ink);border-radius:50%"></i>field (30 fountains)</span></div>`;
+  const W = 460, H = 200, m = { l: 34, r: 8, t: 10, b: 30 };
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": title }, fig);
+  const sTot = simH.reduce((a, b) => a + b, 0), fTot = fieldH.reduce((a, b) => a + b, 0);
+  const sp = simH.map((v) => v / sTot), fp = fieldH.map((v) => v / fTot);
+  const ymax = Math.ceil(Math.max(...sp, ...fp) * 10) / 10;
+  const n = simH.length, bw = (W - m.l - m.r) / n;
+  const y = (v) => H - m.b - (v / ymax) * (H - m.t - m.b);
+  for (let g = 0; g <= ymax + 1e-9; g += 0.1) {
+    el("line", { x1: m.l, x2: W - m.r, y1: y(g), y2: y(g), stroke: "var(--rule)", "stroke-width": 1 }, svg);
+    el("text", { x: m.l - 6, y: y(g) + 4, "text-anchor": "end" }, svg).textContent = Math.round(g * 100) + "%";
+  }
+  sp.forEach((v, i) => {
+    const x = m.l + i * bw + 1, h = H - m.b - y(v);
+    const r = el("rect", { x, y: y(v), width: bw - 2, height: Math.max(0, h), rx: 2, fill: color }, svg);
+    el("title", {}, r).textContent = `${i === n - 1 ? "60+" : `${i * 5}–${i * 5 + 5}`} ft: simulated ${(v * 100).toFixed(1)}%, field ${fieldH[i]} of 30`;
+    if (fp[i] > 0) { const c = el("circle", { cx: x + bw / 2 - 1, cy: y(fp[i]), r: 4.5, fill: "var(--ink)", stroke: "var(--surface)", "stroke-width": 2 }, svg); el("title", {}, c).textContent = `field: ${fieldH[i]} of 30 fountains`; }
+  });
+  [0, 4, 8, 12].forEach((i) => { el("text", { x: m.l + i * bw + bw / 2, y: H - 10, "text-anchor": "middle" }, svg).textContent = i === 12 ? "60+ ft" : `${i * 5}`; });
+  const cap = document.createElement("figcaption"); cap.textContent = "Share of arrivals by distance from the fountain, 5 ft bins."; fig.appendChild(cap);
+  container.appendChild(fig);
+}
+histChart($("#valCharts"), "Pharos today: simulated vs field", S.hists.current, S.fieldHist.pharos, "var(--s-today)");
+histChart($("#valCharts"), "Soundscape: simulated vs field", S.hists.soundscape, S.fieldHist.soundscape, "var(--s-sound)");
+
+// Rule comparison chart
+const RULES = [
+  ["current", "Today: 1.5 × accuracy circle (15–50 ft)", "var(--s-today)"],
+  ["fixed25", "Fixed 25 ft circle", "var(--s-other)"],
+  ["soundscape", "Soundscape model (25 ft, Kalman)", "var(--s-sound)"],
+  ["along", "Along-route, beacon at route end", "var(--s-other)"],
+  ["two_stage", "Two-stage: confirm at 5 ft", "var(--s-other)"],
+  ["along_leg_wsma", "Along-route + last leg + average", "var(--s-other)"],
+  ["along_leg", "Along-route + last leg", "var(--s-other)"],
+  ["along_leg15", "Along-route + last leg, 15 ft lead", "var(--s-other)"],
+  ["proposed_gate", "Proposed: leg, 15 ft lead, average, spike gate", "var(--s-proposed)"],
+];
+(() => {
+  const svg = $("#ruleChart");
+  const W = 1040, rowH = 34, m = { l: 330, r: 70, t: 22, b: 34 }, H = m.t + m.b + RULES.length * rowH;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const xmax = 60, x = (v) => m.l + (Math.min(v, xmax) / xmax) * (W - m.l - m.r);
+  for (let g = 0; g <= xmax; g += 10) {
+    el("line", { x1: x(g), x2: x(g), y1: m.t - 6, y2: H - m.b, stroke: "var(--rule)", "stroke-width": 1 }, svg);
+    el("text", { x: x(g), y: H - m.b + 18, "text-anchor": "middle" }, svg).textContent = g === 0 ? "0 ft" : `${g}`;
+  }
+  // field references
+  [["28.0 ft field, Pharos", 28.0, "var(--s-today)"], ["16.3 ft field, Soundscape", 16.3, "var(--s-sound)"]].forEach(([t, v, c], i) => {
+    el("line", { x1: x(v), x2: x(v), y1: m.t - 6, y2: H - m.b, stroke: c, "stroke-width": 1.5, "stroke-dasharray": "4 4" }, svg);
+    el("text", { x: x(v) + 4, y: m.t - 10 + (i ? 0 : 0), "text-anchor": i ? "end" : "start", dx: i ? -8 : 0 }, svg).textContent = t;
+  });
+  RULES.forEach(([id, label, color], i) => {
+    const s = F[id], cy = m.t + i * rowH + rowH / 2;
+    const g = el("g", {}, svg);
+    el("rect", { x: 0, y: cy - rowH / 2, width: W, height: rowH, fill: "transparent" }, g);
+    el("text", { x: m.l - 14, y: cy + 4, "text-anchor": "end", class: "lbl" }, g).textContent = label;
+    const sg = S.signed[id] ? null : null;
+    // middle 80%: from p10 of |err| not stored; use median..p90 band and mean dot
+    el("line", { x1: x(s.median), x2: x(s.p90), y1: cy, y2: cy, stroke: color, "stroke-width": 6, "stroke-linecap": "round", opacity: 0.35 }, g);
+    el("circle", { cx: x(s.mean), cy, r: 6.5, fill: color, stroke: "var(--surface)", "stroke-width": 2 }, g);
+    el("text", { x: Math.min(x(s.p90), W - m.r) + 10, y: cy + 4, class: "val" }, g).textContent = `${fmt(s.mean)} ft`;
+    el("title", {}, g).textContent = `${label}\nmean ${fmt(s.mean)} ft · median ${fmt(s.median)} · 90th percentile ${fmt(s.p90)}\n${fmt(s.within10, 0)}% within 10 ft · ${fmt(s.within25, 0)}% within 25 ft · ${fmt(s.missPct)}% never fired`;
+  });
+  el("text", { x: m.l, y: H - 4 }, svg).textContent = "distance from the fountain at the stop (ft) · dot = mean · bar = median to 90th percentile";
+})();
+$("#ruleChart").setAttribute("aria-label", "Mean arrival error per rule; see table below");
+$("#ruleChart").closest("figure").querySelector(".legend").lastElementChild.textContent = "dot = mean, bar = median to 90th percentile";
+
+$("#ruleTable").innerHTML = `<thead><tr><th>Rule</th><th class="n">Mean</th><th class="n">Median</th><th class="n">90th pct</th><th class="n">≤ 10 ft</th><th class="n">≤ 25 ft</th><th class="n">Early (+) / late (−)</th><th class="n">Never fired</th></tr></thead><tbody>` +
+  RULES.map(([id, label]) => { const s = F[id], g = S.signed[id]; const sh = g ? g.meanShort : null;
+    return `<tr class="${id === "proposed_gate" ? "hl" : ""}"><td>${label}</td><td class="n">${fmt(s.mean)}</td><td class="n">${fmt(s.median)}</td><td class="n">${fmt(s.p90)}</td><td class="n">${fmt(s.within10, 0)}%</td><td class="n">${fmt(s.within25, 0)}%</td><td class="n ${sh == null ? "" : sh > 3 ? "early" : sh < -3 ? "late" : ""}">${sh == null ? "–" : (sh >= 0 ? "+" : "−") + fmt(Math.abs(sh)) + " ft"}</td><td class="n">${fmt(s.missPct)}%</td></tr>`; }).join("") + "</tbody>";
+
+// Turn chart: signed distribution, 10 ft bins from -80 to +80
+(() => {
+  const svg = $("#turnChart");
+  const series = [["old_circle", "old circle", "var(--s-today)"], ["current", "today", "var(--s-sound)"], ["proposed_gate", "proposed", "var(--s-proposed)"]];
+  const W = 1040, H = 280, m = { l: 46, r: 20, t: 16, b: 40 };
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const n = 16, x = (i) => m.l + ((i + 0.5) / n) * (W - m.l - m.r);
+  const P = series.map(([id]) => { const h = R[id].hist, t = h.reduce((a, b) => a + b, 0); return h.map((v) => v / t); });
+  const ymax = Math.ceil(Math.max(...P.flat()) * 20) / 20;
+  const y = (v) => H - m.b - (v / ymax) * (H - m.t - m.b);
+  for (let g = 0; g <= ymax + 1e-9; g += 0.1) { el("line", { x1: m.l, x2: W - m.r, y1: y(g), y2: y(g), stroke: "var(--rule)" }, svg); el("text", { x: m.l - 8, y: y(g) + 4, "text-anchor": "end" }, svg).textContent = Math.round(g * 100) + "%"; }
+  const zx = m.l + (8 / n) * (W - m.l - m.r);
+  el("line", { x1: zx, x2: zx, y1: m.t, y2: H - m.b, stroke: "var(--ink)", "stroke-width": 1, "stroke-dasharray": "3 4" }, svg);
+  el("text", { x: zx + 6, y: m.t + 10, class: "lbl" }, svg).textContent = "corner";
+  el("text", { x: m.l + 4, y: m.t + 10, class: "early" }, svg).textContent = "← early";
+  el("text", { x: W - m.r - 4, y: m.t + 10, "text-anchor": "end", class: "late" }, svg).textContent = "late →";
+  for (let i = 0; i <= n; i += 2) { const v = -80 + i * 10; el("text", { x: m.l + (i / n) * (W - m.l - m.r), y: H - m.b + 18, "text-anchor": "middle" }, svg).textContent = i === 0 ? "≤ −80" : i === n ? "≥ +80" : `${v > 0 ? "+" : ""}${v}`; }
+  el("text", { x: (W + m.l) / 2, y: H - 4, "text-anchor": "middle" }, svg).textContent = "where the walker was when the cue played, relative to the turn beacon (ft)";
+  series.forEach(([id, name, c], si) => {
+    const pts = P[si].map((v, i) => `${x(i)},${y(v)}`).join(" ");
+    el("polyline", { points: pts, fill: "none", stroke: c, "stroke-width": 2, "stroke-linejoin": "round" }, svg);
+    P[si].forEach((v, i) => { const d = el("circle", { cx: x(i), cy: y(v), r: 4, fill: c, stroke: "var(--surface)", "stroke-width": 2 }, svg); el("title", {}, d).textContent = `${name}: ${(v * 100).toFixed(1)}% of turn cues in ${-80 + i * 10} to ${-70 + i * 10} ft`; });
+    const peak = P[si].indexOf(Math.max(...P[si]));
+    el("text", { x: x(peak) + (si === 0 ? -8 : 8), y: y(P[si][peak]) - 10, "text-anchor": si === 0 ? "end" : "start", class: "lbl" }, svg).textContent = name;
+  });
+})();
+const TURN = [["old_circle", "Old circle (before November / standard mode)"], ["current", "Today, precise mode (along-route, 10 ft, 2 fixes)"], ["current_wsma", "Today + weighted average"], ["lead15", "Along-route, 15 ft lead"], ["fixed25", "Fixed 25 ft outer radius"], ["two_stage", "Two-stage: 20 ft heads-up, 5 ft confirm"], ["two_stage_gap", "Two-stage, outer shrinks on tight gaps"], ["proposed_gate", "Proposed (today + average + spike gate)"]];
+$("#turnTable").innerHTML = `<thead><tr><th>Rule</th><th class="n">Mean timing</th><th class="n">Mean |error|</th><th class="n">90th pct |error|</th><th class="n">within 10 ft</th><th class="n">&gt; 25 ft early</th><th class="n">Turns missed</th></tr></thead><tbody>` +
+  TURN.map(([id, label]) => { const s = R[id]; return `<tr class="${id === "proposed_gate" ? "hl" : ""}"><td>${label}</td><td class="n ${s.turnMeanSigned < -3 ? "early" : s.turnMeanSigned > 3 ? "late" : ""}">${s.turnMeanSigned > 0 ? "+" : s.turnMeanSigned < 0 ? "−" : ""}${fmt(Math.abs(s.turnMeanSigned))} ft</td><td class="n">${fmt(s.turnMeanAbs)} ft</td><td class="n">${fmt(s.turnP90Abs)} ft</td><td class="n">${fmt(s.within10 * 100, 0)}%</td><td class="n">${fmt(s.early25Rate * 100)}%</td><td class="n">${fmt(s.turnMissRate * 100)}%</td></tr>`; }).join("") + "</tbody>";
+
+// Sensitivity table
+const SENS = [["soundscape", "Soundscape"], ["current", "Today"], ["fixed25", "Fixed 25"], ["along", "Along, no leg"], ["along_leg", "Along + leg"], ["two_stage", "5 ft confirm"], ["proposed_gate", "Proposed"]];
+$("#sensTable").innerHTML = `<thead><tr><th>GPS setting (CP / PP accuracy, error scale, persistence, lag)</th>${SENS.map(([, l]) => `<th class="n">${l}</th>`).join("")}</tr></thead><tbody>` +
+  S.sensitivity.map((s, i) => `<tr class="${i === 0 ? "hl" : ""}"><td class="mono">${s.params.accCP} / ${s.params.accPP} m, ×${s.params.errScale}, ${s.params.errTauS} s, ${s.params.lagS} s${i === 0 ? " (chosen)" : ""}</td>${SENS.map(([k]) => `<td class="n">${fmt(s.means[k])}</td>`).join("")}</tr>`).join("") + "</tbody>";
+
+// ---------------- Journey viewer ----------------
+let J = null, ji = 0, ri = 0;
+const NAMES = { good_route: "Good route", poor_route: "Poor route", good_fountain: "Good fountain", poor_fountain: "Poor fountain" };
+const pretty = (n) => n.replace(/^sheldon__/, "Sheldon ").replace(/^russ_robbie__/, "Russ & Robbie ").replace(/_/g, " ");
+function renderPick() {
+  $("#jvPick").innerHTML = J.map((j, i) => `<button type="button" data-i="${i}" aria-pressed="${i === ji}">${NAMES[j.tag + "_" + j.kind]} · ${pretty(j.name)}</button>`).join("");
+}
+function truthAt(j, t) { const i = Math.max(0, Math.min(j.truth.length - 1, Math.round(t) - 1)); return j.truth[i]; }
+function render() {
+  const j = J[ji], run = j.runs[ri];
+  document.querySelectorAll("#jvPick button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === ji)));
+  document.querySelectorAll("#jvRule button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === ri)));
+  const slider = $("#jvT"); const tMax = j.fixes.length; slider.max = tMax;
+  const arr = run.arrivedAt;
+  let sum = "";
+  const other = j.runs[1 - ri];
+  if (j.kind === "fountain") {
+    sum = `Field result at this fountain: Pharos ${fmt(j.fieldPharosFt)} ft, Soundscape ${fmt(j.fieldSoundscapeFt)} ft. In this simulated walk, today's rules stopped the walker <b>${fmt(j.stopErrFt[0])} ft</b> from the fountain and the proposed rules <b>${fmt(j.stopErrFt[1])} ft</b>.`;
+    if (j.tag === "good") sum += " Today's circle happened to work here: GPS was good (about 4 m), so the circle was only 18 ft. The proposed rule fired 4 s later, with the walker 7 ft past the fountain (11 ft after their reaction). Even in good GPS the along-route rules end slightly late; the 15 ft lead is tuned for typical conditions, not this one.";
+    else sum += " Today's 50 ft circle (accuracy about 11 m) fired while the walker was still 67 ft from the fountain along the path. Watch t = 22–28 s: a GPS spike (31 m) puts the walker 165 ft ahead. Under today's rules it confirms beacon 4, skips to beacon 8 and raises a false \u201coff route\u201d. The spike gate rejects two of those fixes, but a third still skips two beacons at t = 28 s, so the gate reduces the problem without removing it.";
+  } else {
+    const ev = run.events.filter((e) => e.kind === "beacon" && run.turns[e.beaconIdx] !== "straight");
+    const m = ev.length ? ev.reduce((a, e) => a + Math.abs(e.truthAheadFt), 0) / ev.length : null;
+    sum = `${ev.length} turn cues, mean ${fmt(m)} ft from the corner when "Turn … now" played. ${j.tag === "poor" ? "This route doubles back on itself: two pairs of beacons sit on the same spot where the path reverses, so the first turn cue fires about 40 ft early." : "Mostly long legs (80–170 ft) between clear corners."} Arrival at the end: ${arr ? `fired at t = ${arr} s, the walker truly ${fmt(Math.abs(run.events.find((e) => e.kind === "arrived").truthAheadFt))} ft ${run.events.find((e) => e.kind === "arrived").truthAheadFt >= 0 ? "short of" : "past"} the end` : "never fired"}.`;
+  }
+  $("#jvSum").innerHTML = sum;
+  // log
+  $("#jvLog").innerHTML = run.events.map((e, k) => {
+    const v = Object.entries(e.values).filter(([, x]) => x != null).map(([a, b]) => `${a.replace(/Ft$/, "").replace(/M$/, "")} ${typeof b === "number" ? b : b}${/Ft$/.test(a) ? " ft" : /M$/.test(a) ? " m" : ""}`).join(" · ");
+    const truth = e.kind === "offroute" || e.kind === "backonroute" ? `${fmt(e.truthDistFt)} ft from target` : `${e.truthAheadFt >= 0 ? fmt(e.truthAheadFt) + " ft before" : fmt(-e.truthAheadFt) + " ft past"} beacon ${e.beaconIdx}`;
+    return `<tr data-t="${e.t}" tabindex="0"><td class="n">${e.t}</td><td><span class="kind">${e.kind}</span><div class="say">“${e.say}”</div><span class="rule">${e.rule}</span></td><td class="mono" style="font-size:11.5px">${v}</td><td>${truth}</td></tr>`;
+  }).join("");
+  // map geometry
+  const svg = $("#map"); svg.innerHTML = "";
+  const pts = [...j.route, ...j.truth, ...run.beacons];
+  let x0 = Math.min(...pts.map((p) => p[0])), x1 = Math.max(...pts.map((p) => p[0])), y0 = Math.min(...pts.map((p) => p[1])), y1 = Math.max(...pts.map((p) => p[1]));
+  const span = Math.max(x1 - x0, y1 - y0) * 1.12 + 40, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  svg.setAttribute("viewBox", `${cx - span / 2} ${-cy - span / 2} ${span} ${span}`);
+  const k = span / 500; // px -> ft
+  const P = (p) => `${p[0]},${-p[1]}`;
+  el("polyline", { points: j.route.map(P).join(" "), fill: "none", stroke: "var(--rule)", "stroke-width": 9 * k, "stroke-linecap": "round", "stroke-linejoin": "round" }, svg);
+  if (j.kind === "fountain") el("line", { x1: j.route.at(-1)[0], y1: -j.route.at(-1)[1], x2: 0, y2: 0, stroke: "var(--rule)", "stroke-width": 3 * k, "stroke-dasharray": `${6 * k} ${5 * k}` }, svg);
+  const fixG = el("g", {}, svg);
+  j.fixes.forEach((f) => el("circle", { cx: f[1], cy: -f[2], r: (f[4] ? 3.4 : 2.2) * k, fill: f[4] ? "var(--bad)" : "var(--faint)", opacity: f[4] ? 0.9 : 0.55 }, fixG));
+  el("polyline", { points: j.truth.map(P).join(" "), fill: "none", stroke: "var(--ink)", "stroke-width": 1.4 * k, opacity: 0.8 }, svg);
+  run.beacons.forEach((b, i) => {
+    const g = el("g", {}, svg);
+    const last = i === run.beacons.length - 1;
+    el("circle", { cx: b[0], cy: -b[1], r: (last ? 7 : 4.5) * k, fill: last ? "var(--surface)" : "var(--accent)", stroke: "var(--accent)", "stroke-width": (last ? 3 : 1.5) * k }, g);
+    el("title", {}, g).textContent = `beacon ${i}${last ? " (destination)" : ""}${run.turns[i] && run.turns[i] !== "straight" ? " · " + run.turns[i] : ""}`;
+  });
+  if (j.kind === "fountain") { const s = 6 * k; el("path", { d: `M ${-s} 0 L ${s} 0 M 0 ${-s} L 0 ${s}`, stroke: "var(--ink)", "stroke-width": 2 * k }, svg); }
+  // arrival marker
+  if (arr) { const tp = truthAt(j, arr + 1); el("circle", { cx: tp[0], cy: -tp[1], r: 9 * k, fill: "none", stroke: ri ? "var(--s-proposed)" : "var(--s-today)", "stroke-width": 3 * k }, svg); }
+  // scale bar
+  const sb = 50, sx = cx - span / 2 + 14 * k, sy = -(cy - span / 2) - 16 * k;
+  el("line", { x1: sx, x2: sx + sb, y1: sy, y2: sy, stroke: "var(--muted)", "stroke-width": 2 * k }, svg);
+  const st = el("text", { x: sx, y: sy - 6 * k, style: `font-size:${12 * k}px` }, svg); st.textContent = "50 ft";
+  const dyn = el("g", {}, svg);
+  svg._dyn = dyn; svg._k = k;
+  if (+slider.value > tMax) slider.value = tMax;
+  update();
+}
+function update() {
+  const j = J[ji], run = j.runs[ri], t = +$("#jvT").value, svg = $("#map"), k = svg._k, dyn = svg._dyn;
+  dyn.innerHTML = "";
+  const tr = run.trace.filter((s) => s[0] <= t).at(-1);
+  const fx = j.fixes[t - 1], tp = truthAt(j, t);
+  if (tr && !(run.arrivedAt && t > run.arrivedAt)) {
+    const b = run.beacons[tr[3]];
+    if (b && tr[1]) el("circle", { cx: b[0], cy: -b[1], r: tr[1], fill: "none", stroke: "var(--accent)", "stroke-width": 1.5 * k, "stroke-dasharray": `${5 * k} ${4 * k}` }, dyn);
+  }
+  if (fx) { el("line", { x1: tp[0], y1: -tp[1], x2: fx[1], y2: -fx[2], stroke: "var(--faint)", "stroke-width": 1 * k }, dyn); el("circle", { cx: fx[1], cy: -fx[2], r: 4.5 * k, fill: fx[4] ? "var(--bad)" : "var(--muted)", stroke: "var(--surface)", "stroke-width": 1.5 * k }, dyn); }
+  el("circle", { cx: tp[0], cy: -tp[1], r: 5.5 * k, fill: "var(--ink)", stroke: "var(--surface)", "stroke-width": 2 * k }, dyn);
+  const arrived = run.arrivedAt && t >= run.arrivedAt;
+  $("#jvTl").textContent = `t = ${t} s${arrived ? " · arrived" : ""}`;
+  $("#jvRead").innerHTML = [
+    ["GPS accuracy", fx ? `${fx[3]} m${fx[4] ? " ⚠" : ""}` : "–"],
+    ["Radius in force", tr && tr[1] ? `${fmt(tr[1], 0)} ft` : "–"],
+    ["App: ahead of target", tr && tr[2] != null && !arrived ? `${fmt(tr[2], 0)} ft` : tr && tr[4] ? "rejected" : "–"],
+    ["Target beacon", tr ? (tr[3] === run.beacons.length - 1 ? "destination" : `#${tr[3]}`) : "–"],
+  ].map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("");
+  document.querySelectorAll("#jvLog tr").forEach((r) => { const rt = +r.dataset.t; r.classList.toggle("future", rt > t); r.classList.toggle("now", rt <= t && rt > t - 3); });
+}
+$("#jvPick").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; ji = +b.dataset.i; $("#jvT").value = J[ji].runs[ri].arrivedAt ?? 1; render(); });
+$("#jvRule").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; ri = +b.dataset.r; render(); });
+$("#jvT").addEventListener("input", update);
+const jump = (e) => { const r = e.target.closest("tr[data-t]"); if (!r) return; $("#jvT").value = r.dataset.t; update(); };
+$("#jvLog").addEventListener("click", jump);
+$("#jvLog").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); jump(e); } });
+fetch("journeys.json").then((r) => r.json()).then((d) => {
+  const order = ["good_route", "poor_route", "good_fountain", "poor_fountain"];
+  J = d.sort((a, b) => order.indexOf(a.tag + "_" + a.kind) - order.indexOf(b.tag + "_" + b.kind));
+  ji = 3; renderPick(); $("#jvT").value = J[ji].runs[0].arrivedAt ?? 1; render();
+}).catch(() => { $("#jvSum").textContent = "The journey data could not be loaded. Reload the page to try again."; });
+})();
+</script>
