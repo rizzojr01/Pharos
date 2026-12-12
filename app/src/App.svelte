@@ -2,7 +2,7 @@
   import Plan from "./Plan.svelte";
   import Navigate from "./Navigate.svelte";
   import { liveAnnouncement } from "./lib/a11y";
-  import { clearCurrentTrip, loadCurrentTrip, type Trip } from "./lib/storage";
+  import { clearCurrentTrip, loadCurrentTrip, saveCurrentTrip, type Trip } from "./lib/storage";
 
   type Screen = "plan" | "navigate";
 
@@ -21,6 +21,21 @@
   void loadCurrentTrip().then((t) => {
     if (t && !trip && !awareChosen) trip = t;
   });
+
+  // Simulator driver (VITE_SIMTEST=1 builds only; see lib/simTest.ts):
+  // `load-trip` does what a successful plan does -- store the trip and open
+  // Navigate, which then auto-starts.
+  if (__SIMTEST__) {
+    void import("./lib/simTest").then((m) => m.registerSimHooks({
+      loadTrip: async (t) => {
+        awareChosen = false;
+        await saveCurrentTrip(t);
+        trip = t;
+        screen = "navigate";
+      },
+      appState: () => ({ screen, hasTrip: trip != null }),
+    }));
+  }
 </script>
 
 <main>

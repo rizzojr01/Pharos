@@ -1,0 +1,19 @@
+{"t":1797110859671,"id":"c1","action":"load-trip","ok":true,"msg":"loaded trip_reference_trip.json"}
+{"t":1797110860108,"id":"c2","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111212102,"id":"c3","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111217561,"id":"c4","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111223014,"id":"c5","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111228464,"id":"c6","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111233912,"id":"c7","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111239387,"id":"c8","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111244861,"id":"c9","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111250300,"id":"c10","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111255763,"id":"c11","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111261238,"id":"c12","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111266714,"id":"c13","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111272190,"id":"c14","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111277634,"id":"c15","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111283082,"id":"c16","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111288521,"id":"c17","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111293938,"id":"c18","action":"dump-state","ok":true,"msg":"state written"}
+{"t":1797111294377,"id":"c19","action":"stop","ok":true,"msg":"stopped"}

@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** Phase 0 done; CP0 in progress (2026-12-12).
+**Status:** Phase 0 done, CP0 passed (2026-12-12). Next: Phase 1.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -75,7 +75,9 @@ checkpoint can be re-run exactly.
 **How a Simulator test walk works (`tools/regression/sim_walk.sh`, task T0.4):**
 1. Build, install and launch the app on the Simulator; grant location
    (`simctl privacy grant location-always`) and motion permissions.
-2. Drive the app with debug-only deep links (`pharos://simtest/...`, task T0.3):
+2. Drive the app with the debug-only Simulator driver (task T0.3): the script
+   writes a command file into the app's folder and pings the app with a Darwin
+   notification. The driver can:
    load the reference trip, toggle test mode, start/stop navigation, mark a
    corner, pick a GPS method, inject a batch of fixes.
 3. Play GPS with `simctl location start --speed=1.4 --interval=1 <waypoints>`,
@@ -104,7 +106,7 @@ at every checkpoint: same trip, same track, exact cue comparison.
 | Real GPS error, cold starts, real 1 Hz cadence | GPS is simulated waypoints with our seeded noise |
 | Battery drain and heat | Replaced by CPU and memory measurements |
 | Screen lock | Replaced by sending the app to the background |
-| iOS delivering several fixes at once | Simulated with the `inject-batch` deep link |
+| iOS delivering several fixes at once | Simulated with the `inject-batch` driver command |
 | AirDrop / Google Drive share targets | Share sheet checked to open; files read from the app container |
 
 Field data collection in Prospect Park (Phase 5) is not a checkpoint. It needs
@@ -191,17 +193,23 @@ iPhone: Files → On My iPhone → Pharos → PharosTestLogs/
 - Check: the build runs on the Simulator (see `.claude/docs/ios-build.md`); the Files
   app shows an "On My iPhone → Pharos" folder.
 
-### T0.3 Simulator driver: debug-only deep links (M)
+### T0.3 Simulator driver (M) — DONE
 Lets scripts drive the app in the Simulator without anyone clicking.
+- **Transport:** the script writes `Documents/simtest/command.json`
+  (`{id, action, params}`) and posts the Darwin notification
+  `org.pharos.simtest.command` (`simctl spawn <device> notifyutil -p ...`).
+  The first design used `pharos://simtest/...` links via `simctl openurl`, but
+  iOS asks "Open in Pharos?" for those, which a script can't answer.
 - **Two locks, both required:**
-  - Swift: the handler is compiled only in `#if DEBUG`.
-  - JS: the listener exists only in a web build made with `VITE_SIMTEST=1`
-    (a Vite `define`, so normal builds tree-shake it out).
-  - A release build and a normal debug build both ignore `pharos://simtest/...`.
-- Swift (`AppDelegate.handleOpen`, which `SceneDelegate` already calls for cold and
-  warm links): for `pharos://simtest/<action>?<params>`, dispatch a DOM event
-  `pharos-simtest` with `{action, params}` into the Capacitor web view.
-  Everything else goes to the existing handling, unchanged.
+  - Swift: the observer (`SimTestBridge` in `AppDelegate.swift`) is compiled only
+    in `#if DEBUG`.
+  - JS: the listener is loaded only behind the build-time constant `__SIMTEST__`
+    (vite.config.ts `define`, true only with `VITE_SIMTEST=1`), so normal builds
+    contain none of it (checked: 0 bundle files mention `pharos-simtest`).
+  - A release build and a normal debug build both ignore the command.
+- Swift: on the notification, read `command.json` and dispatch a DOM event
+  `pharos-simtest` with `{id, action, params}` into the Capacitor web view.
+  `handleOpen` (links) is unchanged.
 - JS (`app/src/lib/simTest.ts`, new): a listener that maps actions to app
   functions:
   | Action | Does |
@@ -225,18 +233,20 @@ Lets scripts drive the app in the Simulator without anyone clicking.
   JS bundle contains no `pharos-simtest` string.
 
 ### T0.4 Simulator walk script `tools/regression/sim_walk.sh` (M)
-- Options: `--track <json>`, `--trip <json>`, `--test-mode on|off`,
-  `--strategy <id>`, `--background-at <s>`, `--foreground-at <s>`,
-  `--terminate-at <s>`, `--inject-batch-at <s>`, `--marks <s,s,...>`,
-  `--out <name>`, `--build`.
+- DONE (CP0). Options: `--out <name>`, `--build`, `--trip <json>`,
+  `--track <waypoints>`, and repeatable `--at <s>:<action>`, where the action is
+  `background`, `foreground`, `terminate`, `launch` or `cmd:<driver action>`
+  (e.g. `--at 90:cmd:mark-corner`, `--at 60:cmd:test-mode?on=0`).
 - Steps:
   1. Optionally build with `VITE_SIMTEST=1`, then install and launch.
   2. `simctl privacy grant location-always` and `motion`.
-  3. Copy the trip into the app container's `Documents/simtest/`, then
-     `openurl` load-trip, test-mode and start.
+  3. Copy the trip into the app container's `Documents/simtest/`, then send the
+     `load-trip` command. Navigate auto-starts; `start` is the fallback.
   4. `simctl location start --speed=1.4 --interval=1` with the track's waypoints.
-  5. Fire timed actions (background, terminate, marks, inject-batch).
-  6. Wait for the end of the track plus 15 s, then `stop` and `dump-state`.
+  5. Fire the timed actions. Each command waits for the app's acknowledgement.
+  6. Wait until the app reports arrival. Simulator playback is slower than
+     path ÷ speed, so the estimate only says when to start checking; the
+     timeout is 2 × estimate + 60 s. Then `dump-state` and `stop`.
   7. Copy `Documents/` to `tools/regression/runs/<name>/`.
 - Samples `%CPU` and memory (RSS) of the app process and its WebContent process
   every second into `runs/<name>/cpu.csv`.
@@ -257,7 +267,8 @@ Lets scripts drive the app in the Simulator without anyone clicking.
   `tools/regression/baseline_sim_cp0/`.
 - **Cost baseline:** CPU and memory from the same walk (`cpu.csv`). CP1 and CP5
   compare against it.
-- **Driver lock check:** a normal build ignores `pharos://simtest/start`.
+- **Driver lock check:** a Debug app with a normal web bundle ignores a driver
+  command.
 
 **Pass:**
 - In the Simulator the app loads the frozen trip (no re-planning), starts,

@@ -2,7 +2,7 @@
 
 One entry per checkpoint in `plan.md`: date, what was tested, results, open issues.
 
-## CP0: baseline (2026-12-12) — IN PROGRESS (Simulator walk pending T0.3/T0.4)
+## CP0: baseline (2026-12-12) — PASSED
 
 **Phase 0 work:** branch `shubham/test-mode`; `@capacitor/filesystem` 7.1.9;
 `Info.plist` `UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace`;
@@ -24,9 +24,30 @@ if a build fails with duplicate symbols, check for `* [0-9].*` files first.
 | Simulator launch | App opens on the Plan screen |
 | Reference walk (`tools/regression`) | Recorded `baseline_cp0.json`: 37 cues, arrives at fix 220 |
 | Reference walk determinism | Two runs from fresh reloads: IDENTICAL |
-| Simulator reference walk ×2 (`sim_walk.sh`) | PENDING (needs T0.3 driver + T0.4 script) |
-| CPU/memory baseline (Simulator) | PENDING (same walk) |
-| Driver lock check (normal build ignores `pharos://simtest`) | PENDING |
+| T0.3 driver unit tests (`simTest.test.ts`) | 9/9 passed; full suite 286/286, 0 type errors |
+| Driver absent from a normal web build | 0 bundle files mention `pharos-simtest` (present only with `VITE_SIMTEST=1`) |
+| Simulator reference walk ×2 (`sim_walk.sh`) | Both arrived (t = 428 s), 35 cues each: MATCH (same texts and order, timing within 2 s). Saved as `baseline_sim_cp0/` |
+| Simulator vs browser cue texts | Same turns, same order, same beacons (3, 5, 6, 7, 9, 10, 11, 13, 14, 18, 21) and arrival. Differences explained below |
+| CPU/memory baseline (Simulator, app + WebContent) | mean CPU 3.8% / 4.1%, p95 7.0% / 7.2%; memory app ~365–400 MB at start settling to ~180–200 MB, WebContent ~120–180 MB |
+| Driver lock check | Debug app + normal web bundle: a driver command produced no ready/actions/state files |
+| Browser regression after T0.3 (App/Navigate/main changed) | IDENTICAL to `baseline_cp0.json` |
+
+**Simulator vs browser differences (expected, not regressions):** the two runs
+receive different GPS streams. The browser feeds one fix per second exactly from
+`reference_track.json`, including 5 s standing at the start. The Simulator
+interpolates between the waypoints at its own pace (428 s instead of ~240 s) with
+no standing phase. So the "in about N feet" approach distances differ by 10–30 ft,
+the browser's start-of-walk off-route cue doesn't occur, and at the sharp left the
+browser skips beacons 15–17 ("Passed beacon 14…") while the Simulator confirms
+beacon 18 with "Turn sharply left now". The regression gates are therefore
+browser-vs-browser (exact) and Simulator-vs-Simulator (`compare_sim.mjs`).
+
+**Driver design change during T0.3:** `pharos://simtest` links via `simctl
+openurl` make iOS ask "Open in Pharos?", which a script can't answer. The driver
+now uses a command file + Darwin notification (`notifyutil`); `plan.md` updated.
+
+**Not verified on hardware (Simulator limits):** compass, step counter, motion
+sensors, battery, real GPS behaviour.
 
 Testing strategy changed 2026-12-12: all checkpoints are tested in the Xcode
 Simulator only (no physical iPhone). Device run and battery baseline were dropped

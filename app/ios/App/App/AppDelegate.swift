@@ -1,5 +1,6 @@
 import UIKit
 import Capacitor
+import WebKit
 #if canImport(MWDATCore)
 import MWDATCore
 #endif
@@ -14,6 +15,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // Meta Wearables toolkit must be configured once before any other
         // SDK call (idempotent wrapper around `try Wearables.configure()`).
         GlassesFrameSource.ensureConfigured()
+        #endif
+        #if DEBUG
+        // Simulator driver (see app/src/lib/simTest.ts): debug builds only.
+        SimTestBridge.startListening()
         #endif
         return true
     }
@@ -80,3 +85,72 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
 }
+
+#if DEBUG
+/// Simulator driver, native half (debug builds only).
+///
+/// tools/regression/sim_walk.sh writes `Documents/simtest/command.json`
+/// (`{id, action, params}`) into the app's container and then posts the
+/// Darwin notification `org.pharos.simtest.command` with
+/// `xcrun simctl spawn <device> notifyutil -p ...`. That path shows no
+/// system dialog (a `pharos://` link opened by simctl asks "Open in
+/// Pharos?", which a script cannot answer). The command is forwarded to the
+/// web app as a `pharos-simtest` DOM event; the web side only listens in a
+/// VITE_SIMTEST=1 build, so a normal debug build receives it and ignores it.
+enum SimTestBridge {
+    static let notificationName = "org.pharos.simtest.command"
+
+    static func startListening() {
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            nil,
+            { _, _, _, _, _ in SimTestBridge.commandPosted() },
+            notificationName as CFString,
+            nil,
+            .deliverImmediately
+        )
+    }
+
+    static func commandPosted() {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+              let data = try? Data(contentsOf: docs.appendingPathComponent("simtest/command.json")),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let action = obj["action"] as? String else { return }
+        let params = obj["params"] as? [String: String] ?? [:]
+        let id = obj["id"] as? String ?? ""
+        dispatch(action: action, params: params, id: id)
+    }
+
+    static func dispatch(action: String, params: [String: String], id: String, attempt: Int = 0) {
+        DispatchQueue.main.async {
+            guard let webView = bridgeWebView() else {
+                // Cold launch: the bridge may not exist yet. Retry for ~10 s.
+                if attempt < 40 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        dispatch(action: action, params: params, id: id, attempt: attempt + 1)
+                    }
+                }
+                return
+            }
+            let payload: [String: Any] = ["action": action, "params": params, "id": id]
+            guard let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            let js = "window.dispatchEvent(new CustomEvent('pharos-simtest', { detail: \(json) }));"
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    private static func bridgeWebView() -> WKWebView? {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                if let vc = window.rootViewController as? CAPBridgeViewController,
+                   let webView = vc.bridge?.webView {
+                    return webView
+                }
+            }
+        }
+        return nil
+    }
+}
+#endif

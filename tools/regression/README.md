@@ -37,5 +37,28 @@ fixed GPS track, and records every spoken cue and the fix it happened on.
    must print `IDENTICAL`.
 
 Covers the shared navigation logic (Navigate.svelte, arrival, turn cues,
-off-route, missed beacons). It does not cover the native iOS layer; device
-checks in `plan.md` do.
+off-route, missed beacons). It does not cover the native iOS layer; the
+Simulator walk below does.
+
+# Simulator walk (`sim_walk.sh`)
+
+Same idea in the Xcode iOS Simulator, fully scripted (no clicking). It needs a
+Debug app whose web bundle was built with `VITE_SIMTEST=1` (`--build` does both).
+
+```bash
+tools/regression/sim_walk.sh --build --out cpN_sim           # flag-off reference walk
+node tools/regression/compare_sim.mjs tools/regression/baseline_sim_cp0 tools/regression/runs/cpN_sim
+```
+Must print `MATCH` (same cue texts and order, each within 2 s of the baseline).
+
+| File | What |
+|---|---|
+| `sim_walk.sh` | launch fresh, `load-trip`, play `*.waypoints` with `simctl location start`, timed `--at <s>:<action>`, wait for arrival, copy results + `cpu.csv` to `runs/<name>/` |
+| `compare_sim.mjs` | compare two Simulator runs (or `--texts-only` against a browser result) |
+| `reference_track*.waypoints` | `lat,lon` lines for simctl (`make_track.mjs --waypoints`) |
+| `reference_track_detour.json` / `_doubleback.json` | CP2/CP4 variants (`make_track.mjs --detour` / `--doubleback`) |
+| `baseline_sim_cp0/` | Simulator reference result recorded at CP0 (35 cues, arrived) plus CPU/memory baseline |
+
+The driver (`app/src/lib/simTest.ts` + `SimTestBridge` in `AppDelegate.swift`)
+receives commands as `Documents/simtest/command.json` + the Darwin notification
+`org.pharos.simtest.command`; both halves are absent from normal builds.

@@ -2560,6 +2560,28 @@
 
   onDestroy(() => { void stop(); });
 
+  // Simulator driver (VITE_SIMTEST=1 builds only; see lib/simTest.ts): the
+  // same start/stop the buttons call, plus a state snapshot for dump-state.
+  if (__SIMTEST__) {
+    let unregisterSim: (() => void) | null = null;
+    let simDestroyed = false;
+    void import("./lib/simTest").then((m) => {
+      if (simDestroyed) return;
+      unregisterSim = m.registerSimHooks({
+        start: () => start(),
+        stop: () => stop(),
+        navState: () => ({
+          running, arrived, beaconIdx, totalBeacons, error,
+          autoStarted, distanceFt,
+        }),
+      });
+    });
+    onDestroy(() => {
+      simDestroyed = true;
+      unregisterSim?.();
+    });
+  }
+
   /**
    * Two-bubble confirmation for a non-final beacon. Returns true when the
    * beacon counts as reached. Side effects: the approach cue and the
