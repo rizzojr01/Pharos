@@ -6,6 +6,7 @@ export default defineConfig({
   // Same constant as vite.config.ts; the driver is never active in tests.
   define: {
     __SIMTEST__: "false",
+    __GIT_SHA__: JSON.stringify("test"),
   },
   test: {
     environment: "node",

@@ -169,3 +169,20 @@ describe("Phase 1 driver actions (CP1)", () => {
     expect(s.nativeLog).toEqual({ open: true, received: 3, fixes: 3 });
   });
 });
+
+describe("session-start / session-end", () => {
+  it("needs a loaded trip, then runs the hooks", async () => {
+    const io = memIo({ "simtest/t.json": JSON.stringify(TRIP) });
+    const start = vi.fn(async () => "2026-12-14_1030_walk");
+    const end = vi.fn(async () => ({ sid: "2026-12-14_1030_walk", reason: "stop" }));
+    const h: SimHooks = { loadTrip: async () => {}, sessionStart: start, sessionEnd: end };
+    await dispatchSimAction("load-trip", { file: "t.json" }, h, io);
+    expect(await dispatchSimAction("session-start", {}, h, io)).toEqual({ ok: true, msg: "session 2026-12-14_1030_walk" });
+    expect(start).toHaveBeenCalledWith(TRIP);
+    expect((await dispatchSimAction("session-end", { reason: "arrived" }, h, io)).ok).toBe(true);
+    expect(end).toHaveBeenCalledWith("arrived");
+    expect(JSON.parse(io.files["simtest/session.json"]).reason).toBe("stop");
+    const none: SimHooks = { sessionEnd: async () => null };
+    expect((await dispatchSimAction("session-end", {}, none, io)).ok).toBe(false);
+  });
+});

@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP1 passed (2026-12-13): T1.1–T1.4 done. Next: T1.5–T1.10 and CP2.
+**Status:** CP1 passed (2026-12-13): T1.1–T1.5 done. Next: T1.6–T1.10 and CP2.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -390,7 +390,7 @@ log is started and stopped with the driver actions `native-log-start` /
   percentage points above the CP0 baseline. Memory doesn't grow steadily over the
   20-minute walk (≤ 20 MB growth).
 
-### T1.5 Session recorder `lib/testLog.ts` (M)
+### T1.5 Session recorder `lib/testLog.ts` (M) — DONE
 - A class `TestSession` with `start(trip, settings)`, `fix(rec)`, `event(type, data)`,
   `truth(rec)`, `step(rec)`, `hdg(rec)`, `end(reason)`.
 - `start`:
@@ -411,6 +411,14 @@ log is started and stopped with the driver actions `native-log-start` /
   `summarize(records)`, `slugify`, `sessionId(date, routeName)`.
 - Test: `app/test/testLog.test.ts` covers record shapes, the batching flush
   threshold, summary math (gaps, intervals) and sid format. Filesystem is mocked.
+- As built: filesystem and native logger are injected (`TestLogFs`,
+  `TestLogNative`); a second session in the same minute gets a `-2` suffix;
+  `end()` is idempotent; write failures are counted (`writeErrors`), never
+  thrown. With no native logger, the session writes `gps.jsonl` itself (the
+  T1.4 web fallback) with its own `seq`. Git sha: Vite define `__GIT_SHA__`
+  ("+dirty" for uncommitted builds). Extra methods: `shadowConfirm()`,
+  `flush()`. Driver actions `session-start` / `session-end?reason=` run a real
+  session on the last loaded trip (integration check before T1.6).
 
 ### T1.6 Hook the session into Navigate (M)
 - `start()` (~L2260): if test mode is on, `testSession = new TestSession(); await testSession.start(trip, settings)`.

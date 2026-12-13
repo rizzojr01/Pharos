@@ -36,6 +36,11 @@
  * native-log.json. `inject-batch?n=` is handled natively (SimTestBridge
  * calls the plugin); here it is only acknowledged. `dump-state` adds the
  * native logger's live counters (`nativeLog`).
+ *
+ * `session-start` / `session-end?reason=` run a real TestSession
+ * (lib/testLog.ts, T1.5) on the last trip loaded with `load-trip`, with the
+ * real filesystem and native logger; `session-end` writes the result to
+ * session.json. (From T1.6 on, Navigate starts sessions itself.)
  */
 
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
@@ -73,7 +78,13 @@ export interface SimHooks {
   nativeLogStart?: (dir: string, motion: boolean) => Promise<unknown>;
   nativeLogStop?: () => Promise<unknown>;
   nativeLogStatus?: () => Promise<unknown>;
+  /** Test session recorder (installSimTest wires lib/testLog). */
+  sessionStart?: (trip: Trip) => Promise<string>;
+  sessionEnd?: (reason: string) => Promise<unknown>;
 }
+
+/** Last trip loaded through `load-trip` (for `session-start`). */
+let lastTrip: Trip | null = null;
 
 /** File access, injectable so the dispatcher is unit-testable. */
 export interface SimIo {
@@ -127,6 +138,7 @@ export async function dispatchSimAction(
         if (!trip?.route?.coords?.length || !trip?.tune?.result?.beacons?.length) {
           return { ok: false, msg: `${file} is not a trip` };
         }
+        lastTrip = trip;
         await h.loadTrip(trip);
         return { ok: true, msg: `loaded ${file}` };
       }
@@ -157,6 +169,19 @@ export async function dispatchSimAction(
         if (!r) return { ok: false, msg: "native log stop failed" };
         await io.write(`${SIMTEST_DIR}/native-log.json`, JSON.stringify({ t: Date.now(), ...r }));
         return { ok: true, msg: "native log stopped" };
+      }
+      case "session-start": {
+        if (!lastTrip) return { ok: false, msg: "session-start needs a load-trip first" };
+        if (!h.sessionStart) return { ok: false, msg: "no sessionStart hook" };
+        const sid = await h.sessionStart(lastTrip);
+        return { ok: true, msg: `session ${sid}` };
+      }
+      case "session-end": {
+        if (!h.sessionEnd) return { ok: false, msg: "no sessionEnd hook" };
+        const r = await h.sessionEnd(params.reason || "stop");
+        if (!r) return { ok: false, msg: "no session running" };
+        await io.write(`${SIMTEST_DIR}/session.json`, JSON.stringify(r));
+        return { ok: true, msg: "session ended" };
       }
       case "inject-batch":
         // The work happens natively (SimTestBridge -> BackgroundLocation).
@@ -216,6 +241,7 @@ function makeWriter(io: SimIo): (path: string, line: string) => void {
 }
 
 let installed = false;
+let driverSession: import("./testLog").TestSession | null = null;
 
 /** Install the listener and the cue recorder. Call only when __SIMTEST__. */
 export function installSimTest(io: SimIo = fsIo): void {
@@ -228,6 +254,17 @@ export function installSimTest(io: SimIo = fsIo): void {
     nativeLogStart: (dir, motion) => safeStartTestLog(dir, motion),
     nativeLogStop: safeStopTestLog,
     nativeLogStatus: safeTestLogStatus,
+    sessionStart: async (trip) => {
+      const { TestSession } = await import("./testLog");
+      await driverSession?.end("replaced");
+      driverSession = new TestSession();
+      return driverSession.start(trip);
+    },
+    sessionEnd: async (reason) => {
+      const s = driverSession;
+      driverSession = null;
+      return s ? s.end(reason) : null;
+    },
   });
 
   liveAnnouncement.subscribe((text) => {
