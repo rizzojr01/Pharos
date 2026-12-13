@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP3 passed (2026-12-13): Phase 1 done; Phase 2 T2.1, T2.2 done. Next: T2.4, CP4.
+**Status:** CP3 passed (2026-12-13): Phase 1 done; Phase 2 T2.1, T2.2, T2.4 done. Next: CP4.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -781,12 +781,20 @@ T2.1 → CP3 → T2.2 → T2.4 → CP4 → T2.3 → CP5.
   turn_now vs 9); detour with avg-n: first off_route at the same raw fix and offset
   (41.8 ft) as snap-blend.
 
-### T2.4 Dropdown UI (S)
+### T2.4 Dropdown UI (S) — DONE
 - Test fieldset: a native `<select>` (VoiceOver-friendly) labeled "GPS solution"
   with each strategy's label; a "Shadow all methods" checkbox; and an N select
   (3/5/8) shown when `avg-n` is selected.
 - Changeable while running; speaks "GPS solution: Kalman filter."
 - Saved to the `pharos.test.*` keys.
+
+**As built (2026-12-13):** in the Test card under Motion: "GPS solution" `<select>`
+(`STRATEGY_LABELS`), "Average over" (3/5/8 fixes, only for avg-n; changing it restarts
+avg-n), "Shadow all methods" checkbox. Each speaks its change ("GPS solution: Kalman
+filter.") and saves; the card shows the saved values before a walk. Checked with an
+ad-hoc Playwright script mid-walk: 14/14 (options, hidden/shown window select, speech,
+saved keys, 2 strategy_change events with both positions, fix records follow the
+selection, shadow off runs only the selected one, N=8 applied). Flag-off IDENTICAL.
 
 ### CHECKPOINT CP4: navigation still safe with every method driving it
 This is the first time a new method steers the audio and the turn cues.

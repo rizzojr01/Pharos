@@ -44,6 +44,7 @@
     waitForSpeechEnd,
   } from "./lib/a11y";
   import {
+    AVG_N_CHOICES,
     CARRY_POSITIONS,
     getCarry,
     getMotion,
@@ -64,6 +65,7 @@
     SNAP_MAX_OFFROUTE_FT,
     snapBlendPos,
     STRATEGIES,
+    STRATEGY_LABELS,
     STRATEGY_ORDER,
     type GpsStrategy,
     type StrategyCtx,
@@ -2738,9 +2740,10 @@
   }
 
   // ---- GPS strategies (T2.2): run while a test session records.
-  let testStrategyId = $state<StrategyId>("snap-blend");
-  let testShadow = $state(true);
-  let testAvgN = $state(3);
+  // Saved choices (the Test card shows them before a walk starts too).
+  let testStrategyId = $state<StrategyId>(getTestSettings().strategy);
+  let testShadow = $state(getTestSettings().shadow);
+  let testAvgN = $state<number>(getTestSettings().avgN);
   let testStrategies = new Map<StrategyId, GpsStrategy>();
   /** Each strategy's output at the last fix (for strategy_change). */
   let testLastOut: Partial<Record<StrategyId, LonLat>> = {};
@@ -2797,6 +2800,7 @@
     if (id === from) return;
     setStrategy(id);
     testStrategyId = id;
+    announce(`GPS solution: ${STRATEGY_LABELS[id]}.`, { dedupeMs: 500 });
     if (!testSession) return;
     const warm = testShadow && testLastOut[id] != null;
     if (!warm) strategyFor(id).reset();
@@ -2814,6 +2818,7 @@
   function changeShadow(on: boolean): void {
     setShadow(on);
     testShadow = on;
+    announce(on ? "Shadow all methods on." : "Shadow all methods off.", { dedupeMs: 500 });
   }
 
   /** avg-n window (3 / 5 / 8): the running avg-n restarts with it. */
@@ -2822,6 +2827,7 @@
     testAvgN = n;
     testStrategies.delete("avg-n");
     delete testLastOut["avg-n"];
+    announce(`Rolling average of ${n} fixes.`, { dedupeMs: 500 });
   }
 
   // ---- Share (T1.10): the last session, once it has ended.
@@ -4075,6 +4081,31 @@
                      onchange={(e) => changeTestMotion(e.currentTarget.checked)} />
               Motion sensors <span class="test-hint">(~20 MB/h, from the next walk)</span>
             </label>
+            <label class="test-select">
+              GPS solution
+              <select value={testStrategyId}
+                      onchange={(e) => changeStrategy(e.currentTarget.value as StrategyId)}>
+                {#each STRATEGY_ORDER as id (id)}
+                  <option value={id}>{STRATEGY_LABELS[id]}</option>
+                {/each}
+              </select>
+            </label>
+            {#if testStrategyId === "avg-n"}
+              <label class="test-select">
+                Average over
+                <select value={String(testAvgN)}
+                        onchange={(e) => changeAvgN(Number(e.currentTarget.value) as AvgN)}>
+                  {#each AVG_N_CHOICES as n (n)}
+                    <option value={String(n)}>{n} fixes</option>
+                  {/each}
+                </select>
+              </label>
+            {/if}
+            <label class="test-check">
+              <input type="checkbox" checked={testShadow}
+                     onchange={(e) => changeShadow(e.currentTarget.checked)} />
+              Shadow all methods <span class="test-hint">(log every method on every fix)</span>
+            </label>
           {/if}
         </fieldset>
       {/if}
@@ -4253,6 +4284,8 @@
   .test-sub-label { width: 100%; font-size: 0.8rem; color: var(--text-muted); }
   .test-check { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: 2.75rem; }
   .test-hint { font-size: 0.8rem; color: var(--text-muted); }
+  .test-select { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: 2.75rem; }
+  .test-select select { flex: 1; min-height: 2.75rem; font-size: 1rem; }
 
   /* Beacon-rate slider: a listenability control, distinct from the
      button-group toggles above. */
