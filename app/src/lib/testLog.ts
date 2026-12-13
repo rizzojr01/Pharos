@@ -12,6 +12,10 @@
  *   analysis.jsonl  one JSON record per line, field `k` = kind:
  *                   meta (first line), fix, event, truth, step, hdg,
  *                   shadow_confirm, end (last line)
+ *                   (`truth` = a "Mark corner" tap, T1.8: where the walker
+ *                   says they really are; buildTruthRecord measures the
+ *                   fix against the nearest beacon. An undo is a second
+ *                   truth record with `undone:true`; nothing is deleted.)
  *   summary.json    end-of-walk stats, JS counters merged with the native
  *                   logger's (fix count, longest gap, bytes, ...)
  *   gps.jsonl       ONLY when the native logger is absent (web / dev
@@ -41,6 +45,7 @@ import {
   type TestLogInfo,
   type TestLogStatus,
 } from "./backgroundLocation";
+import { haversineFt, type LonLat } from "./beacon";
 import type { PositionFix } from "./sensors";
 import type { Trip } from "./storage";
 import { getTestSettings, type TestSettings } from "./testMode";
@@ -57,6 +62,8 @@ export const GAP_CHECK_MS = 1000;
 export const LOW_DISK_BYTES = 500 * 1024 * 1024;
 /** Longest route slug in a session id. */
 export const SLUG_MAX = 40;
+/** "Undo mark" stays available this long after a Mark corner tap. */
+export const MARK_UNDO_MS = 10_000;
 
 // ---------------------------------------------------------------- helpers
 
@@ -149,6 +156,62 @@ export function buildEventRecord(
     data,
     head,
   );
+}
+
+/** What Navigate knows at a Mark corner tap (T1.8). */
+export interface TruthInput {
+  /** 1, 2, 3 ... per session; an undo names the mark it cancels. */
+  markId: number;
+  /** Latest raw GPS fix and its accuracy / age at the tap. */
+  raw: LonLat | null;
+  accM?: number | null;
+  fixAgeMs?: number | null;
+  /** Position navigation used, and its projection along the route. */
+  nav: LonLat | null;
+  navAlongFt: number | null;
+  /** Beacon the audio was leading to. */
+  targetIdx: number | null;
+  beacons: readonly LonLat[];
+  beaconAlongFts: readonly number[];
+}
+
+/**
+ * A `truth` record body: the tap position measured against the nearest
+ * beacon. The walker taps at a corner, and corners are where beacons sit,
+ * so the nearest beacon stands in for "where they really are":
+ *   distFt      raw fix -> nearest beacon (the raw GPS error at the corner)
+ *   navDistFt   nav position -> nearest beacon (the error after smoothing)
+ *   alongErrFt  nav projection minus the beacon's along-route distance
+ *               (+ = navigation thinks you are past the corner)
+ * Nearest is chosen from the raw fix (nav when there is no raw fix).
+ */
+export function buildTruthRecord(i: TruthInput): Record<string, unknown> {
+  const from = i.raw ?? i.nav;
+  let nearestIdx: number | null = null;
+  let best = Infinity;
+  if (from) {
+    i.beacons.forEach((b, idx) => {
+      const d = haversineFt(from, b);
+      if (d < best) { best = d; nearestIdx = idx; }
+    });
+  }
+  const beacon = nearestIdx != null ? i.beacons[nearestIdx] : null;
+  const beaconAlong = nearestIdx != null ? i.beaconAlongFts[nearestIdx] ?? null : null;
+  return {
+    markId: i.markId,
+    undone: false,
+    raw: i.raw,
+    accM: i.accM ?? null,
+    fixAgeMs: i.fixAgeMs ?? null,
+    nav: i.nav,
+    navAlongFt: i.navAlongFt,
+    targetIdx: i.targetIdx,
+    nearestIdx,
+    nearestAlongFt: beaconAlong,
+    distFt: beacon && i.raw ? haversineFt(i.raw, beacon) : null,
+    navDistFt: beacon && i.nav ? haversineFt(i.nav, beacon) : null,
+    alongErrFt: beaconAlong != null && i.navAlongFt != null ? i.navAlongFt - beaconAlong : null,
+  };
 }
 
 /** A gps.jsonl line written by JS when there is no native logger. Same

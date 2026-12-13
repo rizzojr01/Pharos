@@ -9,6 +9,7 @@ import {
   TEST_LOG_ROOT,
   TestSession,
   buildEventRecord,
+  buildTruthRecord,
   buildFixRecord,
   routeName,
   sessionId,
@@ -315,5 +316,53 @@ describe("TestSession", () => {
     const res = await s.end("stop");
     expect(res.summary.writeErrors).toBeGreaterThanOrEqual(1);
     spy.mockRestore();
+  });
+});
+
+describe("buildTruthRecord (Mark corner, T1.8)", () => {
+  // Three beacons ~100 ft apart going east along a latitude.
+  const B: [number, number][] = [[-73.97, 40.66], [-73.96963, 40.66], [-73.96926, 40.66]];
+  const ALONG = [0, 102.5, 205];
+
+  it("measures raw and nav positions against the nearest beacon", () => {
+    const r = buildTruthRecord({
+      markId: 2,
+      raw: [-73.96965, 40.66005], // ~19 ft N of beacon 1, slightly west
+      accM: 5,
+      fixAgeMs: 300,
+      nav: [-73.96963, 40.66],     // exactly on beacon 1
+      navAlongFt: 110,
+      targetIdx: 2,
+      beacons: B,
+      beaconAlongFts: ALONG,
+    });
+    expect(r.markId).toBe(2);
+    expect(r.undone).toBe(false);
+    expect(r.nearestIdx).toBe(1);
+    expect(r.nearestAlongFt).toBe(102.5);
+    expect(r.distFt as number).toBeGreaterThan(17);
+    expect(r.distFt as number).toBeLessThan(21);
+    expect(r.navDistFt as number).toBeLessThan(0.01);
+    expect(r.alongErrFt).toBeCloseTo(7.5, 6); // nav thinks 7.5 ft past the corner
+    expect(r.accM).toBe(5);
+    expect(r.fixAgeMs).toBe(300);
+    expect(r.targetIdx).toBe(2);
+  });
+
+  it("uses nav when there is no raw fix, and nulls what it cannot measure", () => {
+    const r = buildTruthRecord({
+      markId: 1, raw: null, nav: [-73.96926, 40.66001], navAlongFt: null,
+      targetIdx: 1, beacons: B, beaconAlongFts: ALONG,
+    });
+    expect(r.nearestIdx).toBe(2);
+    expect(r.distFt).toBeNull();
+    expect(r.alongErrFt).toBeNull();
+    expect(r.accM).toBeNull();
+    const none = buildTruthRecord({
+      markId: 1, raw: null, nav: null, navAlongFt: null,
+      targetIdx: null, beacons: B, beaconAlongFts: ALONG,
+    });
+    expect(none.nearestIdx).toBeNull();
+    expect(none.navDistFt).toBeNull();
   });
 });

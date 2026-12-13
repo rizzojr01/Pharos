@@ -24,6 +24,7 @@
  *   node tools/regression/browser_walk.mjs [--out NAME] [--test-mode]
  *        [--baseline baseline_cp0.json] [--track reference_track.json]
  *        [--trip reference_trip.json] [--headed] [--no-compare] [--stacks] [--offline]
+ *        [--click <fixIdx>:<button label>]...
  * Exit code 0 = IDENTICAL (and session check PASS with --test-mode).
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -49,6 +50,16 @@ const offline = process.argv.includes("--offline");
 const out = opt("out", testMode ? "browser_testmode" : "browser_flagoff");
 const baseline = path.resolve(here, opt("baseline", "baseline_cp0.json"));
 const trackPath = path.resolve(here, opt("track", "reference_track.json"));
+// --click <fixIdx>:<button label> (repeatable): press an on-screen button
+// after that fix, e.g. --click "120:Mark corner" (T1.8). Adds cues, so use
+// it with --no-compare.
+const clicks = {};
+process.argv.forEach((a, i) => {
+  if (a !== "--click") return;
+  const m = /^(\d+):(.+)$/.exec(process.argv[i + 1] ?? "");
+  if (!m) throw new Error(`bad --click ${process.argv[i + 1]} (want <fixIdx>:<label>)`);
+  (clicks[m[1]] ??= []).push(m[2]);
+});
 const tripPath = path.resolve(here, opt("trip", "reference_trip.json"));
 const runs = path.join(here, "runs");
 fs.mkdirSync(runs, { recursive: true });
@@ -141,16 +152,18 @@ try {
   if (w !== 1) throw new Error(`expected 1 geolocation watcher, found ${w}`);
 
   log(`navigation running${testMode ? " (test mode ON)" : ""}; playing ${track.length} fixes`);
-  const res = await page.evaluate((t) => window.__ph.run(t, 40), track);
+  const res = await page.evaluate(([t, c]) => window.__ph.run(t, 40, c), [track, clicks]);
+  for (const c of res.clicks ?? []) log(`click fix ${c.fix} "${c.label}": ${c.ok ? "pressed" : "NOT FOUND"}`);
+  const clicksOk = (res.clicks ?? []).every((c) => c.ok);
   const resPath = path.join(runs, `${out}.json`);
   fs.writeFileSync(resPath, JSON.stringify(res));
   log(`${res.cues.length} cues -> ${path.relative(process.cwd(), resPath)}`);
 
-  let ok = true;
+  let ok = clicksOk;
   if (!flag("no-compare")) {
     const cmp = spawnSync("node", [path.join(here, "compare.mjs"), baseline, resPath], { encoding: "utf8" });
     process.stdout.write(cmp.stdout);
-    ok = cmp.status === 0;
+    ok = ok && cmp.status === 0;
   }
 
   if (testMode) {
@@ -187,7 +200,8 @@ try {
       fs.writeFileSync(p, v);
     }
     log(`session files: ${Object.keys(files ?? {}).length} -> ${path.relative(process.cwd(), sessDir)}`);
-    const chk = spawnSync("node", [path.join(here, "check_session.mjs"), sessDir, "--reason", "arrived", "--cues", resPath], {
+    const chk = spawnSync("node", [path.join(here, "check_session.mjs"), sessDir, "--reason", "arrived", "--cues", resPath,
+      ...["--marks", "--undone"].flatMap((k) => (opt(k.slice(2), null) != null ? [k, opt(k.slice(2), null)] : []))], {
       encoding: "utf8",
     });
     process.stdout.write(chk.stdout);

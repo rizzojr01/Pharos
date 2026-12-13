@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP1 passed (2026-12-13): T1.1–T1.7 done. Next: T1.8–T1.10 and CP2.
+**Status:** CP1 passed (2026-12-13): T1.1–T1.8 done. Next: T1.9–T1.10 and CP2.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -516,7 +516,7 @@ One `testSession?.event(...)` call at each site in `Navigate.svelte`:
   + crossing_cue, hazard_cue). `gps_gap`, `app_background/foreground` were shown on the
   Simulator in T1.5/T1.6; `test_mode_off` as an event is left for CP2's mid-walk test.
 
-### T1.8 Mark corner (ground truth) button (S)
+### T1.8 Mark corner (ground truth) button (S) — DONE
 - Shown only while running in test mode: a large button (min 88 pt tall), label
   "Mark corner".
 - On tap: `testSession.truth(...)` with raw fix, nav position, nearest beacon idx +
@@ -524,6 +524,22 @@ One `testSession?.event(...)` call at each site in `Navigate.svelte`:
   "Marked."
 - "Undo mark" for 10 s after a tap; this logs a truth record with `undone:true`
   rather than deleting anything.
+
+**As built (2026-12-13):**
+- `testLog.ts buildTruthRecord()` (pure, unit-tested): `markId`, raw fix + `accM` +
+  `fixAgeMs`, nav position + `navAlongFt`, `targetIdx`, nearest beacon (`nearestIdx`,
+  `nearestAlongFt`, chosen from the raw fix), `distFt` (raw -> beacon), `navDistFt`
+  (nav -> beacon), `alongErrFt` (nav along minus beacon along; + = past the corner).
+  `MARK_UNDO_MS` = 10 000.
+- Navigate: "Mark corner" (88 px tall) + "Undo mark" (10 s) in a row above "Where am
+  I?", shown only while a session records. Undo = `{markId, undone:true,
+  undoneAfterMs}`. Spoken "Marked." / "Mark undone." (also logged as speech).
+- Driver: `mark-corner`, `undo-mark` (ok:false with no session / nothing to undo).
+  On the Simulator use `--at <s>:cmd:mark-corner` (no separate `--marks` option).
+- Browser harness: `--click <fixIdx>:<label>` presses real on-screen buttons;
+  `check_session.mjs --marks N --undone M` checks truth records against summary.json.
+- Checked: browser walk with marks at the turns at fixes 34/112/163 and an undo at
+  114: PASS (3 marks, 1 undone, raw error 3–11 ft); flag-off IDENTICAL.
 
 ### T1.9 Capture every server exchange (M)
 Only Ari can read his servers, so in test mode keep a local copy of everything the
@@ -567,7 +583,8 @@ from here on (Simulator now, or a phone later) is usable data.
 - Reference walk with test mode on.
 - **Detour walk:** the reference track with a 30 m (100 ft) sideways detour in the
   middle (`make_track.mjs --detour`), to trigger off-route and back-on-route.
-- 3 corner marks at known turns (`--marks`), one of them followed by `undo-mark`.
+- 3 corner marks at known turns (`--at <s>:cmd:mark-corner`), one of them followed by
+  `undo-mark`.
 - Background the app for 60 s mid-walk.
 - **Planning capture:** plan a trip with the driver (`plan-nl?text=…` and
   `plan-preset?name=…`, added to T0.3). Check that `_plans/<tripId>.json` holds the

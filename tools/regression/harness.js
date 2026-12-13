@@ -111,10 +111,14 @@
 
   /** Feed the track. realGapMs = wall time between fixes (lets the app's
    *  async work settle); virtual time always advances 1000 ms per fix. */
-  async function run(track, realGapMs = 40) {
+  /** clicks: {fixIdx: ["Button label", ...]}: after that fix is fed, press
+   *  the visible button whose text is exactly the label (logged in
+   *  state.clicks; a missing button is logged with ok:false). */
+  async function run(track, realGapMs = 40, clicks = {}) {
     if (!state.installed) throw new Error("install() first");
     if (state.watchers.size === 0) throw new Error("no geolocation watcher: press Start first");
     state.cues = [];
+    state.clicks = [];
     for (let i = 0; i < track.length; i++) {
       state.fixIdx = i;
       state.vt += 1000;
@@ -122,11 +126,19 @@
       state.lastFix = pos;
       for (const cb of state.watchers.values()) cb(pos);
       await new Promise((r) => setTimeout(r, realGapMs));
+      for (const label of clicks[i] ?? []) {
+        const b = [...document.querySelectorAll("button")]
+          .find((x) => x.textContent.trim() === label && !x.disabled);
+        if (b) b.click();
+        state.clicks.push({ fix: i, label, ok: !!b });
+        await new Promise((r) => setTimeout(r, realGapMs));
+      }
     }
     await new Promise((r) => setTimeout(r, 200));
     return {
       fixes: track.length,
       cues: state.cues,
+      clicks: state.clicks,
       screen: document.body.innerText.slice(0, 2000),
     };
   }

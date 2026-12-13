@@ -37,6 +37,9 @@
  * calls the plugin); here it is only acknowledged. `dump-state` adds the
  * native logger's live counters (`nativeLog`).
  *
+ * `mark-corner` / `undo-mark` press the Mark corner / Undo mark buttons
+ * (T1.8; ok:false when no session records or the undo window is over).
+ *
  * `session-start` / `session-end?reason=` run a real TestSession
  * (lib/testLog.ts, T1.5) on the last trip loaded with `load-trip`, with the
  * real filesystem and native logger; `session-end` writes the result to
@@ -67,6 +70,9 @@ export interface SimHooks {
   /** Navigate.svelte: the Start / Stop buttons. */
   start?: () => void | Promise<void>;
   stop?: () => void | Promise<void>;
+  /** Navigate.svelte: Mark corner / Undo mark (false = nothing to do). */
+  markCorner?: () => boolean;
+  undoMark?: () => boolean;
   /** App.svelte: screen-level state for `dump-state`. */
   appState?: () => Record<string, unknown>;
   /** Navigate.svelte: navigation state for `dump-state`. */
@@ -150,6 +156,12 @@ export async function dispatchSimAction(
         if (!h.stop) return { ok: false, msg: "no stop hook (Navigate not open)" };
         await h.stop();
         return { ok: true, msg: "stopped" };
+      case "mark-corner":
+        if (!h.markCorner) return { ok: false, msg: "no markCorner hook (Navigate not open)" };
+        return h.markCorner() ? { ok: true, msg: "marked" } : { ok: false, msg: "no test session recording" };
+      case "undo-mark":
+        if (!h.undoMark) return { ok: false, msg: "no undoMark hook (Navigate not open)" };
+        return h.undoMark() ? { ok: true, msg: "mark undone" } : { ok: false, msg: "no mark to undo" };
       case "test-mode": {
         if (params.on !== "1" && params.on !== "0") return { ok: false, msg: "test-mode needs ?on=1|0" };
         if (!h.setTestMode) return { ok: false, msg: "no setTestMode hook" };

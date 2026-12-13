@@ -186,3 +186,16 @@ describe("session-start / session-end", () => {
     expect((await dispatchSimAction("session-end", {}, none, io)).ok).toBe(false);
   });
 });
+
+describe("mark-corner / undo-mark (T1.8)", () => {
+  it("press the hooks and report when there is nothing to do", async () => {
+    const io = memIo();
+    let marks = 0;
+    const h = { markCorner: () => (++marks, true), undoMark: () => false };
+    expect(await dispatchSimAction("mark-corner", {}, h, io)).toEqual({ ok: true, msg: "marked" });
+    expect(marks).toBe(1);
+    expect((await dispatchSimAction("undo-mark", {}, h, io)).ok).toBe(false);
+    expect((await dispatchSimAction("mark-corner", {}, { markCorner: () => false }, io)).ok).toBe(false);
+    expect((await dispatchSimAction("undo-mark", {}, {}, io)).msg).toMatch(/no undoMark hook/);
+  });
+});

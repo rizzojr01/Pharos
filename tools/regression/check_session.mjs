@@ -19,8 +19,12 @@
  * event with the same text, in order, and the `turn_now` events match the
  * "... now. Beacon N of M." cues one for one (CP2 pass rule).
  *
+ * Truth taps (T1.8): each mark has markId, nearestIdx and distFt; each undo
+ * names an earlier mark and is a separate record (nothing deleted); counts
+ * match summary.json and, if given, --marks N / --undone M.
+ *
  * Usage: node tools/regression/check_session.mjs runs/<name> [--reason arrived]
- *          [--cues runs/<name>.json]
+ *          [--cues runs/<name>.json] [--marks N] [--undone M]
  * Exits 1 on a failure.
  */
 import fs from "node:fs";
@@ -41,6 +45,9 @@ const argv = process.argv.slice(2);
 const run = argv[0];
 const ri = argv.indexOf("--reason");
 const wantReason = ri >= 0 ? argv[ri + 1] : null;
+const num = (k) => { const i = argv.indexOf(k); return i >= 0 ? Number(argv[i + 1]) : null; };
+const wantMarks = num("--marks");
+const wantUndone = num("--undone");
 const ci = argv.indexOf("--cues");
 const cuesPath = ci >= 0 ? argv[ci + 1]
   : fs.existsSync(path.join(run, "simtest", "cues.jsonl")) ? run : null;
@@ -121,6 +128,29 @@ for (const sid of sids) {
     if (turnCues !== turnEvents) fail(`turn_now events ${turnEvents} != turn-now cues ${turnCues}`);
     console.log(`  cues ${cues.length}: all in speech events in order${unmatched.length ? " (NO)" : ""}; ` +
       `turn_now ${turnEvents} vs cues ${turnCues}`);
+  }
+  // Truth taps.
+  const truths = an.filter((r) => r.k === "truth");
+  const marks = truths.filter((r) => !r.undone);
+  const undos = truths.filter((r) => r.undone);
+  for (const m of marks) {
+    if (!(m.markId >= 1)) fail(`truth at t=${m.t} without markId`);
+    if (typeof m.nearestIdx !== "number") fail(`mark ${m.markId} without nearestIdx`);
+    if (typeof m.distFt !== "number") fail(`mark ${m.markId} without distFt`);
+  }
+  for (const u of undos) {
+    const m = marks.find((x) => x.markId === u.markId);
+    if (!m) fail(`undo of mark ${u.markId}, which is not in the log`);
+    else if (u.t < m.t) fail(`undo of mark ${u.markId} before the mark`);
+  }
+  if (summary.truthTaps !== marks.length) fail(`summary truthTaps ${summary.truthTaps} != ${marks.length}`);
+  if (summary.truthUndone !== undos.length) fail(`summary truthUndone ${summary.truthUndone} != ${undos.length}`);
+  if (wantMarks != null && marks.length !== wantMarks) fail(`${marks.length} marks, expected ${wantMarks}`);
+  if (wantUndone != null && undos.length !== wantUndone) fail(`${undos.length} undos, expected ${wantUndone}`);
+  if (truths.length) {
+    console.log(`  marks ${marks.length} (undone ${undos.length}): ` + marks.map((m) =>
+      `#${m.markId} beacon ${m.nearestIdx} raw ${m.distFt?.toFixed(1)} ft, nav ${m.navDistFt?.toFixed(1)} ft, along ${m.alongErrFt?.toFixed(1)} ft` +
+      (undos.some((u) => u.markId === m.markId) ? " (undone)" : "")).join("; "));
   }
   const proc = fixes.map((f) => f.procMs).filter((x) => typeof x === "number").sort((a, b) => a - b);
   const kinds = an.reduce((m, r) => ((m[r.k] = (m[r.k] ?? 0) + 1), m), {});

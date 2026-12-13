@@ -54,7 +54,13 @@
     testModeStore,
     type CarryPosition,
   } from "./lib/testMode";
-  import { TestSession, type EventContext, type FixSource } from "./lib/testLog";
+  import {
+    buildTruthRecord,
+    MARK_UNDO_MS,
+    TestSession,
+    type EventContext,
+    type FixSource,
+  } from "./lib/testLog";
   import {
     classifyBeacons,
     CORNER_ANCHOR_DEG,
@@ -2607,7 +2613,8 @@
   // Recording session (plan.md T1.5/T1.6). Non-null only while navigation
   // runs with test mode on; every hook below is `testSession?.` / `if
   // (testSession)`, so with the flag off nothing is built or written.
-  let testSession: TestSession | null = null;
+  // $state.raw: the Mark corner button shows while a session records.
+  let testSession = $state.raw<TestSession | null>(null);
   let testSessionStarting = false;
   // True while start() opens the session (running is not yet true then).
   let startingNav = false;
@@ -2648,6 +2655,8 @@
         return;
       }
       testSession = s;
+      markCount = 0;
+      clearMarkUndo();
       // Every message that passes announce()'s dedupe = one `speech` event.
       setAnnounceTap((text, info) => testEvent("speech", { text, ...info }));
     } catch (e) {
@@ -2663,7 +2672,59 @@
     testSession = null;
     testTick = null;
     setAnnounceTap(null);
+    clearMarkUndo();
     if (s) await s.end(reason);
+  }
+
+  // ---- Mark corner (T1.8): ground-truth taps while a session records.
+  let markCount = 0;
+  /** The last mark, while "Undo mark" is offered (MARK_UNDO_MS). */
+  let lastMark = $state<{ id: number; at: number } | null>(null);
+  let markUndoTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearMarkUndo(): void {
+    if (markUndoTimer) clearTimeout(markUndoTimer);
+    markUndoTimer = null;
+    lastMark = null;
+  }
+
+  /** "I am at the corner now": log a truth record measured against the
+   *  nearest beacon. Returns false when no session is recording. */
+  function markCorner(): boolean {
+    const s = testSession;
+    if (!s || !trip) return false;
+    markCount += 1;
+    const now = Date.now();
+    s.truth(buildTruthRecord({
+      markId: markCount,
+      raw: position?.position ?? null,
+      accM: position?.accuracyM ?? null,
+      fixAgeMs: position ? Math.round(now - position.timestamp) : null,
+      nav: userMapPos ?? null,
+      navAlongFt: userAlongFt,
+      targetIdx: beaconIdx,
+      beacons: trip.tune.result.beacons,
+      beaconAlongFts,
+    }), now);
+    clearMarkUndo();
+    lastMark = { id: markCount, at: now };
+    markUndoTimer = setTimeout(clearMarkUndo, MARK_UNDO_MS);
+    void tickHaptic();
+    announce("Marked.", { interrupt: true, dedupeMs: 0 });
+    return true;
+  }
+
+  /** Cancel the last mark within MARK_UNDO_MS: a second truth record with
+   *  undone:true (the first is kept). */
+  function undoMark(): boolean {
+    const s = testSession;
+    const m = lastMark;
+    const now = Date.now();
+    if (!s || !m || now - m.at > MARK_UNDO_MS) return false;
+    s.truth({ markId: m.id, undone: true, undoneAfterMs: now - m.at }, now);
+    clearMarkUndo();
+    announce("Mark undone.", { interrupt: true, dedupeMs: 0 });
+    return true;
   }
 
   /** Trip data derived in this component (not stored on the Trip): logged
@@ -2896,6 +2957,8 @@
       unregisterSim = m.registerSimHooks({
         start: () => start(),
         stop: () => stop(),
+        markCorner: () => markCorner(),
+        undoMark: () => undoMark(),
         navState: () => ({
           running, arrived, beaconIdx, totalBeacons, error,
           autoStarted, distanceFt,
@@ -3650,6 +3713,14 @@
           </span>
         </div>
       </div>
+      {#if testSession}
+        <div class="row">
+          <button type="button" class="big mark" onclick={markCorner}>Mark corner</button>
+          {#if lastMark}
+            <button type="button" class="big" onclick={undoMark}>Undo mark</button>
+          {/if}
+        </div>
+      {/if}
       <div class="row">
         <button type="button" class="big" onclick={announceProgress}>
           Where am I?
@@ -3915,6 +3986,7 @@
   }
   .ok { color: var(--success-text); font-weight: 700; }
   .big { font-size: 1.15rem; min-height: 4rem; }
+  .mark { min-height: 88px; flex: 2; }
   .error { color: var(--danger-text); font-weight: 500; }
 
   /* Stat tiles ---------------------------------------------------- */

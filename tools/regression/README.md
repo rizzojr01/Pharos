@@ -30,6 +30,8 @@ session to `runs/<out>/PharosTestLogs/` and runs `check_session.mjs`.
 The walk uses the network like the app does. `--offline` blocks every
 request not to localhost (listed as "blocked external requests"), for a run
 that must not depend on servers; a re-route then fails and logs `ok:false`.
+Buttons: `--click "112:Mark corner"` presses an on-screen button after that
+fix (repeatable); with test mode, `--marks 3 --undone 1` checks the truth taps.
 Other tracks/trips: `-- --test-mode --no-compare --track reference_track_detour.json
 --out bw_detour`, or `--trip reference_trip_xh.json`.
 About 15 s. Page errors are listed but don't fail the run; a clean walk
