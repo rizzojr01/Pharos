@@ -43,6 +43,16 @@
     waitForSpeechEnd,
   } from "./lib/a11y";
   import {
+    CARRY_POSITIONS,
+    getCarry,
+    getMotion,
+    setCarry,
+    setMotion,
+    setTestMode,
+    testModeStore,
+    type CarryPosition,
+  } from "./lib/testMode";
+  import {
     classifyBeacons,
     CORNER_ANCHOR_DEG,
     tuneDP,
@@ -2486,6 +2496,51 @@
     });
   }
 
+  // --- Test mode (plan.md T1.2): personal field-testing tool, never shipped.
+  // Flag off = no visible change: the Test fieldset stays hidden until test
+  // mode is on, or until the "GPS" legend is tapped TEST_REVEAL_TAPS times
+  // within TEST_REVEAL_WINDOW_MS (a hidden entry; there is no build number
+  // on screen to tap). Session start/end on toggle comes with T1.5/T1.6.
+  const TEST_REVEAL_TAPS = 5;
+  const TEST_REVEAL_WINDOW_MS = 3000;
+  const CARRY_LABELS: Record<CarryPosition, string> = {
+    hand: "Hand", pocket: "Pocket", lanyard: "Lanyard",
+  };
+  let testRevealed = $state(false);
+  let testRevealTaps: number[] = [];
+  let testCarry = $state<CarryPosition>(getCarry());
+  let testMotion = $state(getMotion());
+
+  function testRevealTap(): void {
+    const now = Date.now();
+    testRevealTaps = [...testRevealTaps.filter((t) => now - t < TEST_REVEAL_WINDOW_MS), now];
+    if (testRevealTaps.length >= TEST_REVEAL_TAPS && !testRevealed) {
+      testRevealed = true;
+      testRevealTaps = [];
+      announce("Test settings shown.", { dedupeMs: 500 });
+    }
+  }
+
+  function changeTestMode(on: boolean): void {
+    // Keep the card on screen after "Off" so it doesn't vanish under the tap.
+    testRevealed = true;
+    setTestMode(on);
+    announce(on ? "Test mode on." : "Test mode off.", { dedupeMs: 500 });
+  }
+
+  function changeCarry(c: CarryPosition): void {
+    testCarry = c;
+    setCarry(c);
+    announce(`Carry position: ${CARRY_LABELS[c]}.`, { dedupeMs: 500 });
+  }
+
+  function changeTestMotion(on: boolean): void {
+    testMotion = on;
+    setMotion(on);
+    announce(on ? "Motion sensors will be recorded from the next walk." : "Motion sensors off.",
+      { dedupeMs: 500 });
+  }
+
   function changeSnap(on: boolean): void {
     snapToRoute = on;
     announce(on ? "Snap to route enabled." : "Raw GPS.", { dedupeMs: 500 });
@@ -3435,7 +3490,10 @@
       </fieldset>
 
       <fieldset class="mode-switch">
-        <legend>GPS</legend>
+        <!-- Hidden entry to the Test fieldset (plan.md T1.2): 5 quick taps.
+             Deliberately not announced as a control. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+        <legend onclick={testRevealTap}>GPS</legend>
         <button type="button" class:selected={!snapToRoute}
                 aria-pressed={!snapToRoute}
                 onclick={() => changeSnap(false)}>Raw</button>
@@ -3443,6 +3501,33 @@
                 aria-pressed={snapToRoute}
                 onclick={() => changeSnap(true)}>Snap to route</button>
       </fieldset>
+
+      {#if $testModeStore || testRevealed}
+        <fieldset class="mode-switch test-fieldset">
+          <legend>Test</legend>
+          <button type="button" class:selected={!$testModeStore}
+                  aria-pressed={!$testModeStore}
+                  onclick={() => changeTestMode(false)}>Off</button>
+          <button type="button" class:selected={$testModeStore}
+                  aria-pressed={$testModeStore}
+                  onclick={() => changeTestMode(true)}>On</button>
+          {#if $testModeStore}
+            <div class="test-sub" role="group" aria-label="Carry position">
+              <span class="test-sub-label">Carry</span>
+              {#each CARRY_POSITIONS as c (c)}
+                <button type="button" class:selected={testCarry === c}
+                        aria-pressed={testCarry === c}
+                        onclick={() => changeCarry(c)}>{CARRY_LABELS[c]}</button>
+              {/each}
+            </div>
+            <label class="test-check">
+              <input type="checkbox" checked={testMotion}
+                     onchange={(e) => changeTestMotion(e.currentTarget.checked)} />
+              Motion sensors <span class="test-hint">(~20 MB/h, from the next walk)</span>
+            </label>
+          {/if}
+        </fieldset>
+      {/if}
 
       <fieldset class="mode-switch">
         <legend>Off route</legend>
@@ -3606,6 +3691,12 @@
   }
   .mode-switch button:active { background: var(--border); }
   .mode-switch label { font-weight: 500; }
+
+  /* Test mode (personal tool): sub-rows inside the Test card. */
+  .test-sub { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; align-items: center; }
+  .test-sub-label { width: 100%; font-size: 0.8rem; color: var(--text-muted); }
+  .test-check { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: 2.75rem; }
+  .test-hint { font-size: 0.8rem; color: var(--text-muted); }
 
   /* Beacon-rate slider: a listenability control, distinct from the
      button-group toggles above. */

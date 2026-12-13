@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP1 passed (2026-12-13): T1.1, T1.3, T1.4 done. Next: T1.2, then T1.5–T1.10 and CP2.
+**Status:** CP1 passed (2026-12-13): T1.1–T1.4 done. Next: T1.5–T1.10 and CP2.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -294,16 +294,22 @@ Lets scripts drive the app in the Simulator without anyone clicking.
 - Test: `app/test/testMode.test.ts` covers defaults, round trip and bad values
   falling back to defaults.
 
-### T1.2 Settings UI for the flag (S)
+### T1.2 Settings UI for the flag (S) — DONE
 - `Navigate.svelte`: a new `<fieldset class="mode-switch"><legend>Test</legend>`
   with Off/On buttons, next to the existing GPS fieldset (~L3415). Same markup
   pattern, `aria-pressed`.
-- Optional hidden entry: tap the build number 5 times to show the fieldset.
+- Hidden entry: the fieldset is shown only when test mode is on, or after 5 taps
+  on the "GPS" legend within 3 s (there is no build number on screen, and flag
+  off must mean no visible change). After "Off" the card stays visible until the
+  screen is left. The driver's `test-mode?on=1` also turns it on.
 - When on, also show (Phase 2 fills these in): Carry position selector, Motion
   sensors checkbox (with the "~20 MB/h" hint), and a link to the Test logs tab.
+  (Done: carry and motion; motion applies from the next walk. The Test logs link
+  comes with T3.3.)
 - Spoken confirmation via `announce` ("Test mode on.").
 - Turning it off mid-walk calls `testLog.end("test_mode_off")` and returns to the
-  production path.
+  production path. (Wired in T1.6, once `testLog.ts` exists; `changeTestMode()`
+  in Navigate is the hook point.)
 
 ### T1.3 Native raw logger in BackgroundNav.swift (L) — *the "no missed fixes" task* — DONE (CP1)
 - Extend `BackgroundLocationPlugin` (jsName `BackgroundLocation`) with methods:
