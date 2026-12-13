@@ -3,6 +3,7 @@ import {
   announce,
   isSpeechEnabled,
   liveAnnouncement,
+  setAnnounceTap,
   setSpeechEnabled,
   waitForSpeechEnd,
 } from "../src/lib/a11y";
@@ -84,5 +85,45 @@ describe("haptics", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("announce tap (test-mode speech log)", () => {
+  afterEach(() => setAnnounceTap(null));
+
+  it("sees each message that passes dedupe, once", () => {
+    const seen: string[] = [];
+    setAnnounceTap((m) => seen.push(m));
+    announce("Tap one.", { dedupeMs: 5000 });
+    announce("Tap one.", { dedupeMs: 5000 }); // deduped: not spoken, not logged
+    announce("Tap two.", { interrupt: true });
+    expect(seen).toEqual(["Tap one.", "Tap two."]);
+  });
+
+  it("reports spoken=false when read-aloud is off or the call is silent", () => {
+    const infos: { spoken: boolean; interrupt: boolean }[] = [];
+    setAnnounceTap((_, i) => infos.push(i));
+    announce("Silent one.", { silent: true });
+    setSpeechEnabled(false);
+    announce("Muted one.", { interrupt: true });
+    expect(infos).toEqual([
+      { spoken: false, interrupt: false },
+      { spoken: false, interrupt: true },
+    ]);
+  });
+
+  it("a throwing tap never blocks the announcement; null stops it", async () => {
+    let latest = "";
+    const unsub = liveAnnouncement.subscribe((v) => (latest = v));
+    setAnnounceTap(() => { throw new Error("disk full"); });
+    expect(() => announce("Still announced.", { silent: true })).not.toThrow();
+    await Promise.resolve();
+    expect(latest).toBe("Still announced.");
+    const seen: string[] = [];
+    setAnnounceTap((m) => seen.push(m));
+    setAnnounceTap(null);
+    announce("Untapped.", { silent: true });
+    expect(seen).toEqual([]);
+    unsub();
   });
 });

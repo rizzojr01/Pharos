@@ -128,6 +128,19 @@ describe("helpers", () => {
     });
   });
 
+  it("buildEventRecord: extra fields cannot overwrite k, t or type", () => {
+    const r = buildEventRecord("crossing_cue", 7, {
+      beaconIdx: 3, aheadFt: 40, distFt: 41, raw: [-73.9, 40.7], nav: [-73.9, 40.7],
+      k: "fix", t: 99, type: "other", kind: "marked",
+    } as Record<string, unknown>);
+    expect(r.k).toBe("event");
+    expect(r.t).toBe(7);
+    expect(r.type).toBe("crossing_cue");
+    expect(r.kind).toBe("marked");
+    expect(r.aheadFt).toBe(40);
+    expect(r.raw).toEqual([-73.9, 40.7]);
+  });
+
   it("summarize: counts, gaps and mean interval", () => {
     const s = summarize([
       { k: "meta", t: 0 },

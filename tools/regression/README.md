@@ -27,6 +27,10 @@ Chrome with Playwright (fresh profile every run, headless; `--headed` to
 watch), runs the harness, writes `runs/<out>.json` and compares it with
 `baseline_cp0.json`. With `--test-mode` it also copies the recorded web
 session to `runs/<out>/PharosTestLogs/` and runs `check_session.mjs`.
+Every request not to localhost is blocked (logged as "blocked external
+requests"), so walks never reach the Fly servers; a re-route fails offline.
+Other tracks/trips: `-- --test-mode --no-compare --track reference_track_detour.json
+--out bw_detour`, or `--trip reference_trip_xh.json`.
 About 15 s. Page errors are listed but don't fail the run; a clean walk
 has none (the old 83 "Illegal invocation" errors came from a broken haptic
 fallback in `a11y.ts`, removed 2026-12-13).
@@ -72,6 +76,7 @@ Must print `MATCH` (same cue texts and order, each within 2 s of the baseline).
 | `compare_sim.mjs` | compare two Simulator runs (or `--texts-only` against a browser result) |
 | `reference_track*.waypoints` | `lat,lon` lines for simctl (`make_track.mjs --waypoints`) |
 | `reference_track_detour.json` / `_doubleback.json` | CP2/CP4 variants (`make_track.mjs --detour` / `--doubleback`) |
+| `reference_trip_xh.json` | reference trip + one synthetic marked crossing (~500 ft) and construction hazard (~1000 ft), to exercise `crossing_cue` / `hazard_cue` |
 | `make_long_track.mjs` → `reference_long.waypoints` | CP1/CP5 long walk: back and forth over the first 80% of the reference track (5 legs, never arrives, so GPS keeps running) |
 | `check_cp1.mjs` | CP1 checker for one run: gps.jsonl parses, `seq` contiguous, line count = plugin counter, schema fields, batches, gaps (background stretch), CPU/memory |
 | `baseline_sim_cp0/` | Simulator reference result recorded at CP0 (35 cues, arrived) plus CPU/memory baseline |

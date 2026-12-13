@@ -100,6 +100,19 @@ let code = 1;
 try {
   browser = await chromium.launch({ channel: "chrome", headless: !flag("headed") });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  // Offline except for our own Vite server: the walk must never reach the
+  // routing / Overpass / NL servers (Ari's Fly apps; plan.md ground rule 2),
+  // and a re-route or geocode must not depend on the network. Blocked
+  // requests fail like no signal does, so a re-route is logged as failed.
+  const blocked = new Map();
+  await ctx.route("**/*", (route) => {
+    const u = new URL(route.request().url());
+    if (["localhost", "127.0.0.1", "[::1]"].includes(u.hostname) || u.protocol === "data:" || u.protocol === "blob:") {
+      return route.continue();
+    }
+    blocked.set(u.hostname, (blocked.get(u.hostname) ?? 0) + 1);
+    return route.abort("internetdisconnected");
+  });
   const page = await ctx.newPage();
   const pageErrors = [];
   page.on("pageerror", (e) => pageErrors.push(flag("stacks") ? String(e.stack ?? e) : String(e)));
@@ -174,16 +187,15 @@ try {
       fs.writeFileSync(p, v);
     }
     log(`session files: ${Object.keys(files ?? {}).length} -> ${path.relative(process.cwd(), sessDir)}`);
-    const chk = spawnSync("node", [path.join(here, "check_session.mjs"), sessDir, "--reason", "arrived"], {
+    const chk = spawnSync("node", [path.join(here, "check_session.mjs"), sessDir, "--reason", "arrived", "--cues", resPath], {
       encoding: "utf8",
     });
     process.stdout.write(chk.stdout);
     ok = ok && chk.status === 0;
   }
   // Page errors are reported, not failed on: the comparison is the gate.
-  // Known, pre-existing: "Illegal invocation" from a11y.ts fallbackVibrate
-  // (navigator.vibrate called detached; Chrome only, inside async haptics,
-  // so navigation is unaffected). --stacks prints where each comes from.
+  // A clean walk has none. --stacks prints where each comes from.
+  if (blocked.size) log(`blocked external requests: ${[...blocked].map(([h, n]) => `${h} x${n}`).join(", ")}`);
   if (pageErrors.length) {
     const byMsg = new Map();
     for (const e of pageErrors) byMsg.set(e, (byMsg.get(e) ?? 0) + 1);

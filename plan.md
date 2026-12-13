@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP1 passed (2026-12-13): T1.1–T1.6 done. Next: T1.7–T1.10 and CP2.
+**Status:** CP1 passed (2026-12-13): T1.1–T1.7 done. Next: T1.8–T1.10 and CP2.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -462,7 +462,7 @@ log is started and stopped with the driver actions `native-log-start` /
   test mode to off). `check_session.mjs` checks gps.jsonl ↔ fix records,
   meta/end placement and summary vs hand counts.
 
-### T1.7 Event hooks (M)
+### T1.7 Event hooks (M) — DONE
 One `testSession?.event(...)` call at each site in `Navigate.svelte`:
 | Event | Site |
 |---|---|
@@ -479,6 +479,37 @@ One `testSession?.event(...)` call at each site in `Navigate.svelte`:
 - Every event carries beaconIdx, aheadFt, distFt, raw and nav position at that moment.
 - Test: a unit test on the event builder; a manual check on the Simulator that every
   type appears at least once on a GPX loop.
+
+**As built (2026-12-13):**
+- `testEvent(type, extra)` in Navigate adds the shared context (`testEventCtx()`) and
+  returns at once when no session is recording (flag off: one null check, only at
+  event sites, never per fix).
+- `speech`: `a11y.ts setAnnounceTap()` sees every message that passes announce()'s
+  dedupe, with `spoken` (false when silent / read-aloud off) and `interrupt`. Set when
+  the session starts, cleared when it ends; a throwing tap never blocks speech.
+- Extra fields per type: `beacon_confirmed` {rule along|circle|final, hits} (logged
+  before the target advances); `turn_now` {confirmedIdx, kind, phrase};
+  `approach_cue` / `coming_up` {turnIdx, kind, cueAheadFt[, approachFt]};
+  `beacon_missed` {missedIdx, passedByFt}; `crossing_cue` {crossingIdx,
+  crossingAheadFt, warnFt, kind}; `hazard_cue` {hazardIdx, hazardAheadFt, warnFt,
+  description}; `off_route` {offRouteFt, thresholdFt, fixes}; `back_on_route`
+  {offRouteFt, fixesOff}; `backtrack` {fromIdx, toIdx, pastIdx, maxAlongFt,
+  userAlongFt} (only when the snap really moves the target); `arrived` {finalIdx}.
+- Added beyond the list: `beacons_skipped` {from, landed} when one confirmation
+  fast-forwards past several beacons; `reroute_start` {reason}; `reroute` {reason, ok,
+  error | trip + derived of the new route, planRef (T1.9)}, since fixes after a
+  re-route index into the new trip's beacons; `test_mode_off` before the session ends.
+- `buildEventRecord` keeps `k`/`t`/`type` first and un-overridable.
+- `check_session.mjs` now checks events (context fields, known type, inside the
+  session, confirm rule) and, given the cue log, that every cue is a `speech` event in
+  order and `turn_now` events = turn-now cues one for one (CP2 rule).
+- `browser_walk.mjs` blocks every non-localhost request (it used to reach
+  pharos-overpass during the walk), so a re-route fails offline and logs `ok:false`.
+- Checked in the browser (all PASS, turn_now = cues): reference (9 types), detour and
+  doubleback (+ backtrack, reroute_start/reroute, beacons_skipped),
+  `reference_trip_xh.json` (reference trip + one synthetic crossing and hazard:
+  + crossing_cue, hazard_cue). `gps_gap`, `app_background/foreground` were shown on the
+  Simulator in T1.5/T1.6; `test_mode_off` as an event is left for CP2's mid-walk test.
 
 ### T1.8 Mark corner (ground truth) button (S)
 - Shown only while running in test mode: a large button (min 88 pt tall), label

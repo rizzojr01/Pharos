@@ -133,17 +133,22 @@ export function buildEventRecord(
   t: number,
   data: EventContext & Record<string, unknown> = {},
 ): Record<string, unknown> {
-  return {
-    k: "event",
-    t,
-    type,
-    beaconIdx: data.beaconIdx ?? null,
-    aheadFt: data.aheadFt ?? null,
-    distFt: data.distFt ?? null,
-    raw: data.raw ?? null,
-    nav: data.nav ?? null,
-    ...data,
-  };
+  // k/t/type are written first (so each line reads well) and assigned
+  // again last (so a type's extra fields can never overwrite them; an
+  // overwritten key keeps its first position).
+  const head = { k: "event", t, type };
+  return Object.assign(
+    {
+      ...head,
+      beaconIdx: data.beaconIdx ?? null,
+      aheadFt: data.aheadFt ?? null,
+      distFt: data.distFt ?? null,
+      raw: data.raw ?? null,
+      nav: data.nav ?? null,
+    },
+    data,
+    head,
+  );
 }
 
 /** A gps.jsonl line written by JS when there is no native logger. Same

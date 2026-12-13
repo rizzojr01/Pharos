@@ -38,6 +38,7 @@
     isSpeechEnabled,
     obstacleHaptic,
     releaseWakeLock,
+    setAnnounceTap,
     setSpeechEnabled,
     tickHaptic,
     waitForSpeechEnd,
@@ -1902,8 +1903,19 @@
     }
     if (confirmed) {
       missedBeaconCount = 0;
+      if (testSession) {
+        testEvent("beacon_confirmed", {
+          rule: isFinal
+            ? "final"
+            : turnCues === "precise" && proj != null && proj.offRouteFt <= SNAP_MAX_OFFROUTE_FT
+              ? "along"
+              : "circle",
+          hits: arrivalConfirmer.state.hits,
+        });
+      }
       if (isFinal) {
         arrived = true;
+        testEvent("arrived", { finalIdx: beaconIdx });
         engine.playFinal();
         void finalHaptic();
         announce(
@@ -1919,6 +1931,7 @@
         // per fix: fast-forward to the first beacon still ahead of the user.
         const userAlongFt = proj?.distanceAlongRouteFt ?? null;
         const confirmedTurn = beaconTurnList[beaconIdx] ?? null;
+        const confirmedIdx = beaconIdx;
         // Only beacons the walker is already AT (along the route) count as
         // reached too; skipping everything inside the arrival radius ahead
         // jumped the target 30-50 ft forward in poor GPS.
@@ -1930,6 +1943,9 @@
           ) {
             landed++;
           }
+        }
+        if (testSession && landed > beaconIdx + 1) {
+          testEvent("beacons_skipped", { from: beaconIdx, landed });
         }
         beaconIdx = landed;
         armedIdx = -1;
@@ -1959,6 +1975,13 @@
           turnCues === "precise" && confirmedTurn && confirmedTurn.kind !== "straight"
             ? `${sentence(confirmedTurn.phrase)} now. `
             : "";
+        if (turnNow) {
+          testEvent("turn_now", {
+            confirmedIdx: confirmedIdx,
+            kind: confirmedTurn!.kind,
+            phrase: confirmedTurn!.phrase,
+          });
+        }
         if (nextIsCrossing) {
           if (landedAlongFt != null) lastBeaconAnnounceAlongFt = landedAlongFt;
           announce(
@@ -2011,6 +2034,7 @@
     missedBeaconCount = 0;
 
     const missed = beaconIdx;
+    testEvent("beacon_missed", { missedIdx: missed, passedByFt: userAlongFt - beaconAlongFts[missed] });
     // Same landing rule as the arrival fast-forward: first beacon genuinely
     // ahead of the user, never past the final beacon.
     let landed = beaconIdx + 1;
@@ -2076,6 +2100,12 @@
       if (aheadFt > warnFt) break;      // remaining list is farther; sorted by along-route
 
       crossingsAnnounced.add(i);
+      testEvent("crossing_cue", {
+        crossingIdx: i,
+        crossingAheadFt: aheadFt,
+        warnFt,
+        kind: c.kind ?? null,
+      });
       announceCrossing(c, aheadFt);
       engine.playCrossing();
       void crossingHaptic();
@@ -2119,6 +2149,11 @@
     if (proj.offRouteFt > offRouteThresholdFt()) {
       offRouteCount += 1;
       if (offRouteCount === OFF_ROUTE_FIXES) {
+        testEvent("off_route", {
+          offRouteFt: proj.offRouteFt,
+          thresholdFt: offRouteThresholdFt(),
+          fixes: offRouteCount,
+        });
         const now = Date.now();
         if (now - lastOffRouteAnnounceAt > OFF_ROUTE_REANNOUNCE_MS) {
           lastOffRouteAnnounceAt = now;
@@ -2143,6 +2178,7 @@
       // Only announce "back on route" if we'd previously crossed the
       // off-route threshold; otherwise this fires on every reset.
       if (offRouteCount >= OFF_ROUTE_FIXES) {
+        testEvent("back_on_route", { offRouteFt: proj.offRouteFt, fixesOff: offRouteCount });
         announce("Back on route.", { dedupeMs: 5000 });
       }
       offRouteCount = 0;
@@ -2267,6 +2303,13 @@
     // nearest-past-beacon is just the one immediately behind them.
     if (newBeaconIdx >= beaconIdx) return;
 
+    testEvent("backtrack", {
+      fromIdx: beaconIdx,
+      toIdx: newBeaconIdx,
+      pastIdx,
+      maxAlongFt,
+      userAlongFt,
+    });
     beaconIdx = newBeaconIdx;
     // Re-baseline forward progress from here so subsequent transitions are
     // measured against the new position, not the pre-backtrack peak.
@@ -2597,14 +2640,7 @@
     try {
       await s.start(trip, {
         settings: testAppSettings(),
-        derived: {
-          totalBeacons,
-          routeTotalFt,
-          beaconAlongFts: [...beaconAlongFts],
-          beaconTurns: beaconTurnList,
-          arrivalRadiusFt,
-          innerRadiusFt,
-        },
+        derived: testDerived(),
       });
       // Navigation may have stopped (or test mode gone off) meanwhile.
       if (!running && !startingNav) {
@@ -2612,6 +2648,8 @@
         return;
       }
       testSession = s;
+      // Every message that passes announce()'s dedupe = one `speech` event.
+      setAnnounceTap((text, info) => testEvent("speech", { text, ...info }));
     } catch (e) {
       console.warn("[testLog] session start failed", e);
       announce("Test logging could not start.", { dedupeMs: 5000 });
@@ -2624,7 +2662,30 @@
     const s = testSession;
     testSession = null;
     testTick = null;
+    setAnnounceTap(null);
     if (s) await s.end(reason);
+  }
+
+  /** Trip data derived in this component (not stored on the Trip): logged
+   *  in `meta` and again with each `reroute`. */
+  function testDerived(): Record<string, unknown> {
+    return {
+      totalBeacons,
+      routeTotalFt,
+      beaconAlongFts: [...beaconAlongFts],
+      beaconTurns: beaconTurnList,
+      arrivalRadiusFt,
+      innerRadiusFt,
+    };
+  }
+
+  /** Log one `event` (test mode only) with the shared context plus the
+   *  type's own fields. A no-op when no session is recording, so the
+   *  call sites cost one null check with the flag off. */
+  function testEvent(type: string, extra: Record<string, unknown> = {}): void {
+    const s = testSession;
+    if (!s) return;
+    s.event(type, { ...testEventCtx(), ...extra });
   }
 
   /** The context every test event carries (beacon, distances, positions). */
@@ -2724,7 +2785,10 @@
   const unsubTestMode = testModeStore.subscribe((on) => {
     if (!running) return;
     if (on) void startTestSession();
-    else void endTestSession("test_mode_off");
+    else {
+      testEvent("test_mode_off");
+      void endTestSession("test_mode_off");
+    }
   });
   onDestroy(unsubTestMode);
 
@@ -2870,6 +2934,7 @@
       const approachFt = Math.max(APPROACH_MIN_FT, speedFps * APPROACH_SEC);
       if (aheadFt > arrivalRadiusFt && aheadFt <= approachFt) {
         approachAnnouncedIdx = idx;
+        testEvent("approach_cue", { turnIdx: idx, kind: turn.kind, cueAheadFt: aheadFt, approachFt });
         announce(`${sentence(turn.phrase)} in about ${roundFt(aheadFt)} feet.`, {
           dedupeMs: 4000,
         });
@@ -2884,6 +2949,7 @@
     if (inOuter && armedIdx !== idx && (aheadFt == null || aheadFt >= -PASSED_FT)) {
       armedIdx = idx;
       if (speaksTurn) {
+        testEvent("coming_up", { turnIdx: idx, kind: turn.kind, cueAheadFt: aheadFt });
         const comingUp =
           turn.kind === "uturn" ? "U-turn coming up." : `${sentence(turn.side!)} turn coming up.`;
         announce(comingUp, { interrupt: true, dedupeMs: 3000 });
@@ -2996,6 +3062,12 @@
       }
       if (aheadFt > warnFt) break;
       hazardsAnnounced.add(i);
+      testEvent("hazard_cue", {
+        hazardIdx: i,
+        hazardAheadFt: aheadFt,
+        warnFt,
+        description: h.description,
+      });
       void crossingHaptic();
       announce(
         `Caution: ${h.description} mapped ${fmtDist(Math.max(0, aheadFt))} ahead. ` +
@@ -3045,6 +3117,7 @@
     }
     rerouting = true;
     lastRerouteAt = Date.now();
+    testEvent("reroute_start", { reason });
     announce(
       reason === "auto" ? "Off route. Re-routing from here." : "Re-routing from here.",
       { interrupt: true },
@@ -3071,6 +3144,15 @@
         rerouteCount: (t.rerouteCount ?? 0) + 1,
       });
       adoptTrip(next);
+      // The new trip replaces the one in `meta`: fixes after this event
+      // index into these beacons.
+      testEvent("reroute", {
+        reason,
+        ok: true,
+        planRef: (next as Trip & { planRef?: string }).planRef ?? null,
+        trip: next,
+        derived: testDerived(),
+      });
       const beacons = Math.max(0, next.tune.result.beacons.length - 1);
       const lenFt = polylineLengthFt(next.route.coords);
       const dest = next.roundtrip ? "back to your start" : "to your destination";
@@ -3081,6 +3163,7 @@
       );
     } catch (e) {
       const msg = e instanceof PlanError ? e.message : (e as Error).message;
+      testEvent("reroute", { reason, ok: false, error: msg });
       announce(`Re-routing failed: ${msg} Keep following the original route.`, {
         interrupt: true,
       });

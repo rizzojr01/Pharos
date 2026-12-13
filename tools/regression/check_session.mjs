@@ -12,16 +12,38 @@
  * record; fix records are not duplicated; summary.json fixCount, longest
  * gap and event counts equal counts from the files; per-fix fields present.
  *
+ * Events (T1.7): every event has the shared context (beaconIdx, aheadFt,
+ * distFt, raw, nav), lies inside the session, and has a known type. With a
+ * cue log (the run's simtest/cues.jsonl, found automatically, or
+ * --cues <browser result .json>): every spoken cue appears as a `speech`
+ * event with the same text, in order, and the `turn_now` events match the
+ * "... now. Beacon N of M." cues one for one (CP2 pass rule).
+ *
  * Usage: node tools/regression/check_session.mjs runs/<name> [--reason arrived]
+ *          [--cues runs/<name>.json]
  * Exits 1 on a failure.
  */
 import fs from "node:fs";
 import path from "node:path";
+import { loadCues } from "./compare_sim.mjs";
+
+/** Event types the app logs (plan.md "Event types", plus as-built extras). */
+const EVENT_TYPES = new Set([
+  "approach_cue", "coming_up", "turn_now", "beacon_confirmed", "beacon_missed",
+  "beacons_skipped", "crossing_cue", "hazard_cue", "off_route", "back_on_route",
+  "backtrack", "reroute_start", "reroute", "arrived", "strategy_change",
+  "app_background", "app_foreground", "gps_gap", "speech", "test_mode_off",
+]);
+/** A turn-now cue as Navigate speaks it ("Turn left now. Beacon 3 of 21."). */
+const TURN_NOW_RE = / now\. Beacon \d+ of \d+\./;
 
 const argv = process.argv.slice(2);
 const run = argv[0];
 const ri = argv.indexOf("--reason");
 const wantReason = ri >= 0 ? argv[ri + 1] : null;
+const ci = argv.indexOf("--cues");
+const cuesPath = ci >= 0 ? argv[ci + 1]
+  : fs.existsSync(path.join(run, "simtest", "cues.jsonl")) ? run : null;
 const fails = [];
 const fail = (m) => fails.push(m);
 const jsonl = (p) => (fs.existsSync(p) ? fs.readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -69,6 +91,36 @@ for (const sid of sids) {
   const ev = an.filter((r) => r.k === "event").reduce((m, r) => ((m[r.type] = (m[r.type] ?? 0) + 1), m), {});
   if (JSON.stringify(Object.entries(ev).sort()) !== JSON.stringify(Object.entries(summary.eventsByType).sort())) {
     fail(`summary events ${JSON.stringify(summary.eventsByType)} != ${JSON.stringify(ev)}`);
+  }
+  // Events: shared context, inside the session, known type.
+  const events = an.filter((r) => r.k === "event");
+  const tEnd = end?.t ?? Infinity;
+  for (const e of events) {
+    if (!EVENT_TYPES.has(e.type)) fail(`unknown event type ${e.type}`);
+    for (const k of ["beaconIdx", "aheadFt", "distFt", "raw", "nav"]) {
+      if (!(k in e)) { fail(`${e.type} event at t=${e.t} without ${k}`); break; }
+    }
+    if (e.t < an[0].t || e.t > tEnd) fail(`${e.type} event at t=${e.t} outside the session`);
+  }
+  for (const e of events.filter((x) => x.type === "beacon_confirmed")) {
+    if (!["along", "circle", "final"].includes(e.rule)) fail(`beacon_confirmed with rule ${e.rule}`);
+  }
+  // Against the cue log: speech texts in order, turn_now one for one.
+  if (cuesPath) {
+    const cues = loadCues(cuesPath).map((c) => c.text);
+    const speech = events.filter((e) => e.type === "speech").map((e) => e.text);
+    let j = 0;
+    const unmatched = [];
+    for (const c of cues) {
+      const at = speech.indexOf(c, j);
+      if (at < 0) unmatched.push(c); else j = at + 1;
+    }
+    if (unmatched.length) fail(`${unmatched.length} cues with no speech event: ${unmatched.slice(0, 3).join(" | ")}`);
+    const turnCues = cues.filter((c) => TURN_NOW_RE.test(c)).length;
+    const turnEvents = events.filter((e) => e.type === "turn_now").length;
+    if (turnCues !== turnEvents) fail(`turn_now events ${turnEvents} != turn-now cues ${turnCues}`);
+    console.log(`  cues ${cues.length}: all in speech events in order${unmatched.length ? " (NO)" : ""}; ` +
+      `turn_now ${turnEvents} vs cues ${turnCues}`);
   }
   const proc = fixes.map((f) => f.procMs).filter((x) => typeof x === "number").sort((a, b) => a - b);
   const kinds = an.reduce((m, r) => ((m[r.k] = (m[r.k] ?? 0) + 1), m), {});

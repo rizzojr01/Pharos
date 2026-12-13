@@ -102,12 +102,39 @@ export interface SpeakOptions {
   silent?: boolean;
 }
 
+/** What the announce tap sees for each message that passed dedupe. */
+export interface AnnounceTapInfo {
+  /** False when only the aria-live region is updated (silent, or
+   *  read-aloud off). */
+  spoken: boolean;
+  interrupt: boolean;
+}
+
+let announceTap: ((message: string, info: AnnounceTapInfo) => void) | null = null;
+
+/** Observe every message announce() lets through (after dedupe). Test mode
+ *  uses it to log each spoken text as a `speech` event; pass null to stop.
+ *  One listener only: the recorder is the sole user. */
+export function setAnnounceTap(
+  fn: ((message: string, info: AnnounceTapInfo) => void) | null,
+): void {
+  announceTap = fn;
+}
+
 export function announce(message: string, opts: SpeakOptions = {}): void {
   const dedupeMs = opts.dedupeMs ?? 2000;
   const now = Date.now();
   if (message === lastSpoken && now - lastSpokenAt < dedupeMs) return;
   lastSpoken = message;
   lastSpokenAt = now;
+  if (announceTap) {
+    try {
+      announceTap(message, {
+        spoken: !opts.silent && speechEnabled,
+        interrupt: !!opts.interrupt,
+      });
+    } catch { /* a logging failure must never block speech */ }
+  }
 
   // Update the aria-live region (screen readers pick this up).
   liveAnnouncement.set("");
