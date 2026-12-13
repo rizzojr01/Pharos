@@ -96,6 +96,19 @@ checkpoint can be re-run exactly.
 The **browser regression walk** (`tools/regression`, recorded at CP0) also runs
 at every checkpoint: same trip, same track, exact cue comparison.
 
+**Testing between checkpoints (decided 2026-12-13).** The full gate (every
+scenario, flag-off in browser and Simulator, tag, notes) runs only at
+checkpoints. Between them, each task runs the tests that match what it changed:
+| What changed | Run | Time |
+|---|---|---|
+| Any task | `npm test` + `npm run check` | ~15 s |
+| A pure module with nothing wired in yet | only the line above | — |
+| Navigate.svelte or the navigation path | + one browser walk (`npm run regression`, add `-- --test-mode` when test-mode code changed) | ~15 s each |
+| Swift / native code | + one Simulator run exercising the new code, short (`--duration 150`) unless it touches arrival | 3–8 min |
+| Checkpoint | everything in "At every checkpoint" plus the CP's scenarios | 30–60 min |
+The flag-off Simulator walk runs only at checkpoints and after Swift changes:
+the browser walk already covers the shared navigation logic exactly.
+
 **What the Simulator cannot test** (recorded as "not verified on hardware" in
 `checkpoints.md`; the code paths are covered by unit tests only):
 | Not available in the Simulator | Effect on the plan |
