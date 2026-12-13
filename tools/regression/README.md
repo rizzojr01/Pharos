@@ -27,8 +27,9 @@ Chrome with Playwright (fresh profile every run, headless; `--headed` to
 watch), runs the harness, writes `runs/<out>.json` and compares it with
 `baseline_cp0.json`. With `--test-mode` it also copies the recorded web
 session to `runs/<out>/PharosTestLogs/` and runs `check_session.mjs`.
-Every request not to localhost is blocked (logged as "blocked external
-requests"), so walks never reach the Fly servers; a re-route fails offline.
+The walk uses the network like the app does. `--offline` blocks every
+request not to localhost (listed as "blocked external requests"), for a run
+that must not depend on servers; a re-route then fails and logs `ok:false`.
 Other tracks/trips: `-- --test-mode --no-compare --track reference_track_detour.json
 --out bw_detour`, or `--trip reference_trip_xh.json`.
 About 15 s. Page errors are listed but don't fail the run; a clean walk

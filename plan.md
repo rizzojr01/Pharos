@@ -17,10 +17,14 @@ screens and no shipping polish.
 
 1. **Flag off = today's app, unchanged.** No logging, no extra work per fix, no UI
    changes. Every new code path checks the `test` flag.
-2. **All data on our own devices and accounts.** Nothing goes to `pharos-nl`,
-   `pharos-osrm` or `pharos-overpass`. Those Fly apps and the upstream repo
-   (`arikanev/Pharos`) are Ari's, and we can't read data back from them. Our fork
-   is `rizzojr01/Pharos`.
+2. **Log everything locally; servers are fine.** The app may keep using (and should
+   prefer) Ari's Fly servers (`pharos-nl`, `pharos-osrm`, `pharos-overpass`) and the
+   public ones. But only Ari can read data on his servers, so in test mode every
+   request the app sends and every response it gets is also saved on our own
+   devices (T1.9), and nothing we need lives only on a server. Test logs themselves
+   stay on our devices and accounts. Upstream repo `arikanev/Pharos` is Ari's; our
+   fork is `rizzojr01/Pharos`. (Corrected 2026-12-13: an earlier version said
+   nothing may go to Ari's servers.)
 3. **Never miss a GPS fix.** Raw fixes are written in the native iOS layer, before
    any app logic.
 4. **Project conventions:** coordinates `[lon, lat]`, distances in feet. Pure,
@@ -503,8 +507,9 @@ One `testSession?.event(...)` call at each site in `Navigate.svelte`:
 - `check_session.mjs` now checks events (context fields, known type, inside the
   session, confirm rule) and, given the cue log, that every cue is a `speech` event in
   order and `turn_now` events = turn-now cues one for one (CP2 rule).
-- `browser_walk.mjs` blocks every non-localhost request (it used to reach
-  pharos-overpass during the walk), so a re-route fails offline and logs `ok:false`.
+- `browser_walk.mjs` uses the network as the app does (`--offline` blocks every
+  non-localhost request, for a walk that must not depend on servers; a re-route then
+  fails and logs `ok:false`).
 - Checked in the browser (all PASS, turn_now = cues): reference (9 types), detour and
   doubleback (+ backtrack, reroute_start/reroute, beacons_skipped),
   `reference_trip_xh.json` (reference trip + one synthetic crossing and hazard:
@@ -520,19 +525,32 @@ One `testSession?.event(...)` call at each site in `Navigate.svelte`:
 - "Undo mark" for 10 s after a tap; this logs a truth record with `undone:true`
   rather than deleting anything.
 
-### T1.9 Plan-time capture of server responses (M)
-- Those servers are Ari's and can't be queried later, so in test mode keep the raw
-  responses locally.
-- `lib/routing.ts`: keep the raw OSRM/Valhalla JSON. `lib/overpass.ts`: keep the
-  raw Overpass JSON for each query. `lib/nlRoute.ts`: keep the request utterance +
-  parsed response. Nominatim geocode results too.
-- `lib/planTrip.ts buildTrip()`: when test mode is on, collect these into a
-  `planCapture` object and write `PharosTestLogs/_plans/<tripId>.json`. The trip
-  gets a `planRef`, which `meta` copies.
-- Mid-walk reroutes go through the same builder, so they write a new plan file and
-  the `reroute` event references it.
-- "Log route" (`routeLog.ts`): in test mode also write the same payload locally to
-  `_plans/<tripId>.logroute.json`.
+### T1.9 Capture every server exchange (M)
+Only Ari can read his servers, so in test mode keep a local copy of everything the
+app sends to and gets back from any server, at plan time and mid-walk:
+| Caller | Server | When |
+|---|---|---|
+| `lib/routing.ts` | pharos-osrm, routing.openstreetmap.de, router.project-osrm.org, Valhalla; Nominatim geocode | planning, re-route |
+| `lib/overpass.ts` (crossings, hazards, forks, surface, nearby) | pharos-overpass, kumi, overpass-api.de | planning, re-route, **nearby watcher mid-walk** |
+| `lib/nlRoute.ts` | pharos-nl `/nl-route` (+ its own Overpass queries) | NL planning |
+| `lib/routeLog.ts` | pharos-nl `/log-route` | "Log route" |
+| Swift: scene describe, model downloads | pharos-nl, huggingface.co | camera features |
+- One JS capture point: in test mode wrap `fetch` (installed when the flag is on,
+  removed when off) and write one line per exchange: `t`, duration, caller tag, method,
+  URL, request body, status, response headers, response body (text/JSON in full;
+  binary as size + sha256). Fallback hosts are logged too, so failed attempts show.
+  App assets (`sounds/`, `presets/`) are skipped.
+- Where: `PharosTestLogs/_net/<YYYY-MM-DD>.jsonl` always (also outside a walk, e.g.
+  while planning); during a session also an `net` event in analysis.jsonl pointing at
+  the line, so a reroute or nearby query lines up with the fixes around it.
+- `lib/planTrip.ts buildTrip()`: still writes `_plans/<tripId>.json` (the parsed plan
+  inputs and outputs: route, crossings, hazards, forks, surface, NL parse) with a
+  `planRef` on the trip, copied into `meta` and into each `reroute` event.
+- Swift (`URLSession` callers): log method, URL, status, bytes and duration to the
+  same day file via the native test-log writer; response bodies only when small JSON.
+- Test: unit tests on the wrapper (body capture, binary hashing, errors, removed when
+  the flag goes off: flag off = the original `fetch`); browser walk with a re-route and
+  nearby callouts shows every exchange in `_net/`.
 
 ### T1.10 Native share and export of a session (S)
 - Native plugin method `shareSession({ dir })`: zips the session folder with
@@ -863,8 +881,8 @@ Simulator-only items in "Testing strategy" are verified here for the first time.
 - Offline map tiles (PMTiles of Prospect Park) if signal is ever a problem.
 - Optional live mirror to the laptop over the iPhone hotspot
   (`tools/testlog_receiver.mjs`, which needs `NSAllowsLocalNetworking`).
-- Moving NL / OSRM / Overpass to our own Fly account, since planning depends on
-  Ari's servers.
+- Moving NL / OSRM / Overpass to our own Fly account (optional: T1.9 already keeps a
+  local copy of every exchange, so we don't need Ari for data).
 
 ## Size legend
 S = under half a day · M = about 1 day · L = 2+ days

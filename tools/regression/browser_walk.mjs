@@ -23,7 +23,7 @@
  * Usage (from app/):  npm run regression [-- --test-mode] [-- --out NAME]
  *   node tools/regression/browser_walk.mjs [--out NAME] [--test-mode]
  *        [--baseline baseline_cp0.json] [--track reference_track.json]
- *        [--trip reference_trip.json] [--headed] [--no-compare] [--stacks]
+ *        [--trip reference_trip.json] [--headed] [--no-compare] [--stacks] [--offline]
  * Exit code 0 = IDENTICAL (and session check PASS with --test-mode).
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -45,6 +45,7 @@ const opt = (k, d) => {
   return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[i + 1] : d;
 };
 const testMode = flag("test-mode");
+const offline = process.argv.includes("--offline");
 const out = opt("out", testMode ? "browser_testmode" : "browser_flagoff");
 const baseline = path.resolve(here, opt("baseline", "baseline_cp0.json"));
 const trackPath = path.resolve(here, opt("track", "reference_track.json"));
@@ -100,12 +101,11 @@ let code = 1;
 try {
   browser = await chromium.launch({ channel: "chrome", headless: !flag("headed") });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  // Offline except for our own Vite server: the walk must never reach the
-  // routing / Overpass / NL servers (Ari's Fly apps; plan.md ground rule 2),
-  // and a re-route or geocode must not depend on the network. Blocked
-  // requests fail like no signal does, so a re-route is logged as failed.
+  // --offline: only our own Vite server is reachable, for a walk that must
+  // not depend on servers. Blocked requests fail like no signal does, so a
+  // re-route is logged as failed. Default: the network, as the app uses it.
   const blocked = new Map();
-  await ctx.route("**/*", (route) => {
+  if (offline) await ctx.route("**/*", (route) => {
     const u = new URL(route.request().url());
     if (["localhost", "127.0.0.1", "[::1]"].includes(u.hostname) || u.protocol === "data:" || u.protocol === "blob:") {
       return route.continue();
