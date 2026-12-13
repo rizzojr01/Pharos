@@ -38,6 +38,15 @@ About 15 s. Page errors are listed but don't fail the run; a clean walk
 has none (the old 83 "Illegal invocation" errors came from a broken haptic
 fallback in `a11y.ts`, removed 2026-12-13).
 
+## Simulator extras (Phase 1)
+- `sim_walk.sh --post ACTION` (repeatable) runs after the walk has stopped:
+  `cmd:<driver action>`, `screenshot:NAME`, `sleep:S`. A `share-session`
+  zip is copied to `runs/<name>/share.zip`.
+- `node check_zip.mjs runs/<name>/share.zip`: the zip unzips, every file
+  parses, and it carries its plan and network files.
+- `node check_session.mjs runs/<name> [--reason R] [--marks N --undone M]`:
+  cues from `simtest/cues.jsonl` are matched automatically.
+
 ## Run it by hand (the original procedure)
 1. `cd app && npm run dev` (port 5173) and `node tools/regression/serve.mjs`.
 2. Open http://localhost:5173 in Chrome. In the console:

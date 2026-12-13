@@ -51,6 +51,7 @@ public class BackgroundLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
         CAPPluginMethod(name: "stopTestLog",   returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "testLogStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "testLogInfo",   returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "shareSession",  returnType: CAPPluginReturnPromise),
     ]
 
     /// Test-mode raw logger (nil when no test log is open). Main thread only.
@@ -353,6 +354,51 @@ public class BackgroundLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationMa
             status["received"] = testLogReceived
             status["open"] = true
             call.resolve(status)
+        }
+    }
+
+    /// Extra files for a share zip: `_plans/<name>` or `_net/<name>` only.
+    static func safeExtraPath(_ s: String) -> Bool {
+        return !s.contains("..")
+            && s.range(of: "^_(plans|net)/[A-Za-z0-9._-]+$", options: .regularExpression) != nil
+    }
+
+    /// Share one test session (plan.md T1.10): zip the session folder plus
+    /// the plan / network files it references (`extras`, paths under
+    /// PharosTestLogs) and open the share sheet (AirDrop, Drive, Save to
+    /// Files, ...). `present:false` only builds the zip (Simulator tests).
+    /// Resolves once the sheet is shown, with the zip's path and size.
+    @objc func shareSession(_ call: CAPPluginCall) {
+        guard let dir = call.getString("dir"), Self.safeDirName(dir) else {
+            call.reject("shareSession needs a plain folder name in `dir`")
+            return
+        }
+        let extras = (call.getArray("extras", String.self) ?? []).filter(Self.safeExtraPath)
+        let present = call.getBool("present") ?? true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let out = try SessionExporter.zip(dir: dir, extras: extras)
+                DispatchQueue.main.async {
+                    var presented = false
+                    if present, let vc = self?.bridge?.viewController {
+                        let sheet = UIActivityViewController(activityItems: [out.zip], applicationActivities: nil)
+                        // iPad: a popover needs an anchor.
+                        sheet.popoverPresentationController?.sourceView = vc.view
+                        sheet.popoverPresentationController?.sourceRect =
+                            CGRect(x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 0, height: 0)
+                        vc.present(sheet, animated: true)
+                        presented = true
+                    }
+                    call.resolve([
+                        "zip": out.zip.path,
+                        "bytes": out.bytes,
+                        "files": out.files,
+                        "presented": presented,
+                    ])
+                }
+            } catch {
+                call.reject("could not export \(dir): \(error.localizedDescription)")
+            }
         }
     }
 
@@ -799,5 +845,80 @@ public class NativeSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesize
             notifyListeners("speechState", data: ["speaking": false])
         }
         releaseSessionIfIdle()
+    }
+}
+
+
+/// Builds a session's share zip (plan.md T1.10).
+///
+/// Why: one walk's data is spread over PharosTestLogs: the session folder
+/// (<sid>/gps.jsonl, analysis.jsonl, ...), the plan files it references
+/// (_plans/) and the network day files (_net/). The zip carries all of it
+/// so a shared walk is complete on its own. Layout once unzipped:
+///   <sid>/gps.jsonl, <sid>/analysis.jsonl, ...   (the session's files)
+///   <sid>/_plans/<planId>.json, <sid>/_net/<day>[.native].jsonl
+/// It is staged in tmp/PharosShare/<sid>/ and zipped with NSFileCoordinator's
+/// `.forUploading` (built in; no zip library). The zip is left at
+/// tmp/PharosShare/<sid>.zip until the next export of that session.
+enum SessionExporter {
+    struct Output {
+        let zip: URL
+        let bytes: Int64
+        let files: [String]
+    }
+
+    enum ExportError: LocalizedError {
+        case noSession(String)
+        case zipFailed(String)
+        var errorDescription: String? {
+            switch self {
+            case .noSession(let d): return "no session folder \(d)"
+            case .zipFailed(let m): return "zip failed: \(m)"
+            }
+        }
+    }
+
+    static func zip(dir: String, extras: [String]) throws -> Output {
+        let fm = FileManager.default
+        guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            throw ExportError.noSession(dir)
+        }
+        let root = docs.appendingPathComponent("PharosTestLogs", isDirectory: true)
+        let session = root.appendingPathComponent(dir, isDirectory: true)
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: session.path, isDirectory: &isDir), isDir.boolValue else {
+            throw ExportError.noSession(dir)
+        }
+        let shareRoot = fm.temporaryDirectory.appendingPathComponent("PharosShare", isDirectory: true)
+        let stage = shareRoot.appendingPathComponent(dir, isDirectory: true)
+        let zipURL = shareRoot.appendingPathComponent("\(dir).zip")
+        try? fm.removeItem(at: stage)
+        try? fm.removeItem(at: zipURL)
+        try fm.createDirectory(at: stage, withIntermediateDirectories: true)
+
+        var files: [String] = []
+        for name in try fm.contentsOfDirectory(atPath: session.path) where !name.hasPrefix(".") {
+            try fm.copyItem(at: session.appendingPathComponent(name), to: stage.appendingPathComponent(name))
+            files.append(name)
+        }
+        for rel in extras {
+            let src = root.appendingPathComponent(rel)
+            guard fm.fileExists(atPath: src.path) else { continue }
+            let dst = stage.appendingPathComponent(rel)
+            try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: src, to: dst)
+            files.append(rel)
+        }
+
+        var coordError: NSError?
+        var copyError: Error?
+        NSFileCoordinator().coordinate(readingItemAt: stage, options: .forUploading, error: &coordError) { tmpZip in
+            // The coordinator's zip only lives inside this block.
+            do { try fm.copyItem(at: tmpZip, to: zipURL) } catch { copyError = error }
+        }
+        if let e = coordError ?? copyError { throw ExportError.zipFailed(e.localizedDescription) }
+        try? fm.removeItem(at: stage)
+        let bytes = (try? fm.attributesOfItem(atPath: zipURL.path)[.size] as? NSNumber)?.int64Value ?? -1
+        return Output(zip: zipURL, bytes: bytes, files: files.sorted())
     }
 }

@@ -23,6 +23,11 @@
 #                                      or not (default: wait for arrival)
 #       [--pre ACTION]...              driver action sent before load-trip
 #                                      (repeatable), e.g. --pre 'test-mode?on=1'
+#       [--post ACTION]...             after the walk, once navigation has
+#                                      stopped (repeatable): cmd:<driver action>,
+#                                      screenshot:NAME (NAME.png in the run
+#                                      folder) or sleep:S. If a share-session
+#                                      made a zip, it is copied to share.zip.
 #
 # ACTION is one of:
 #   background | foreground | terminate | launch | cmd:<driver action>[?k=v&...]
@@ -55,6 +60,7 @@ INTERVAL=1
 FIXED_DUR=""
 ATS=()
 PRES=()
+POSTS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT="$2"; shift 2 ;;
@@ -65,6 +71,7 @@ while [[ $# -gt 0 ]]; do
     --interval) INTERVAL="$2"; shift 2 ;;
     --duration) FIXED_DUR="$2"; shift 2 ;;
     --pre) PRES+=("$2"); shift 2 ;;
+    --post) POSTS+=("$2"); shift 2 ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -239,15 +246,34 @@ ELAPSED=$(( $(date +%s) - T0 ))
 log "walk done; collecting"
 send dump-state || log "warning: no ack for dump-state"
 cp "$DOCS/simtest/state.json" "$RUN/state_end.json" 2>/dev/null || true
-if grep -q '"nativeLog":{[^}]*"open":true' "$DOCS/simtest/state.json" 2>/dev/null; then
+# Close the native log only if this run opened it directly (CP1-style
+# native-log-start). A test-mode session owns its own log: closing it here,
+# before `stop`, would strip seq from the session's last fixes.
+if [[ "${ATS[*]+${ATS[*]}} ${PRES[*]+${PRES[*]}}" == *native-log-start* ]] &&
+   grep -q '"nativeLog":{[^}]*"open":true' "$DOCS/simtest/state.json" 2>/dev/null; then
   send native-log-stop || log "warning: no ack for native-log-stop"
 fi
 send stop || log "warning: no ack for stop"
+for post in "${POSTS[@]+"${POSTS[@]}"}"; do
+  log "post: $post"
+  case "$post" in
+    cmd:*) send "${post#cmd:}" || log "warning: no ack for ${post#cmd:}"
+           last_ok || log "warning: ${post#cmd:} failed: $(grep "\"id\":\"$LAST_ID\"" "$DOCS/simtest/actions.jsonl")" ;;
+    screenshot:*) xcrun simctl io "$UDID" screenshot "$RUN/${post#screenshot:}.png" >/dev/null 2>&1 \
+                    || log "warning: screenshot failed" ;;
+    sleep:*) sleep "${post#sleep:}" ;;
+    *) log "unknown post action $post"; exit 2 ;;
+  esac
+done
+if [[ -s "$DOCS/simtest/share.json" ]]; then
+  ZIP=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).zip)' "$DOCS/simtest/share.json")
+  cp "$ZIP" "$RUN/share.zip" && log "share zip -> $RUN/share.zip" || log "warning: share zip $ZIP not found"
+fi
 xcrun simctl location "$UDID" clear || true
 kill $SAMPLER 2>/dev/null || true
 cp -R "$DOCS/simtest" "$RUN/simtest"
 [[ -d "$DOCS/PharosTestLogs" ]] && cp -R "$DOCS/PharosTestLogs" "$RUN/PharosTestLogs"
 cat > "$RUN/run.json" <<EOF
-{"out":"$OUT","trip":"$(basename "$TRIP")","track":"$(basename "$TRACK")","speed":$SPEED,"interval":$INTERVAL,"fixedDurationS":${FIXED_DUR:-null},"durationS":$DUR,"elapsedS":$ELAPSED,"arrived":$ARRIVED,"t0":$T0,"at":"${ATS[*]+${ATS[*]}}"}
+{"out":"$OUT","trip":"$(basename "$TRIP")","track":"$(basename "$TRACK")","speed":$SPEED,"interval":$INTERVAL,"fixedDurationS":${FIXED_DUR:-null},"durationS":$DUR,"elapsedS":$ELAPSED,"arrived":$ARRIVED,"t0":$T0,"at":"${ATS[*]+${ATS[*]}}","post":"${POSTS[*]+${POSTS[*]}}"}
 EOF
 log "done -> $RUN ($(wc -l < "$RUN/simtest/cues.jsonl" | tr -d ' ') cues)"

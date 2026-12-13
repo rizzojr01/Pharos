@@ -126,6 +126,7 @@ export interface BackgroundLocationPlugin {
   stopTestLog(): Promise<TestLogStatus>;
   testLogStatus(): Promise<TestLogStatus>;
   testLogInfo(): Promise<TestLogInfo>;
+  shareSession(opts: { dir: string; extras: string[]; present: boolean }): Promise<ShareSessionResult>;
   addListener(
     event: "location",
     cb: (fix: BackgroundLocationFix) => void,
@@ -218,6 +219,31 @@ export async function safeStopTestLog(): Promise<TestLogStatus | null> {
 export async function safeTestLogStatus(): Promise<TestLogStatus | null> {
   try {
     return await Native.testLogStatus();
+  } catch {
+    return null;
+  }
+}
+
+/** What shareSession built (T1.10). */
+export interface ShareSessionResult {
+  /** Absolute path of the zip (app tmp folder). */
+  zip: string;
+  bytes: number;
+  /** Files in the zip, relative to its top folder. */
+  files: string[];
+  /** Whether the share sheet was opened. */
+  presented: boolean;
+}
+
+/** Zip a test session (+ its plan / network files) and open the share
+ *  sheet. null when the native plugin is absent (web) or the export fails. */
+export async function safeShareSession(
+  dir: string,
+  extras: string[],
+  present = true,
+): Promise<ShareSessionResult | null> {
+  try {
+    return await Native.shareSession({ dir, extras, present });
   } catch {
     return null;
   }

@@ -54,7 +54,8 @@
     testModeStore,
     type CarryPosition,
   } from "./lib/testMode";
-  import { activeNetCapture, netSummary } from "./lib/netLog";
+  import { activeNetCapture, netSummary, shareExtras } from "./lib/netLog";
+  import { safeShareSession, type ShareSessionResult } from "./lib/backgroundLocation";
   import {
     buildTruthRecord,
     MARK_UNDO_MS,
@@ -2657,6 +2658,12 @@
         return;
       }
       testSession = s;
+      testShare = {
+        sid: s.sid,
+        startedAt: Date.now(),
+        endedAt: null,
+        planRefs: trip?.planRef ? [trip.planRef] : [],
+      };
       markCount = 0;
       clearMarkUndo();
       // Every message that passes announce()'s dedupe = one `speech` event.
@@ -2680,7 +2687,39 @@
     unsubTestNet?.();
     unsubTestNet = null;
     clearMarkUndo();
-    if (s) await s.end(reason);
+    if (!s) return;
+    const endedAt = Date.now();
+    await s.end(reason);
+    // Shareable only once the end record and summary.json are on disk.
+    if (testShare?.sid === s.sid) testShare = { ...testShare, endedAt };
+  }
+
+  // ---- Share (T1.10): the last session, once it has ended.
+  let testShare = $state<{
+    sid: string;
+    startedAt: number;
+    endedAt: number | null;
+    planRefs: string[];
+  } | null>(null);
+  let sharing = $state(false);
+
+  /** Zip the last test session (+ its plan and network files) and open
+   *  the share sheet. `present:false` only builds the zip (driver). */
+  async function shareTestSession(present = true): Promise<ShareSessionResult | null> {
+    const info = testShare;
+    if (!info || info.endedAt == null || sharing) return null;
+    sharing = true;
+    try {
+      const r = await safeShareSession(
+        info.sid,
+        shareExtras(info.planRefs, info.startedAt, info.endedAt),
+        present,
+      );
+      if (!r) announce("Could not share the test log. Sharing needs the iPhone app.", { interrupt: true });
+      return r;
+    } finally {
+      sharing = false;
+    }
   }
 
   // ---- Mark corner (T1.8): ground-truth taps while a session records.
@@ -2965,6 +3004,7 @@
         start: () => start(),
         stop: () => stop(),
         markCorner: () => markCorner(),
+        shareSession: (present) => shareTestSession(present),
         undoMark: () => undoMark(),
         navState: () => ({
           running, arrived, beaconIdx, totalBeacons, error,
@@ -3216,6 +3256,7 @@
       adoptTrip(next);
       // The new trip replaces the one in `meta`: fixes after this event
       // index into these beacons.
+      if (testShare && next.planRef) testShare = { ...testShare, planRefs: [...testShare.planRefs, next.planRef] };
       testEvent("reroute", {
         reason,
         ok: true,
@@ -3926,6 +3967,11 @@
       <button type="button" onclick={onExit}>Back to plan</button>
     {/if}
 
+    {#if testShare?.endedAt != null && !running}
+      <button type="button" class="big" onclick={() => void shareTestSession()} disabled={sharing}>
+        {sharing ? "Preparing test log..." : "Share test log"}
+      </button>
+    {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   {/if}
 </section>

@@ -429,3 +429,27 @@ export function planId(savedAt: number, slug: string): string {
   return `${dayStamp(d)}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}` +
     `-${p(d.getMilliseconds(), 3)}_${slug}`;
 }
+
+/**
+ * Files outside a session folder that its share zip (T1.10) must carry,
+ * as paths under PharosTestLogs: the plan files it references and the
+ * network day files (JS and native) for every local day the walk touched.
+ * Missing files are skipped by the native exporter.
+ */
+export function shareExtras(
+  planRefs: readonly (string | null | undefined)[],
+  startMs: number,
+  endMs: number,
+): string[] {
+  const out = new Set<string>();
+  for (const p of planRefs) if (p && /^_plans\/[A-Za-z0-9._-]+$/.test(p)) out.add(p);
+  const d = new Date(startMs);
+  d.setHours(0, 0, 0, 0);
+  for (let i = 0; i < 31 && d.getTime() <= endMs; i++) {
+    const day = dayStamp(d);
+    out.add(`_net/${day}.jsonl`);
+    out.add(`_net/${day}.native.jsonl`);
+    d.setDate(d.getDate() + 1);
+  }
+  return [...out];
+}

@@ -37,6 +37,10 @@
  * calls the plugin); here it is only acknowledged. `dump-state` adds the
  * native logger's live counters (`nativeLog`).
  *
+ * `share-session?present=1|0` runs Share test log for the last ended
+ * session (T1.10) and writes the result (zip path, size, files) to
+ * share.json; present=0 builds the zip without opening the share sheet.
+ *
  * `plan-preset?name=` / `plan-nl?text=` plan a trip the way the Plan
  * screen's buttons do (T1.9 planning capture; Plan must be open).
  *
@@ -76,6 +80,9 @@ export interface SimHooks {
   /** Navigate.svelte: Mark corner / Undo mark (false = nothing to do). */
   markCorner?: () => boolean;
   undoMark?: () => boolean;
+  /** Navigate.svelte: Share test log for the last ended session (T1.10);
+   *  null = nothing to share or the export failed. */
+  shareSession?: (present: boolean) => Promise<unknown>;
   /** Plan.svelte: plan from a preset / an utterance; returns what happened
    *  ("planned", "clarify: ...", "failed: ..."). */
   planPreset?: (name: string) => Promise<string>;
@@ -172,6 +179,13 @@ export async function dispatchSimAction(
         if (!fn) return { ok: false, msg: `no ${preset ? "planPreset" : "planNl"} hook (Plan not open)` };
         const r = await fn(arg);
         return { ok: r === "planned", msg: r };
+      }
+      case "share-session": {
+        if (!h.shareSession) return { ok: false, msg: "no shareSession hook (Navigate not open)" };
+        const r = await h.shareSession(params.present !== "0");
+        if (!r) return { ok: false, msg: "nothing shared (no ended session, or export failed)" };
+        await io.write(`${SIMTEST_DIR}/share.json`, JSON.stringify({ t: Date.now(), ...(r as object) }));
+        return { ok: true, msg: "shared" };
       }
       case "mark-corner":
         if (!h.markCorner) return { ok: false, msg: "no markCorner hook (Navigate not open)" };

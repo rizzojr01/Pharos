@@ -221,3 +221,17 @@ function fetchVia(cap: NetCapture, url: string, init: RequestInit): Promise<Resp
   const t = (cap as unknown as { target: { fetch: typeof fetch } }).target;
   return t.fetch(url, init);
 }
+
+describe("shareExtras (T1.10)", () => {
+  it("lists plan files and the net day files for each day walked", async () => {
+    const { shareExtras } = await import("../src/lib/netLog");
+    const start = new Date(2026, 11, 13, 23, 50).getTime();
+    const end = new Date(2026, 11, 14, 0, 20).getTime(); // past midnight
+    expect(shareExtras(["_plans/a.json", null, "_plans/a.json", "../evil", "_plans/b c.json"], start, end)).toEqual([
+      "_plans/a.json",
+      "_net/2026-12-13.jsonl", "_net/2026-12-13.native.jsonl",
+      "_net/2026-12-14.jsonl", "_net/2026-12-14.native.jsonl",
+    ]);
+    expect(shareExtras([], start, start)).toEqual(["_net/2026-12-13.jsonl", "_net/2026-12-13.native.jsonl"]);
+  });
+});

@@ -215,3 +215,16 @@ describe("plan-preset / plan-nl (T1.9)", () => {
     expect((await dispatchSimAction("plan-preset", { name: "x" }, {}, io)).msg).toMatch(/no planPreset hook/);
   });
 });
+
+describe("share-session (T1.10)", () => {
+  it("passes present through and writes the result to share.json", async () => {
+    const io = memIo();
+    const seen: boolean[] = [];
+    const h = { shareSession: async (p: boolean) => (seen.push(p), { zip: "/tmp/x.zip", bytes: 9, files: ["gps.jsonl"] }) };
+    expect(await dispatchSimAction("share-session", { present: "0" }, h, io)).toEqual({ ok: true, msg: "shared" });
+    expect(await dispatchSimAction("share-session", {}, h, io)).toEqual({ ok: true, msg: "shared" });
+    expect(seen).toEqual([false, true]);
+    expect(JSON.parse(io.files["simtest/share.json"])).toMatchObject({ zip: "/tmp/x.zip", bytes: 9 });
+    expect((await dispatchSimAction("share-session", {}, { shareSession: async () => null }, io)).ok).toBe(false);
+  });
+});

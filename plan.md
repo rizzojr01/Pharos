@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP1 passed (2026-12-13): T1.1–T1.9 done. Next: T1.10 and CP2.
+**Status:** CP1 passed (2026-12-13): T1.1–T1.10 done. Next: CP2.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -597,12 +597,34 @@ app sends to and gets back from any server, at plan time and mid-walk:
   test-mode walk (CapacitorHttp path): exchanges captured with full bodies, session
   PASS, cues MATCH baseline_sim_cp0.
 
-### T1.10 Native share and export of a session (S)
+### T1.10 Native share and export of a session (S) — DONE
 - Native plugin method `shareSession({ dir })`: zips the session folder with
   `NSFileCoordinator` (`.forUploading`, which produces a .zip with no third-party
   library), then presents `UIActivityViewController` for AirDrop, the Google Drive
   app, Save to Files and so on.
 - A Share button on the end-of-walk screen and in Test logs (T3.3).
+
+**As built (2026-12-13):**
+- `BackgroundLocation.shareSession({dir, extras, present})` + Swift `SessionExporter`:
+  stages the session's files plus `extras` (only `_plans/*` / `_net/*`, missing ones
+  skipped) in `tmp/PharosShare/<sid>/`, zips with `NSFileCoordinator(.forUploading)`,
+  keeps `tmp/PharosShare/<sid>.zip`, opens `UIActivityViewController` (iPad popover
+  anchored). Unzipped: `<sid>/gps.jsonl, analysis.jsonl, ..., _plans/..., _net/...`.
+- `netLog.shareExtras(planRefs, start, end)`: the trip's and each re-route's
+  `planRef` + `_net/<day>.jsonl` and `.native.jsonl` for every day walked.
+- Navigate: "Share test log" below the walk controls once the last session has ended
+  (only after `end` + `summary.json` are written), on the paused and arrived screens.
+  Web: spoken "Sharing needs the iPhone app."
+- Driver `share-session?present=1|0` (writes `simtest/share.json`); `sim_walk.sh
+  --post` (cmd:/screenshot:/sleep:) runs after the walk and copies the zip to
+  `runs/<name>/share.zip`; `check_zip.mjs` checks it.
+- `sim_walk.sh` fix: it closed any open native log before `stop`, which in a
+  fixed-duration test-mode run stripped `seq` from the session's last fix; it now
+  closes it only when the run itself sent `native-log-start`.
+- Checked (Simulator): 60 s test-mode walk, stop, share without and with the sheet:
+  zip PASS (5 files incl. `_net/`), session PASS, screenshot of the sheet
+  (`runs/t110_share/share_sheet.png`). Browser walks: flag-off IDENTICAL, test-mode
+  IDENTICAL + PASS.
 
 ### CHECKPOINT CP2: complete, trustworthy walk recordings
 After this checkpoint the recordings are trustworthy. Any walk the app records
