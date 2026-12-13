@@ -102,3 +102,46 @@ stays empty (no compass); `motion.csv` path not exercised (no device motion).
   `40.658073520000002`); harmless, ~10% larger files.
 - `simctl terminate` is a hard kill, so this tested the worst case (no
   `willTerminate` flush).
+
+## CP2: complete, trustworthy walk recordings (2026-12-13) — PASSED
+
+**Phase 1 work since CP1:** T1.7 events (+ speech via the announce tap), T1.8 Mark
+corner, T1.9 local copy of every server exchange (`_net/`, `_plans/`, `planRef`),
+T1.10 Share test log (self-contained zip). Also: the broken `navigator.vibrate`
+fallback removed; ground rule 2 corrected (Ari's servers are fine, everything is
+also logged locally).
+
+**Gate:** `npm test` 337/337 (29 files, parity 11/11), `npm run check` 0 errors,
+browser flag-off walk IDENTICAL to `baseline_cp0.json`, browser test-mode walk
+IDENTICAL + session PASS.
+
+**Simulator runs** (`tools/regression/runs/`, all `check_session.mjs` PASS):
+| Run | What | Result |
+|---|---|---|
+| `cp2_main` | test mode on; marks at the turns at 63 / 217 / 330 s, undo at 220 s; background 90–150 s | 427/427 gps seqs have fix records; longest gap 1014 ms (also in background); 39 cues all logged as speech, turn_now 10 = 10 turn-now cues; 3 marks + 1 undo (separate record), raw error 5–7 ft to the nearest beacon; app_background/foreground events |
+| `cp2_detour` | detour track | off_route ×3, back_on_route ×2, live re-route (OSRM + 4 Overpass captured, plan file + `reroute.planRef`); 45 cues, turn_now 11 = 11 |
+| `cp2_off_mid` | `test-mode?on=0` at 120 s | session ended with an `end` record (reason test_mode_off, `test_mode_off` event); navigation went on and arrived |
+| `cp2_preset` | `plan-preset` of russ_robbie__Route_12, walked; share without and with the sheet | `_plans/<id>.json` with the 4 Overpass planning exchanges, `meta.planRef` = it; share zip PASS (`check_zip.mjs`: 6 files incl. the plan file and `_net/`, every file parses); sheet screenshot `runs/cp2_preset/share_sheet.png` |
+| `cp2_nl` | `plan-nl` "Walk to Grand Army Plaza in Brooklyn", 40 s | plan file with nlContext Overpass, pharos-nl `/nl-route` (utterance + full response), Nominatim, OSRM, 4 Overpass; `meta.planRef` matches |
+| `cp2_flagoff` | flag off | cues MATCH `baseline_sim_cp0`; no `PharosTestLogs/` written |
+
+**Harness fixes found during CP2:**
+- `sim_walk.sh` closed any open native log before `stop`; in a fixed-duration test
+  run that stripped `seq` from the session's last fix. Now only when the run itself
+  sent `native-log-start`.
+- `check_session.mjs` compared all of a walk's cues with a session that ended
+  mid-walk; it now uses only the cues spoken while the session recorded.
+- The flag persists in localStorage, so a run after a test-mode run launched with
+  capture on (an empty `_net/` appeared in the first flag-off run). `sim_walk.sh` now
+  turns test mode off at the end of every run; the flag-off run was redone clean.
+- New: `--plan ACTION` (plan instead of load-trip, 180 s ack), `--post ACTION`,
+  share zip pulled to `runs/<name>/share.zip`.
+
+**Open issues / notes:**
+- The first NL attempt ("Take me to the Prospect Park Boathouse") was refused by the
+  app: pharos-nl resolved it to a "Boathouse Drive" ~1,500 miles away. Correct
+  handling of a bad parse, but worth knowing for field use.
+- Native `TestNetLog` (model downloads) compiles but was not exercised: the camera
+  features are absent on the Simulator.
+- A stale system "Open in Pharos?" prompt (from an old `pharos://` link) survived
+  across app launches until the Simulator was rebooted; not caused by the app.

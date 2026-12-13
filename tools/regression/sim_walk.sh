@@ -23,6 +23,10 @@
 #                                      or not (default: wait for arrival)
 #       [--pre ACTION]...              driver action sent before load-trip
 #                                      (repeatable), e.g. --pre 'test-mode?on=1'
+#       [--plan ACTION]                plan the trip with the driver instead of
+#                                      load-trip (180 s ack timeout), e.g.
+#                                      --plan 'plan-preset?name=russ_robbie__Route_12'
+#                                      or --plan 'plan-nl?text=...'; --trip unused
 #       [--post ACTION]...             after the walk, once navigation has
 #                                      stopped (repeatable): cmd:<driver action>,
 #                                      screenshot:NAME (NAME.png in the run
@@ -61,6 +65,7 @@ FIXED_DUR=""
 ATS=()
 PRES=()
 POSTS=()
+PLAN=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT="$2"; shift 2 ;;
@@ -72,6 +77,7 @@ while [[ $# -gt 0 ]]; do
     --duration) FIXED_DUR="$2"; shift 2 ;;
     --pre) PRES+=("$2"); shift 2 ;;
     --post) POSTS+=("$2"); shift 2 ;;
+    --plan) PLAN="$2"; shift 2 ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -129,7 +135,7 @@ CMD_N=0
 LAST_ID=""
 # send "<action>[?k=v&...]"  -- write the command, ping the app, wait for its ack.
 # Returns 1 if the app did not acknowledge within 15 s.
-send() {
+send() { # send <action> [ack timeout s]
   CMD_N=$((CMD_N + 1)); LAST_ID="c$CMD_N"
   node -e '
     const [spec, id, out] = process.argv.slice(1);
@@ -139,7 +145,7 @@ send() {
     require("fs").writeFileSync(out, JSON.stringify({ id, action, params }));
   ' "$1" "$LAST_ID" "$DOCS/simtest/command.json"
   xcrun simctl spawn "$UDID" notifyutil -p org.pharos.simtest.command >/dev/null
-  wait_for 15 "ack for $1" grep -q "\"id\":\"$LAST_ID\"" "$DOCS/simtest/actions.jsonl"
+  wait_for "${2:-15}" "ack for $1" grep -q "\"id\":\"$LAST_ID\"" "$DOCS/simtest/actions.jsonl"
 }
 last_ok() { grep "\"id\":\"$LAST_ID\"" "$DOCS/simtest/actions.jsonl" | grep -q '"ok":true'; }
 nav_running() {
@@ -157,8 +163,13 @@ for pre in "${PRES[@]+"${PRES[@]}"}"; do
   log "pre: $pre"
   send "$pre" && last_ok || { cat "$DOCS/simtest/actions.jsonl"; exit 1; }
 done
-log "loading trip $TRIPFILE"
-send "load-trip?file=$TRIPFILE" && last_ok || { cat "$DOCS/simtest/actions.jsonl"; exit 1; }
+if [[ -n "$PLAN" ]]; then
+  log "planning: $PLAN"
+  send "$PLAN" 180 && last_ok || { cat "$DOCS/simtest/actions.jsonl"; exit 1; }
+else
+  log "loading trip $TRIPFILE"
+  send "load-trip?file=$TRIPFILE" && last_ok || { cat "$DOCS/simtest/actions.jsonl"; exit 1; }
+fi
 # Navigate auto-starts with a trip; fall back to an explicit start.
 if ! wait_for 10 "auto-start" nav_running; then
   log "no auto-start; sending start"
@@ -271,9 +282,13 @@ if [[ -s "$DOCS/simtest/share.json" ]]; then
 fi
 xcrun simctl location "$UDID" clear || true
 kill $SAMPLER 2>/dev/null || true
+# Leave test mode off: the flag persists in localStorage, and the next run
+# must launch with it off (else capture starts at launch, before that run's
+# own test-mode?on=0, and a flag-off run is not clean).
+send "test-mode?on=0" || log "warning: no ack for test-mode?on=0"
 cp -R "$DOCS/simtest" "$RUN/simtest"
 [[ -d "$DOCS/PharosTestLogs" ]] && cp -R "$DOCS/PharosTestLogs" "$RUN/PharosTestLogs"
 cat > "$RUN/run.json" <<EOF
-{"out":"$OUT","trip":"$(basename "$TRIP")","track":"$(basename "$TRACK")","speed":$SPEED,"interval":$INTERVAL,"fixedDurationS":${FIXED_DUR:-null},"durationS":$DUR,"elapsedS":$ELAPSED,"arrived":$ARRIVED,"t0":$T0,"at":"${ATS[*]+${ATS[*]}}","post":"${POSTS[*]+${POSTS[*]}}"}
+{"out":"$OUT","trip":"$(basename "$TRIP")","track":"$(basename "$TRACK")","speed":$SPEED,"interval":$INTERVAL,"fixedDurationS":${FIXED_DUR:-null},"durationS":$DUR,"elapsedS":$ELAPSED,"arrived":$ARRIVED,"t0":$T0,"at":"${ATS[*]+${ATS[*]}}","post":"${POSTS[*]+${POSTS[*]}}","plan":"$PLAN"}
 EOF
 log "done -> $RUN ($(wc -l < "$RUN/simtest/cues.jsonl" | tr -d ' ') cues)"

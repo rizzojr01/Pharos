@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP1 passed (2026-12-13): T1.1–T1.10 done. Next: CP2.
+**Status:** CP2 passed (2026-12-13): Phase 1 (T1.1–T1.10) done. Next: Phase 2 (T2.1) and CP3.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and

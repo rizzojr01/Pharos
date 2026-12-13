@@ -118,7 +118,13 @@ for (const sid of sids) {
   }
   // Against the cue log: speech texts in order, turn_now one for one.
   if (cuesPath) {
-    const cues = loadCues(cuesPath).map((c) => c.text);
+    // Simulator cue logs have wall-clock times: compare only the cues
+    // spoken while this session recorded (test mode can go off mid-walk).
+    // Browser results carry no times; they cover the session as a whole.
+    const simCues = path.join(cuesPath, "simtest", "cues.jsonl");
+    const cues = fs.existsSync(simCues)
+      ? jsonl(simCues).filter((c) => c.t >= an[0].t && c.t <= tEnd).map((c) => c.text)
+      : loadCues(cuesPath).map((c) => c.text);
     const speech = events.filter((e) => e.type === "speech").map((e) => e.text);
     let j = 0;
     const unmatched = [];
