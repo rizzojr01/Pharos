@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP1 passed (2026-12-13): T1.1–T1.5 done. Next: T1.6–T1.10 and CP2.
+**Status:** CP1 passed (2026-12-13): T1.1–T1.6 done. Next: T1.7–T1.10 and CP2.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -420,7 +420,7 @@ log is started and stopped with the driver actions `native-log-start` /
   `flush()`. Driver actions `session-start` / `session-end?reason=` run a real
   session on the last loaded trip (integration check before T1.6).
 
-### T1.6 Hook the session into Navigate (M)
+### T1.6 Hook the session into Navigate (M) — DONE
 - `start()` (~L2260): if test mode is on, `testSession = new TestSession(); await testSession.start(trip, settings)`.
 - `stop()` (~L2417) and arrival: `testSession?.end("stop" | "arrived")`.
 - Position subscriber (~L2276): after `choosePosition` + steps fusion, build the
@@ -431,6 +431,23 @@ log is started and stopped with the driver actions `native-log-start` /
 - Heading subscriber: `testSession?.hdg(...)` throttled to 2 Hz.
 - Pedometer watcher: `testSession?.step(...)`.
 - Existing `visibilitychange` handler (~L986): log `app_background` / `app_foreground`.
+- As built: the session opens in `start()` before the sensors (so the first fix
+  has a native `seq`) and ends last in `stop()` (`arrived` / `stop`). A
+  `testModeStore` subscription starts/ends it when the flag flips mid-walk
+  (UI or driver), reason `test_mode_off`. The `fix` record holds the GPS fix
+  (`t`, `seq`, lat/lon, native extras), `nav` (after VPS + steps), `eff`
+  (snap-blend output), `rawProj` / `navProj`, target index, distFt, aheadFt,
+  bearing, arrival {radius, inner, armedIdx, confirmer hits, path, confirmed},
+  heading {deg, source, confidence, headYaw}, audio (`AudioEngine.debugSnapshot()`),
+  `skipped` (`no-heading` / `no-trip` / `no-target`), `procMs`. Record `t` is
+  rounded to whole ms like gps.jsonl. Step records carry what the pedometer
+  plugin reports today (`totalFt`, `atMs`); cadence/pace/floors would need
+  plugin changes.
+- `procMs` resolution is 1 ms in WebKit (`performance.now()` is coarsened), so
+  CP5's p95 < 5 ms check still works but sub-ms values read as 0.
+- `sim_walk.sh --pre <action>` (sent before load-trip; every run first resets
+  test mode to off). `check_session.mjs` checks gps.jsonl ↔ fix records,
+  meta/end placement and summary vs hand counts.
 
 ### T1.7 Event hooks (M)
 One `testSession?.event(...)` call at each site in `Navigate.svelte`:

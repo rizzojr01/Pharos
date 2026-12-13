@@ -103,7 +103,9 @@ export function buildFixRecord(
 ): Record<string, unknown> {
   return {
     k: "fix",
-    t: fix.timestamp,
+    // Whole ms, as gps.jsonl writes it: the native plugin forwards the
+    // CLLocation time with a sub-ms fraction, and the files join on `t`.
+    t: Math.round(fix.timestamp),
     seq,
     source,
     lon: fix.position[0],
@@ -117,13 +119,13 @@ export function buildFixRecord(
 
 /** Context every event carries (plan.md: beaconIdx, aheadFt, distFt, raw
  *  and nav position at that moment). */
-export interface EventContext {
+export type EventContext = {
   beaconIdx?: number | null;
   aheadFt?: number | null;
   distFt?: number | null;
-  raw?: [number, number] | null;
-  nav?: [number, number] | null;
-}
+  raw?: readonly [number, number] | null;
+  nav?: readonly [number, number] | null;
+};
 
 /** An `event` record. `t` is the time it happened (ms epoch). */
 export function buildEventRecord(
@@ -149,7 +151,7 @@ export function buildEventRecord(
 export function buildJsGpsLine(fix: PositionFix, seq: number, rx: number): Record<string, unknown> {
   return {
     seq,
-    t: fix.timestamp,
+    t: Math.round(fix.timestamp),
     rx,
     lat: fix.position[1],
     lon: fix.position[0],
@@ -424,7 +426,7 @@ export class TestSession {
     }
     this.lastFixRx = rx;
     this.gapOpen = false;
-    this.push(buildFixRecord(fix, source, analysis, seq), { k: "fix", t: fix.timestamp });
+    this.push(buildFixRecord(fix, source, analysis, seq), { k: "fix", t: Math.round(fix.timestamp) });
   }
 
   /** Something that happened (cue, confirmation, off-route, ...). */

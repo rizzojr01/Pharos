@@ -467,6 +467,7 @@ export class AudioEngine {
   private rhythmTimer: number | null = null;
   private alignment = 0;       // 0 = pointing wrong way, 1 = on-axis
   private offDeg = 180;        // absolute off-axis angle (band selection)
+  private offSignedDeg = 180;  // signed off-axis angle (test-mode records only)
   private lastPos: LonLat | null = null;
   private lastBeacon: LonLat | null = null;
   private lastHeading = 0;
@@ -628,6 +629,7 @@ export class AudioEngine {
     // the cos() clamp erases.
     this.alignment = Math.max(0, Math.cos(offRad));
     this.offDeg = Math.abs(off);
+    this.offSignedDeg = off;
 
     // Obstacle world-anchor upkeep: expire a stale sighting, or re-derive
     // its relative direction from the heading we just stored.
@@ -927,6 +929,26 @@ export class AudioEngine {
    * full audio when the fix is tighter than ACC_FULL_M, ramping to silent
    * by ACC_MUTE_M. Pass +Infinity / NaN to fully mute.
    */
+  /** What the beacon currently sounds like, for test-mode fix records
+   *  (plan.md T1.6): pan = sin(off-axis angle) as the stereo panner uses
+   *  it, alignment, distance-independent gain factors. Read-only. */
+  debugSnapshot(): {
+    offDeg: number; pan: number; alignment: number;
+    accFactor: number; headingFactor: number; beaconLevel: number;
+    confidenceGain: number; native: boolean;
+  } {
+    return {
+      offDeg: this.offSignedDeg,
+      pan: Math.sin((this.offSignedDeg * Math.PI) / 180),
+      alignment: this.alignment,
+      accFactor: this.accFactor,
+      headingFactor: this.headingFactor,
+      beaconLevel: this.beaconLevel,
+      confidenceGain: this.accFactor * this.headingFactor * this.beaconLevel,
+      native: this.native,
+    };
+  }
+
   setGpsAccuracy(accuracyM: number): void {
     this.accFactor = accuracyToGain(accuracyM);
     this.applyConfidenceGain();

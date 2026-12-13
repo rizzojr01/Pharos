@@ -114,6 +114,8 @@ describe("helpers", () => {
       k: "fix", t: 1000, seq: 42, source: "bg-native", lon: -73.97, lat: 40.65,
       acc: 5, spd: 1.4, crs: 90, beaconIdx: 3, alongFt: 120,
     });
+    // Native forwards sub-ms times; records use whole ms like gps.jsonl.
+    expect(buildFixRecord(fix(1000.339, 1), "bg-native").t).toBe(1000);
     const inf = buildFixRecord({ ...fix(1000), accuracyM: Infinity }, "web");
     expect(inf.acc).toBeNull();
     expect(inf.seq).toBeNull();

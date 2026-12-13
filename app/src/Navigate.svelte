@@ -48,10 +48,12 @@
     getMotion,
     setCarry,
     setMotion,
+    isTestMode,
     setTestMode,
     testModeStore,
     type CarryPosition,
   } from "./lib/testMode";
+  import { TestSession, type EventContext, type FixSource } from "./lib/testLog";
   import {
     classifyBeacons,
     CORNER_ANCHOR_DEG,
@@ -955,6 +957,7 @@
           if (!started) return;
           pedoHandle = await watchPedometer((s) => {
             pedoTotalFt = s.totalFt;
+            testSession?.step({ totalFt: s.totalFt, atMs: s.atMs });
           });
           stepsFallback = true;
         });
@@ -988,6 +991,10 @@
       }
     });
     const onVisible = () => {
+      testSession?.event(
+        document.visibilityState === "hidden" ? "app_background" : "app_foreground",
+        testEventCtx(),
+      );
       if (document.visibilityState === "visible" && glassesMode &&
           glassesStatus !== "streaming" && glassesStatus !== "connecting") {
         void retryGlassesConnect("after returning to the app");
@@ -1736,6 +1743,7 @@
       stepsState = initialStepsState(storedStrideScale());
       pedoHandle = await watchPedometer((s) => {
         pedoTotalFt = s.totalFt;
+        testSession?.step({ totalFt: s.totalFt, atMs: s.atMs });
       });
       stepsFallback = true;
       localStorage.setItem("pharos.stepsFallback", "1");
@@ -1832,6 +1840,19 @@
     let diff = targetBearing - headingDeg;
     diff = ((diff + 540) % 360) - 180;
     bearingDiff = diff;
+    if (testTick && isPositionFix) {
+      const along = beaconAlongFts[beaconIdx];
+      const onRoute = proj != null && proj.offRouteFt <= SNAP_MAX_OFFROUTE_FT;
+      testTick.ran = true;
+      testTick.targetIdx = beaconIdx;
+      testTick.navProj = proj ? { alongFt: proj.distanceAlongRouteFt, offRouteFt: proj.offRouteFt } : null;
+      testTick.eff = effPos;
+      testTick.distFt = d;
+      testTick.aheadFt = onRoute && along != null ? along - proj.distanceAlongRouteFt : null;
+      testTick.targetBearing = targetBearing;
+      testTick.bearingDiff = diff;
+      testTick.headingDeg = headingDeg;
+    }
 
     // Heading-trust dimming (set by effectiveHeadingDeg just before this
     // tick): full volume on a real source, softened on hold-last.
@@ -1875,6 +1896,10 @@
     const confirmed = isFinal
       ? d <= arrivalRadiusFt && finalArrivalAllowed(proj)
       : checkTurnBubbles(proj, d);
+    if (testTick) {
+      testTick.confirmed = confirmed;
+      testTick.final = isFinal;
+    }
     if (confirmed) {
       missedBeaconCount = 0;
       if (isFinal) {
@@ -2281,7 +2306,18 @@
       if (alignedCue === "only") engine.setBeaconLevel(0);
       alignedInCone = false;
 
-      // 3. Sensors.
+      // 3. Test mode: open the session (and the native raw logger) before
+      //    the sensors, so the first fix already gets a gps.jsonl seq.
+      if (isTestMode()) {
+        startingNav = true;
+        try {
+          await startTestSession();
+        } finally {
+          startingNav = false;
+        }
+      }
+
+      // 4. Sensors.
       const handle = await startSensors();
       stopSensors = handle.stop;
 
@@ -2312,11 +2348,17 @@
           const sub = stepsFusionTick(Date.now());
           if (sub) navPos = sub;
         }
+        if (testSession) testTick = {};
+        let skipped: string | null = "no-heading";
         if (heading) {
           const hd = effectiveHeadingDeg(heading);
-          if (hd != null) update(navPos, hd, true);
+          if (hd != null) {
+            update(navPos, hd, true);
+            skipped = testTick?.ran ? null : !trip || !engine ? "no-trip" : "no-target";
+          }
         }
         nearbyTick(navPos); // place callouts (menu-gated) during navigation
+        if (testSession) logTestFix(raw, chosen.vps, p, navPos, skipped);
       });
       unsubHeading = handle.heading.subscribe((h) => {
         if (!h) return;
@@ -2325,9 +2367,16 @@
           const hd = effectiveHeadingDeg(h);
           if (hd != null) update(position.position, hd, false);
         }
+        if (testSession) {
+          const now = Date.now();
+          if (now - lastTestHdgMs >= TEST_HDG_INTERVAL_MS) {
+            lastTestHdgMs = now;
+            testSession.hdg({ ...h, confidence: headingConfidence, headYaw: headYawDeg });
+          }
+        }
       });
 
-      // 4. Optional VPS session (time-shares the camera with PathScout).
+      // 5. Optional VPS session (time-shares the camera with PathScout).
       if (preciseFixEnabled) await startPreciseFix();
 
       // AirPods head tracking (normal mode only): becomes the facing
@@ -2445,6 +2494,7 @@
     teardownPathScout();
     await stopPreciseFix();
     await releaseWakeLock();
+    await endTestSession(arrived ? "arrived" : "stop");
   }
 
   async function changePathScout(on: boolean): Promise<void> {
@@ -2511,6 +2561,153 @@
   let testCarry = $state<CarryPosition>(getCarry());
   let testMotion = $state(getMotion());
 
+  // Recording session (plan.md T1.5/T1.6). Non-null only while navigation
+  // runs with test mode on; every hook below is `testSession?.` / `if
+  // (testSession)`, so with the flag off nothing is built or written.
+  let testSession: TestSession | null = null;
+  let testSessionStarting = false;
+  // True while start() opens the session (running is not yet true then).
+  let startingNav = false;
+  // Filled by update() during a position fix while a session records; the
+  // position subscriber turns it into the `fix` record after update().
+  let testTick: Record<string, unknown> | null = null;
+  // Heading samples go to analysis.jsonl at most this often (the full
+  // compass stream is native, heading.jsonl).
+  const TEST_HDG_INTERVAL_MS = 500;
+  let lastTestHdgMs = 0;
+
+  /** App settings at session start, for the `meta` record. */
+  function testAppSettings(): Record<string, unknown> {
+    return {
+      turnCues, snapToRoute, stepsFallback, preciseFixEnabled, glassesMode,
+      autoReroute, audioMode: mode, panMode, beaconSound, pulseHz, alignStyle,
+      alignedCue,
+    };
+  }
+
+  async function startTestSession(): Promise<void> {
+    if (testSession || testSessionStarting || !trip) return;
+    testSessionStarting = true;
+    const s = new TestSession({
+      onWarning: (m) => {
+        error = m;
+        announce(m, { dedupeMs: 5000 });
+      },
+    });
+    try {
+      await s.start(trip, {
+        settings: testAppSettings(),
+        derived: {
+          totalBeacons,
+          routeTotalFt,
+          beaconAlongFts: [...beaconAlongFts],
+          beaconTurns: beaconTurnList,
+          arrivalRadiusFt,
+          innerRadiusFt,
+        },
+      });
+      // Navigation may have stopped (or test mode gone off) meanwhile.
+      if (!running && !startingNav) {
+        await s.end("stop");
+        return;
+      }
+      testSession = s;
+    } catch (e) {
+      console.warn("[testLog] session start failed", e);
+      announce("Test logging could not start.", { dedupeMs: 5000 });
+    } finally {
+      testSessionStarting = false;
+    }
+  }
+
+  async function endTestSession(reason: string): Promise<void> {
+    const s = testSession;
+    testSession = null;
+    testTick = null;
+    if (s) await s.end(reason);
+  }
+
+  /** The context every test event carries (beacon, distances, positions). */
+  function testEventCtx(): EventContext {
+    const along = beaconAlongFts[beaconIdx];
+    return {
+      beaconIdx,
+      aheadFt: userAlongFt != null && along != null ? along - userAlongFt : null,
+      distFt: distanceFt,
+      raw: position?.position ?? null,
+      nav: userMapPos ?? null,
+    };
+  }
+
+  /** Build and record the `fix` record for one position fix (test mode). */
+  function logTestFix(
+    gps: PositionFix,
+    vps: boolean,
+    nav: PositionFix,
+    navPos: LonLat,
+    skipped: string | null,
+  ): void {
+    const s = testSession;
+    if (!s) return;
+    const t0 = performance.now();
+    const tick = testTick ?? {};
+    testTick = null;
+    // Raw projection = the GPS fix itself; it differs from the nav
+    // projection when VPS or the steps fallback replaced the position.
+    const navProj = (tick.navProj as { alongFt: number; offRouteFt: number } | null) ?? null;
+    let rawProj = navProj;
+    if ((vps || navPos !== gps.position) && trip && routeCumFt.length) {
+      const pr = projectPointOntoPolylineFt(gps.position, trip.route.coords, routeCumFt, lastProjAlongFt);
+      rawProj = { alongFt: pr.distanceAlongRouteFt, offRouteFt: pr.offRouteFt };
+    }
+    const source: FixSource = vps ? "vps" : gps.raw ? "bg-native" : "web";
+    const conf = arrivalConfirmer.state;
+    s.fix(gps, source, {
+      raw: gps.raw ?? null,
+      vps: vps ? { lon: nav.position[0], lat: nav.position[1], acc: nav.accuracyM } : null,
+      nav: navPos,
+      steps: stepsFallback
+        ? {
+            source: stepsSource,
+            substituted: !vps && navPos !== gps.position,
+            totalFt: pedoTotalFt,
+            strideScale: stepsState.strideScale,
+          }
+        : null,
+      // Phase 2 fills `strategies` / `selected`; today's path is snap-blend.
+      selected: snapToRoute ? "snap-blend" : "raw",
+      rawProj,
+      navProj,
+      eff: tick.eff ?? null,
+      targetIdx: tick.targetIdx ?? null,
+      beaconIdx,
+      distFt: tick.distFt ?? null,
+      aheadFt: tick.aheadFt ?? null,
+      targetBearing: tick.targetBearing ?? null,
+      bearingDiff: tick.bearingDiff ?? null,
+      arrival: {
+        radiusFt: arrivalRadiusFt,
+        innerRadiusFt,
+        armedIdx,
+        confirmerIdx: conf.idx,
+        hits: conf.hits,
+        path: tick.ran ? (tick.aheadFt == null ? "circle" : "along") : null,
+        confirmed: tick.confirmed ?? null,
+        final: tick.final ?? null,
+      },
+      arrived,
+      heading: {
+        deg: tick.headingDeg ?? null,
+        source: heading?.source ?? null,
+        confidence: headingConfidence,
+        headYaw: headYawDeg,
+      },
+      audio: engine ? engine.debugSnapshot() : null,
+      skipped,
+      procMs: +(performance.now() - t0).toFixed(3),
+    });
+  }
+
   function testRevealTap(): void {
     const now = Date.now();
     testRevealTaps = [...testRevealTaps.filter((t) => now - t < TEST_REVEAL_WINDOW_MS), now];
@@ -2520,6 +2717,16 @@
       announce("Test settings shown.", { dedupeMs: 500 });
     }
   }
+
+  // Flag flipped while navigating (Test card or the Simulator driver):
+  // start or end the recording session. At mount `running` is false, so
+  // the immediate first call does nothing.
+  const unsubTestMode = testModeStore.subscribe((on) => {
+    if (!running) return;
+    if (on) void startTestSession();
+    else void endTestSession("test_mode_off");
+  });
+  onDestroy(unsubTestMode);
 
   function changeTestMode(on: boolean): void {
     // Keep the card on screen after "Off" so it doesn't vanish under the tap.
@@ -2628,6 +2835,7 @@
         navState: () => ({
           running, arrived, beaconIdx, totalBeacons, error,
           autoStarted, distanceFt,
+          testSid: testSession?.sid ?? null,
         }),
       });
     });

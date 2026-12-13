@@ -21,6 +21,8 @@
 #       [--interval S]                 seconds between Simulator fixes (default 1)
 #       [--duration S]                 stop S seconds after GPS starts, arrived
 #                                      or not (default: wait for arrival)
+#       [--pre ACTION]...              driver action sent before load-trip
+#                                      (repeatable), e.g. --pre 'test-mode?on=1'
 #
 # ACTION is one of:
 #   background | foreground | terminate | launch | cmd:<driver action>[?k=v&...]
@@ -52,6 +54,7 @@ SPEED=1.4
 INTERVAL=1
 FIXED_DUR=""
 ATS=()
+PRES=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT="$2"; shift 2 ;;
@@ -61,6 +64,7 @@ while [[ $# -gt 0 ]]; do
     --at) ATS+=("$2"); shift 2 ;;
     --interval) INTERVAL="$2"; shift 2 ;;
     --duration) FIXED_DUR="$2"; shift 2 ;;
+    --pre) PRES+=("$2"); shift 2 ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -139,6 +143,13 @@ log "launching app"
 xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
 wait_for 30 "driver (is this a VITE_SIMTEST=1 build?)" test -s "$DOCS/simtest/ready.json" || exit 1
 
+# Test mode persists in the app's localStorage across runs: start every
+# run with it off; --pre 'test-mode?on=1' turns it on for this run.
+send "test-mode?on=0" && last_ok || { cat "$DOCS/simtest/actions.jsonl"; exit 1; }
+for pre in "${PRES[@]+"${PRES[@]}"}"; do
+  log "pre: $pre"
+  send "$pre" && last_ok || { cat "$DOCS/simtest/actions.jsonl"; exit 1; }
+done
 log "loading trip $TRIPFILE"
 send "load-trip?file=$TRIPFILE" && last_ok || { cat "$DOCS/simtest/actions.jsonl"; exit 1; }
 # Navigate auto-starts with a trip; fall back to an explicit start.

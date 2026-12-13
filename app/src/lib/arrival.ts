@@ -57,6 +57,12 @@ export class ArrivalConfirmer {
     this.hits = 0;
   }
 
+  /** Consecutive agreeing fixes so far, and for which beacon (read-only;
+   *  test-mode fix records). */
+  get state(): { idx: number; hits: number } {
+    return { idx: this.idx, hits: this.hits };
+  }
+
   /** Feed one position fix while beacon `idx` is the target; true when it
    *  counts as reached. */
   update(idx: number, f: ArrivalFix): boolean {
