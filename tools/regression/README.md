@@ -27,9 +27,9 @@ Chrome with Playwright (fresh profile every run, headless; `--headed` to
 watch), runs the harness, writes `runs/<out>.json` and compares it with
 `baseline_cp0.json`. With `--test-mode` it also copies the recorded web
 session to `runs/<out>/PharosTestLogs/` and runs `check_session.mjs`.
-About 15 s. Page errors are listed but don't fail the run; the 83
-"Illegal invocation" errors are a known pre-existing bug in
-`a11y.ts fallbackVibrate` (Chrome only, no effect on navigation).
+About 15 s. Page errors are listed but don't fail the run; a clean walk
+has none (the old 83 "Illegal invocation" errors came from a broken haptic
+fallback in `a11y.ts`, removed 2026-12-13).
 
 ## Run it by hand (the original procedure)
 1. `cd app && npm run dev` (port 5173) and `node tools/regression/serve.mjs`.

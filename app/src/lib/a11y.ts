@@ -172,9 +172,17 @@ export function waitForSpeechEnd(maxMs = 30_000): Promise<void> {
   });
 }
 
+/*
+ * Haptics go through @capacitor/haptics only. Its web implementation already
+ * calls navigator.vibrate (correctly bound) where the browser has it, so do
+ * not add a second navigator.vibrate "fallback" after it: in Chrome a second
+ * call replaces the pattern already playing, and iOS WebKit has no vibrate at
+ * all. An earlier fallback here called vibrate detached from navigator, threw
+ * "Illegal invocation" on every cue in Chrome and never buzzed anywhere
+ * (removed 2026-12-13).
+ */
 export async function tickHaptic(): Promise<void> {
-  try { await Haptics.impact({ style: ImpactStyle.Light }); } catch { /* web fallback below */ }
-  fallbackVibrate(40);
+  try { await Haptics.impact({ style: ImpactStyle.Light }); } catch { /* no haptics on this platform */ }
 }
 
 /**
@@ -186,8 +194,7 @@ export async function tickHaptic(): Promise<void> {
  * single impacts) or the crossing double-heavy.
  */
 export async function alignedHaptic(): Promise<void> {
-  try { await Haptics.impact({ style: ImpactStyle.Light }); } catch { /* web fallback below */ }
-  fallbackVibrate(30);
+  try { await Haptics.impact({ style: ImpactStyle.Light }); } catch { /* no haptics on this platform */ }
 }
 
 /**
@@ -201,13 +208,11 @@ export async function obstacleHaptic(bucket: number): Promise<void> {
     bucket <= 0 ? ImpactStyle.Heavy :
     bucket === 1 ? ImpactStyle.Medium :
     ImpactStyle.Light;
-  try { await Haptics.impact({ style }); } catch { /* web fallback below */ }
-  fallbackVibrate(bucket <= 0 ? 80 : bucket === 1 ? 60 : 40);
+  try { await Haptics.impact({ style }); } catch { /* no haptics on this platform */ }
 }
 
 export async function arrivalHaptic(): Promise<void> {
-  try { await Haptics.impact({ style: ImpactStyle.Medium }); } catch { /* */ }
-  fallbackVibrate([60, 40, 60]);
+  try { await Haptics.impact({ style: ImpactStyle.Medium }); } catch { /* no haptics on this platform */ }
 }
 
 export async function crossingHaptic(): Promise<void> {
@@ -218,19 +223,12 @@ export async function crossingHaptic(): Promise<void> {
     await new Promise((r) => setTimeout(r, 120));
     await Haptics.impact({ style: ImpactStyle.Heavy });
   } catch { /* */ }
-  fallbackVibrate([100, 80, 100]);
 }
 
 export async function finalHaptic(): Promise<void> {
   try {
     await Haptics.notification({ type: NotificationType.Success });
   } catch { /* */ }
-  fallbackVibrate([100, 60, 100, 60, 200]);
-}
-
-function fallbackVibrate(pattern: number | number[]): void {
-  const n = (navigator as unknown as { vibrate?: (p: number | number[]) => boolean }).vibrate;
-  if (typeof n === "function") n(pattern);
 }
 
 // --------------------------------------------------------------------------- //

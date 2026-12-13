@@ -43,3 +43,46 @@ describe("waitForSpeechEnd", () => {
     expect(Date.now() - t0).toBeLessThan(100);
   });
 });
+
+describe("haptics", () => {
+  // Chrome's navigator.vibrate throws "Illegal invocation" unless called on
+  // navigator itself; the stub below does the same. Each haptic must buzz
+  // exactly once per Capacitor impact (no second, pattern-replacing call).
+  it("calls navigator.vibrate bound, once per impact, and never throws", async () => {
+    const { vi } = await import("vitest");
+    const calls: unknown[] = [];
+    const nav = {
+      vibrate(this: unknown, p: unknown) {
+        if (this !== nav) throw new TypeError("Illegal invocation");
+        calls.push(p);
+        return true;
+      },
+    };
+    vi.stubGlobal("navigator", nav);
+    try {
+      const a = await import("../src/lib/a11y");
+      await a.tickHaptic();
+      await a.alignedHaptic();
+      await a.obstacleHaptic(0);
+      await a.arrivalHaptic();
+      await a.crossingHaptic();
+      await a.finalHaptic();
+      // tick, aligned, obstacle, arrival = 1 each; crossing = 2; final = 1
+      expect(calls).toHaveLength(7);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("resolves quietly where vibrate is absent (iOS WebKit)", async () => {
+    const { vi } = await import("vitest");
+    vi.stubGlobal("navigator", {});
+    try {
+      const a = await import("../src/lib/a11y");
+      await expect(a.arrivalHaptic()).resolves.toBeUndefined();
+      await expect(a.crossingHaptic()).resolves.toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
