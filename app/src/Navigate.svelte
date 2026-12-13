@@ -54,6 +54,7 @@
     testModeStore,
     type CarryPosition,
   } from "./lib/testMode";
+  import { activeNetCapture, netSummary } from "./lib/netLog";
   import {
     buildTruthRecord,
     MARK_UNDO_MS,
@@ -2616,6 +2617,7 @@
   // $state.raw: the Mark corner button shows while a session records.
   let testSession = $state.raw<TestSession | null>(null);
   let testSessionStarting = false;
+  let unsubTestNet: (() => void) | null = null;
   // True while start() opens the session (running is not yet true then).
   let startingNav = false;
   // Filled by update() during a position fix while a session records; the
@@ -2659,6 +2661,9 @@
       clearMarkUndo();
       // Every message that passes announce()'s dedupe = one `speech` event.
       setAnnounceTap((text, info) => testEvent("speech", { text, ...info }));
+      // Every server exchange during the walk = one `net` event (the full
+      // request/response is in _net/<day>.jsonl under the same netId).
+      unsubTestNet = activeNetCapture()?.onRecord((r) => testEvent("net", netSummary(r))) ?? null;
     } catch (e) {
       console.warn("[testLog] session start failed", e);
       announce("Test logging could not start.", { dedupeMs: 5000 });
@@ -2672,6 +2677,8 @@
     testSession = null;
     testTick = null;
     setAnnounceTap(null);
+    unsubTestNet?.();
+    unsubTestNet = null;
     clearMarkUndo();
     if (s) await s.end(reason);
   }
@@ -3212,7 +3219,7 @@
       testEvent("reroute", {
         reason,
         ok: true,
-        planRef: (next as Trip & { planRef?: string }).planRef ?? null,
+        planRef: next.planRef ?? null,
         trip: next,
         derived: testDerived(),
       });

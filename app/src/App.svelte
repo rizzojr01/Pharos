@@ -3,6 +3,8 @@
   import Navigate from "./Navigate.svelte";
   import { liveAnnouncement } from "./lib/a11y";
   import { clearCurrentTrip, loadCurrentTrip, saveCurrentTrip, type Trip } from "./lib/storage";
+  import { setNetCapture } from "./lib/netLog";
+  import { testModeStore } from "./lib/testMode";
 
   type Screen = "plan" | "navigate";
 
@@ -15,6 +17,10 @@
   let awareChosen = false;
 
   liveAnnouncement.subscribe((m) => (live = m));
+
+  // Test mode (T1.9): while the flag is on, every server exchange is also
+  // saved on the device (lib/netLog.ts). Off = the original fetch.
+  testModeStore.subscribe((on) => setNetCapture(on));
 
   // Cold-boot: rehydrate the last cached trip so users returning to the app
   // see it on the Navigate tab.

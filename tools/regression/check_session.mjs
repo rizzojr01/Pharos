@@ -23,6 +23,10 @@
  * names an earlier mark and is a separate record (nothing deleted); counts
  * match summary.json and, if given, --marks N / --undone M.
  *
+ * Network (T1.9): every line in _net/*.jsonl parses and has id, t, url,
+ * method; each session `net` event names a line there, and every JS
+ * exchange during the session has its `net` event (both directions).
+ *
  * Usage: node tools/regression/check_session.mjs runs/<name> [--reason arrived]
  *          [--cues runs/<name>.json] [--marks N] [--undone M]
  * Exits 1 on a failure.
@@ -36,7 +40,7 @@ const EVENT_TYPES = new Set([
   "approach_cue", "coming_up", "turn_now", "beacon_confirmed", "beacon_missed",
   "beacons_skipped", "crossing_cue", "hazard_cue", "off_route", "back_on_route",
   "backtrack", "reroute_start", "reroute", "arrived", "strategy_change",
-  "app_background", "app_foreground", "gps_gap", "speech", "test_mode_off",
+  "app_background", "app_foreground", "gps_gap", "speech", "test_mode_off", "net",
 ]);
 /** A turn-now cue as Navigate speaks it ("Turn left now. Beacon 3 of 21."). */
 const TURN_NOW_RE = / now\. Beacon \d+ of \d+\./;
@@ -128,6 +132,28 @@ for (const sid of sids) {
     if (turnCues !== turnEvents) fail(`turn_now events ${turnEvents} != turn-now cues ${turnCues}`);
     console.log(`  cues ${cues.length}: all in speech events in order${unmatched.length ? " (NO)" : ""}; ` +
       `turn_now ${turnEvents} vs cues ${turnCues}`);
+  }
+  // Network capture.
+  const netDir = path.join(root, "_net");
+  const netRecs = fs.existsSync(netDir)
+    ? fs.readdirSync(netDir).filter((f) => f.endsWith(".jsonl")).flatMap((f) => jsonl(path.join(netDir, f)))
+    : [];
+  for (const n of netRecs) {
+    for (const k of ["id", "t", "url", "method"]) if (n[k] == null) { fail(`_net record without ${k}`); break; }
+  }
+  const netEvents = events.filter((e) => e.type === "net");
+  const netIds = new Set(netRecs.map((n) => n.id));
+  const missingNet = netEvents.filter((e) => !netIds.has(e.netId));
+  if (missingNet.length) fail(`${missingNet.length} net events with no _net line`);
+  const evIds = new Set(netEvents.map((e) => e.netId));
+  const sessT0 = an[0]?.t ?? 0;
+  const inSession = netRecs.filter((n) => n.src === "js" && n.t >= sessT0 && n.t + (n.ms ?? 0) <= tEnd);
+  const noEvent = inSession.filter((n) => !evIds.has(n.id));
+  if (noEvent.length) fail(`${noEvent.length} exchanges during the session without a net event`);
+  if (netRecs.length || netEvents.length) {
+    const kinds = netRecs.reduce((m, n) => ((m[`${n.kind}${n.tag ? `(${n.tag})` : ""}`] = (m[`${n.kind}${n.tag ? `(${n.tag})` : ""}`] ?? 0) + 1), m), {});
+    console.log(`  net: ${netRecs.length} lines in _net ${JSON.stringify(kinds)}, ${netEvents.length} net events, ` +
+      `${netRecs.filter((n) => n.resBody != null).length} with full body`);
   }
   // Truth taps.
   const truths = an.filter((r) => r.k === "truth");

@@ -667,6 +667,42 @@
 
   onDestroy(() => { void stopListeningNow(); });
 
+  // Simulator driver (VITE_SIMTEST=1 builds only; lib/simTest.ts): plan the
+  // way the buttons do, for the T1.9 / CP2 planning-capture tests. Each
+  // returns what happened; a planned trip opens Navigate as usual.
+  if (__SIMTEST__) {
+    let unregisterSim: (() => void) | null = null;
+    let simDestroyed = false;
+    void import("./lib/simTest").then((m) => {
+      if (simDestroyed) return;
+      unregisterSim = m.registerSimHooks({
+        planPreset: async (name) => {
+          for (let i = 0; i < 50 && presets == null; i++) {
+            await new Promise((r) => setTimeout(r, 100)); // presets still loading
+          }
+          if (!presets?.some((p) => p.name === name)) return `no preset named ${name}`;
+          presetSel = name;
+          await planPreset();
+          return error ? `failed: ${error}` : "planned";
+        },
+        planNl: async (text) => {
+          nlText = text;
+          await understand(text);
+          if (nlClarify) return `clarify: ${nlClarify.question}`;
+          if (nlOptions) return "options offered";
+          if (nlError) return `failed: ${nlError}`;
+          if (!nlPlan) return error ? `failed: ${error}` : "no plan";
+          await confirmNlPlan();
+          return error ? `failed: ${error}` : "planned";
+        },
+      });
+    });
+    onDestroy(() => {
+      simDestroyed = true;
+      unregisterSim?.();
+    });
+  }
+
   async function toggleListening() {
     if (listening) {
       await stopListeningNow();

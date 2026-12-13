@@ -13,6 +13,8 @@
  * failover live in exactly one place.
  */
 
+import { withNetTag } from "./netTag.ts";
+
 export const OVERPASS_ENDPOINTS = [
   // Ours: no rate limits, NY-state extract, ewr (next to the OSRM box).
   "https://pharos-overpass.fly.dev/api/interpreter",
@@ -52,12 +54,13 @@ export async function overpassElements<T>(
       // forever (field trace: a public mirror that accepted the request and
       // went silent left "Understanding..." stuck).
       const res = await Promise.race([
-        fetch(url, {
+        // Tag only labels the test-mode network log (lib/netLog.ts).
+        withNetTag(`overpass:${tag}`, () => fetch(url, {
           method: "POST",
           headers: { "Content-Type": "text/plain;charset=UTF-8" },
           body: query,
           signal: ac.signal,
-        }),
+        })),
         new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error(`timeout after ${timeoutMs} ms`)), timeoutMs),
         ),

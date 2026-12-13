@@ -43,6 +43,9 @@ export interface Trip {
   /** Number of times this trip has been re-routed mid-walk (0/absent for
    *  the originally planned route). */
   rerouteCount?: number;
+  /** Test mode only (T1.9): the plan file this trip was built from,
+   *  `_plans/<planId>.json` under PharosTestLogs. */
+  planRef?: string;
   /** Open-ended walk: the length the loop was aimed at. */
   targetLengthFt?: number;
   /** The natural-language utterance this plan came from, kept so "Log

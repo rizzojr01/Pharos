@@ -459,7 +459,7 @@ export class TestSession {
       gpsLog: this.nativeGps ? "native" : "js",
       motion: nativeStart?.motion ?? false,
       settings: { ...(input.settings ?? {}), ...this.settings },
-      planRef: (trip as Trip & { planRef?: string }).planRef ?? null,
+      planRef: trip.planRef ?? null,
       trip,
       derived: input.derived ?? {},
     };

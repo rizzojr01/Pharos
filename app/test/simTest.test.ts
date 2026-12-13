@@ -199,3 +199,19 @@ describe("mark-corner / undo-mark (T1.8)", () => {
     expect((await dispatchSimAction("undo-mark", {}, {}, io)).msg).toMatch(/no undoMark hook/);
   });
 });
+
+describe("plan-preset / plan-nl (T1.9)", () => {
+  it("call the Plan hooks and report ok only when a trip was planned", async () => {
+    const io = memIo();
+    const calls: string[] = [];
+    const h = {
+      planPreset: async (n: string) => (calls.push(`p:${n}`), "planned"),
+      planNl: async (t: string) => (calls.push(`n:${t}`), "clarify: which park?"),
+    };
+    expect(await dispatchSimAction("plan-preset", { name: "Route 12" }, h, io)).toEqual({ ok: true, msg: "planned" });
+    expect(await dispatchSimAction("plan-nl", { text: "loop" }, h, io)).toEqual({ ok: false, msg: "clarify: which park?" });
+    expect(calls).toEqual(["p:Route 12", "n:loop"]);
+    expect((await dispatchSimAction("plan-nl", {}, h, io)).msg).toMatch(/needs \?text=/);
+    expect((await dispatchSimAction("plan-preset", { name: "x" }, {}, io)).msg).toMatch(/no planPreset hook/);
+  });
+});

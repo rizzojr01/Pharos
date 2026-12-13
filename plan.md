@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP1 passed (2026-12-13): T1.1–T1.8 done. Next: T1.9–T1.10 and CP2.
+**Status:** CP1 passed (2026-12-13): T1.1–T1.9 done. Next: T1.10 and CP2.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -541,7 +541,7 @@ One `testSession?.event(...)` call at each site in `Navigate.svelte`:
 - Checked: browser walk with marks at the turns at fixes 34/112/163 and an undo at
   114: PASS (3 marks, 1 undone, raw error 3–11 ft); flag-off IDENTICAL.
 
-### T1.9 Capture every server exchange (M)
+### T1.9 Capture every server exchange (M) — DONE
 Only Ari can read his servers, so in test mode keep a local copy of everything the
 app sends to and gets back from any server, at plan time and mid-walk:
 | Caller | Server | When |
@@ -567,6 +567,35 @@ app sends to and gets back from any server, at plan time and mid-walk:
 - Test: unit tests on the wrapper (body capture, binary hashing, errors, removed when
   the flag goes off: flag off = the original `fetch`); browser walk with a re-route and
   nearby callouts shows every exchange in `_net/`.
+
+**As built (2026-12-13):**
+- `lib/netLog.ts` `NetCapture`: App.svelte calls `setNetCapture(flag)` from the
+  test-mode store, so it is on everywhere (Plan screen too) while the flag is on.
+  Records: `id, t, ms, src:"js", kind, tag, method, url, reqHeaders, reqBody, status,
+  ok, resHeaders, resBytes, resBody | resSha256, error`. App-origin requests are
+  skipped by scheme + host (on iOS `URL.origin` of `capacitor://localhost` is "null").
+- `lib/netTag.ts` (no imports, so the Node tools can still load overpass.ts):
+  `withNetTag()`; overpass.ts tags `overpass:<caller>`. `overpass:nearby` (mid-walk
+  watcher) is kept out of plan files.
+- `buildTrip`: with capture on, `trip.planRef = _plans/<planId>.json`
+  (`YYYY-MM-DD_HHmmss-mmm_<slug>`); the file `{planId, t, input, net, trip}` is written
+  after in-flight bodies settle (max 30 s) and lists the exchanges that started up to
+  the end of the build since the previous plan. `meta` and `reroute` copy `planRef`.
+- Navigate: a `net` event (netId, kind, tag, method, host, path, status, ms, resBytes,
+  error) for every exchange during a session.
+- Swift `TestNetLog` (in ModelDownloader.swift, so no project-file change): the depth
+  manifest, HF file list and model file downloads log to `_net/<day>.native.jsonl`
+  while `_net/.on` exists (written/deleted by netLog). Compiled; not exercised at run
+  time (model downloads need the camera features, absent on the Simulator).
+- Driver: `plan-preset?name=`, `plan-nl?text=` (Plan.svelte hooks; ok only when a trip
+  was planned).
+- `check_session.mjs`: `_net` lines parse; `net` events and session-time exchanges join
+  both ways.
+- Checked: unit tests (netLog 14); browser test-mode walk IDENTICAL + 2 nearby
+  exchanges joined; browser detour walk with a live re-route: plan file with exactly
+  the 5 planning exchanges (route + 4 Overpass), `reroute.planRef` set; Simulator
+  test-mode walk (CapacitorHttp path): exchanges captured with full bodies, session
+  PASS, cues MATCH baseline_sim_cp0.
 
 ### T1.10 Native share and export of a session (S)
 - Native plugin method `shareSession({ dir })`: zips the session folder with

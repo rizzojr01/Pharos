@@ -7,6 +7,13 @@
  * mandatory anchors, classify crossing beacons, and assemble the Trip the
  * Navigate screen consumes. Re-routing from the field reuses it with the
  * user's position as the start and the remaining stops as vias.
+ *
+ * Test mode (plan.md T1.9): when network capture is on, each built trip also
+ * gets a plan file, PharosTestLogs/_plans/<planId>.json: the inputs, the
+ * built trip, and the server exchanges behind it (ids into the _net/ day
+ * files: everything since the previous plan except the mid-walk nearby
+ * watcher). The trip's `planRef` names the file; the session `meta` and
+ * each `reroute` event copy it.
  */
 
 import {
@@ -24,6 +31,8 @@ import { fetchHazards } from "./hazards.ts";
 import { fetchRoute, type Profile, type RouteResult } from "./routing.ts";
 import type { Trip } from "./storage.ts";
 import { fetchSurfaces } from "./surface.ts";
+import { activeNetCapture, PLANS_DIR, planId } from "./netLog.ts";
+import { routeName, slugify } from "./testLog.ts";
 
 /** Start and destination this close together with no waypoints cannot be
  *  routed (the router returns a zero-length route, which places no usable
@@ -57,6 +66,27 @@ export class PlanError extends Error {
 }
 
 export async function buildTrip(input: BuildTripInput): Promise<Trip> {
+  const trip = await buildTripInner(input);
+  const net = activeNetCapture();
+  if (net) {
+    // Test mode only; the file is written in the background.
+    const id = planId(trip.savedAt, slugify(routeName(trip)));
+    trip.planRef = `_plans/${id}.json`;
+    const builtAt = Date.now();
+    const snapshot = JSON.stringify(trip);
+    void (async () => {
+      // Exchanges whose bodies are still being read land first.
+      await net.settled();
+      const body = `{"planId":${JSON.stringify(id)},"t":${trip.savedAt},` +
+        `"input":${JSON.stringify({ ...input, route: input.route ? "given (see trip.route)" : undefined })},` +
+        `"net":${JSON.stringify(net.takePlanNet(builtAt))},"trip":${snapshot}}`;
+      await net.writeFile(`${PLANS_DIR}/${id}.json`, PLANS_DIR, body);
+    })();
+  }
+  return trip;
+}
+
+async function buildTripInner(input: BuildTripInput): Promise<Trip> {
   const vias = input.vias ?? [];
   if (
     !input.route &&

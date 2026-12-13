@@ -37,6 +37,9 @@
  * calls the plugin); here it is only acknowledged. `dump-state` adds the
  * native logger's live counters (`nativeLog`).
  *
+ * `plan-preset?name=` / `plan-nl?text=` plan a trip the way the Plan
+ * screen's buttons do (T1.9 planning capture; Plan must be open).
+ *
  * `mark-corner` / `undo-mark` press the Mark corner / Undo mark buttons
  * (T1.8; ok:false when no session records or the undo window is over).
  *
@@ -73,6 +76,10 @@ export interface SimHooks {
   /** Navigate.svelte: Mark corner / Undo mark (false = nothing to do). */
   markCorner?: () => boolean;
   undoMark?: () => boolean;
+  /** Plan.svelte: plan from a preset / an utterance; returns what happened
+   *  ("planned", "clarify: ...", "failed: ..."). */
+  planPreset?: (name: string) => Promise<string>;
+  planNl?: (text: string) => Promise<string>;
   /** App.svelte: screen-level state for `dump-state`. */
   appState?: () => Record<string, unknown>;
   /** Navigate.svelte: navigation state for `dump-state`. */
@@ -156,6 +163,16 @@ export async function dispatchSimAction(
         if (!h.stop) return { ok: false, msg: "no stop hook (Navigate not open)" };
         await h.stop();
         return { ok: true, msg: "stopped" };
+      case "plan-preset":
+      case "plan-nl": {
+        const preset = action === "plan-preset";
+        const arg = preset ? params.name : params.text;
+        if (!arg) return { ok: false, msg: `${action} needs ?${preset ? "name" : "text"}=` };
+        const fn = preset ? h.planPreset : h.planNl;
+        if (!fn) return { ok: false, msg: `no ${preset ? "planPreset" : "planNl"} hook (Plan not open)` };
+        const r = await fn(arg);
+        return { ok: r === "planned", msg: r };
+      }
       case "mark-corner":
         if (!h.markCorner) return { ok: false, msg: "no markCorner hook (Navigate not open)" };
         return h.markCorner() ? { ok: true, msg: "marked" } : { ok: false, msg: "no test session recording" };

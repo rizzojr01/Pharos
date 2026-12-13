@@ -14,7 +14,114 @@
 //      speaks a retry message instead of hanging forever)
 //
 
+import CryptoKit
 import Foundation
+
+/// Test-mode network log, native half (plan.md T1.9; JS half: lib/netLog.ts).
+///
+/// Why: in test mode every exchange with a server is also kept on the
+/// device, so nothing we need lives only on servers we can't read (Ari's
+/// pharos-nl hosts the depth-model manifest). JS can't see URLSession
+/// calls made here, so these log themselves, one JSON line each, to
+/// Documents/PharosTestLogs/_net/<YYYY-MM-DD>.native.jsonl (a file of its
+/// own, so it never interleaves with the JS writer's day file).
+///
+/// On only while the marker file `_net/.on` exists: lib/netLog.ts writes it
+/// when test mode turns on and deletes it when it turns off. With the flag
+/// off each call costs one file-exists check, and only on these rare model
+/// downloads. Small text bodies (the manifest, the HF file list) are kept
+/// whole; model files are logged as URL, status and size (the file itself
+/// is on disk).
+enum TestNetLog {
+    static let maxTextBody = 20 * 1024 * 1024
+    private static let queue = DispatchQueue(label: "org.pharos.testnetlog")
+    private static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    private static var netDir: URL? {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("PharosTestLogs/_net", isDirectory: true)
+    }
+
+    static var enabled: Bool {
+        guard let d = netDir else { return false }
+        return FileManager.default.fileExists(atPath: d.appendingPathComponent(".on").path)
+    }
+
+    /// Log one finished (or failed) request. `body` nil = not captured.
+    static func log(
+        method: String = "GET",
+        url: URL,
+        started: Date,
+        response: URLResponse?,
+        body: Data?,
+        bytes: Int64? = nil,
+        error: Error?
+    ) {
+        guard enabled, let dir = netDir else { return }
+        let t = Int64(started.timeIntervalSince1970 * 1000)
+        let http = response as? HTTPURLResponse
+        var headers: [String: String] = [:]
+        http?.allHeaderFields.forEach { k, v in headers["\(k)".lowercased()] = "\(v)" }
+        let type = headers["content-type"]
+        var rec: [String: Any] = [
+            "id": "n\(String(t, radix: 36))-\(UUID().uuidString.prefix(8))",
+            "t": t,
+            "ms": Int(Date().timeIntervalSince(started) * 1000),
+            "src": "native",
+            "kind": "model",
+            "method": method,
+            "url": url.absoluteString,
+            "status": http.map { $0.statusCode as Any } ?? NSNull(),
+            "ok": http.map { (200..<300).contains($0.statusCode) as Any } ?? NSNull(),
+            "resHeaders": http == nil ? NSNull() : headers,
+            "resBytes": bytes.map { $0 as Any } ?? body.map { $0.count as Any } ?? NSNull(),
+            "resBody": NSNull(),
+            "resSha256": NSNull(),
+            "error": error.map { "\($0)" as Any } ?? NSNull(),
+        ]
+        if let body {
+            let isText = type == nil || type!.range(of: "json|text|xml", options: .regularExpression) != nil
+            if isText, body.count <= maxTextBody, let s = String(data: body, encoding: .utf8) {
+                rec["resBody"] = s
+            } else {
+                rec["resSha256"] = SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
+            }
+        }
+        // Serialize here (not on the queue): the dictionary is not Sendable.
+        guard let data = try? JSONSerialization.data(withJSONObject: rec) else { return }
+        queue.async {
+            let file = dir.appendingPathComponent("\(day.string(from: started)).native.jsonl")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            if !FileManager.default.fileExists(atPath: file.path) {
+                FileManager.default.createFile(atPath: file.path, contents: nil)
+            }
+            guard let h = try? FileHandle(forWritingTo: file) else { return }
+            defer { try? h.close() }
+            _ = try? h.seekToEnd()
+            try? h.write(contentsOf: data + Data("\n".utf8))
+        }
+    }
+
+    /// `URLSession.shared.data(for:)` plus a log line (test mode only).
+    static func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let started = Date()
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: request)
+            log(method: request.httpMethod ?? "GET", url: request.url!, started: started,
+                response: resp, body: data, error: nil)
+            return (data, resp)
+        } catch {
+            log(method: request.httpMethod ?? "GET", url: request.url!, started: started,
+                response: nil, body: nil, error: error)
+            throw error
+        }
+    }
+}
 
 enum ModelDownloadError: LocalizedError {
     case stalled
@@ -130,7 +237,7 @@ enum ModelDownloader {
     ) async throws {
         var apiURL = "https://huggingface.co/api/models/\(repoID)/tree/main"
         if recursive { apiURL += "?recursive=true" }
-        let (data, resp) = try await URLSession.shared.data(from: URL(string: apiURL)!)
+        let (data, resp) = try await TestNetLog.data(for: URLRequest(url: URL(string: apiURL)!))
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
             throw URLError(.badServerResponse)
         }
@@ -238,18 +345,39 @@ enum ModelDownloader {
         to dest: URL,
         onBytes: (Int64) -> Void
     ) async throws {
+        // Test mode: one log line per file (URL, status, bytes; T1.9).
+        let started = Date()
+        var resp: URLResponse?
+        var written: Int64 = 0
+        do {
+            try await streamDownloadInner(from: src, to: dest, resp: &resp, written: &written, onBytes: onBytes)
+            TestNetLog.log(url: src, started: started, response: resp, body: nil, bytes: written, error: nil)
+        } catch {
+            TestNetLog.log(url: src, started: started, response: resp, body: nil, bytes: written, error: error)
+            throw error
+        }
+    }
+
+    private static func streamDownloadInner(
+        from src: URL,
+        to dest: URL,
+        resp outResp: inout URLResponse?,
+        written: inout Int64,
+        onBytes: (Int64) -> Void
+    ) async throws {
         let tmp = dest.appendingPathExtension("part")
         FileManager.default.createFile(atPath: tmp.path, contents: nil)
         let handle = try FileHandle(forWritingTo: tmp)
         defer { try? handle.close() }
 
         let (bytes, resp) = try await URLSession.shared.bytes(from: src)
+        outResp = resp
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
             throw URLError(.badServerResponse)
         }
         var buffer = Data()
         buffer.reserveCapacity(1 << 20)
-        var written: Int64 = 0
+        written = 0
         for try await byte in bytes {
             buffer.append(byte)
             if buffer.count >= 1 << 20 {

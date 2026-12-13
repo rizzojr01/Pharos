@@ -155,7 +155,7 @@ final class DepthEstimator {
         // variants look nonexistent (resourceUnavailable, -1008).
         var manifestReq = URLRequest(url: URL(string: Self.hostBase + "manifest.json")!)
         manifestReq.cachePolicy = .reloadIgnoringLocalCacheData
-        let (data, resp) = try await URLSession.shared.data(for: manifestReq)
+        let (data, resp) = try await TestNetLog.data(for: manifestReq)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
             throw URLError(.badServerResponse)
         }
