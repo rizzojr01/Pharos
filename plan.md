@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP2 passed (2026-12-13): Phase 1 (T1.1–T1.10) done. Next: Phase 2 (T2.1) and CP3.
+**Status:** CP2 passed (2026-12-13): Phase 1 done. Phase 2: T2.1 done. Next: CP3.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -663,7 +663,7 @@ from here on (Simulator now, or a phone later) is usable data.
 
 ## Phase 2 — GPS tracking methods (dropdown + shadow mode)
 
-### T2.1 Strategy module `lib/gpsStrategy.ts` (L)
+### T2.1 Strategy module `lib/gpsStrategy.ts` (L) — DONE
 ```ts
 interface StrategyCtx { route: LonLat[]; cumFt: number[]; priorAlongFt: number | null;
                         nowMs: number; stepsAlongFt?: number | null; }
@@ -690,6 +690,29 @@ export const STRATEGIES: Record<string, () => GpsStrategy>;
   - `reset()` clears state;
   - `snap-blend` matches today's `effectiveUserPos` output exactly (regression);
   - behavior off-route and with no route.
+
+**As built (2026-12-13):**
+- Interfaces as above; strategies read `StrategyFix {position, accuracyM, timestamp}`
+  (a `PositionFix` fits). `StrategyCtx` adds `snapToRoute` (snap-blend obeys the app's
+  Snap setting, as today) and an optional precomputed `rawProj`.
+- The snap constants and the blend (`snapBlendPos`) moved into gpsStrategy.ts;
+  Navigate's `effectiveUserPos` now calls it, so there is one copy.
+- wavg: after `WAVG_MAX_REJECTS` = 3 rejections in a row the next fix is accepted and
+  the window restarts (a real relocation is not ignored forever). Its gate constants
+  are pinned equal to pedometer.ts's by a test (pedometer.ts imports Capacitor, so it
+  isn't imported here: the module stays Node-safe for CP3's offline runner).
+- kalman-cv: per-axis CV filter in local metres, R = acc², q = `KALMAN_Q_MPS2`²;
+  restarts after a > `FILTER_RESET_GAP_S` (30 s) gap.
+- along-1d: state [alongFt, speedFtS, strideScale]; the pedometer delta drives the
+  prediction when present (scale learned), else constant speed. `alongBiasFt` is
+  reported as an EMA of the GPS-minus-filter residual, not a filter state: with GPS as
+  the only absolute reference a bias state isn't observable (an IMU/second reference
+  is where Yongqing's work would add it).
+- Accuracy missing/invalid -> `ACC_FALLBACK_M` = 30, clamped 1..100 m.
+- Tests (18): every non-raw strategy beats raw on a seeded straight walk with AR(1)
+  noise (8 m, rho 0.6, reported 12 m); wavg spike gate + relocation; reset(); snap-blend
+  bit-identical to the old function over an accuracy x offset x setting sweep;
+  off-route and no-route behaviour; along-1d resumes after an off-route stretch.
 
 **Build order for Phase 2** (sections below are in this order):
 T2.1 → CP3 → T2.2 → T2.4 → CP4 → T2.3 → CP5.

@@ -55,6 +55,7 @@
     type CarryPosition,
   } from "./lib/testMode";
   import { activeNetCapture, netSummary, shareExtras } from "./lib/netLog";
+  import { SNAP_MAX_OFFROUTE_FT, snapBlendPos } from "./lib/gpsStrategy";
   import { safeShareSession, type ShareSessionResult } from "./lib/backgroundLocation";
   import {
     buildTruthRecord,
@@ -277,9 +278,8 @@
   // we linearly interpolate. We refuse to snap if the raw position is
   // farther than SNAP_MAX_OFFROUTE_FT from the polyline -- the user is
   // genuinely off-route and we shouldn't lie about their position.
-  const SNAP_NO_SNAP_M = 8;
-  const SNAP_FULL_SNAP_M = 25;
-  const SNAP_MAX_OFFROUTE_FT = 75;
+  // The values and the blend live in lib/gpsStrategy.ts (`snap-blend`,
+  // plan.md T2.1), so the app and the test-mode strategy share one copy.
 
   // Re-acquisition: if the user lingers within the current arrival radius
   // of a beacon they've already passed for `BACKTRACK_FIXES` consecutive
@@ -1689,18 +1689,7 @@
     accuracyM: number | null,
     offRouteFt: number,
   ): LonLat {
-    if (!snapToRoute) return raw;
-    if (accuracyM == null || !Number.isFinite(accuracyM)) return raw;
-    if (offRouteFt > SNAP_MAX_OFFROUTE_FT) return raw;
-    if (accuracyM <= SNAP_NO_SNAP_M) return raw;
-    const t = Math.min(
-      1,
-      (accuracyM - SNAP_NO_SNAP_M) / (SNAP_FULL_SNAP_M - SNAP_NO_SNAP_M),
-    );
-    return [
-      raw[0] + (footPos[0] - raw[0]) * t,
-      raw[1] + (footPos[1] - raw[1]) * t,
-    ];
+    return snapBlendPos(raw, footPos, accuracyM, offRouteFt, snapToRoute).pos;
   }
 
   // ------------------------------------------------------------------ //
