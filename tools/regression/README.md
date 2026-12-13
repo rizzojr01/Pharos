@@ -57,8 +57,30 @@ Must print `MATCH` (same cue texts and order, each within 2 s of the baseline).
 | `compare_sim.mjs` | compare two Simulator runs (or `--texts-only` against a browser result) |
 | `reference_track*.waypoints` | `lat,lon` lines for simctl (`make_track.mjs --waypoints`) |
 | `reference_track_detour.json` / `_doubleback.json` | CP2/CP4 variants (`make_track.mjs --detour` / `--doubleback`) |
+| `make_long_track.mjs` → `reference_long.waypoints` | CP1/CP5 long walk: back and forth over the first 80% of the reference track (5 legs, never arrives, so GPS keeps running) |
+| `check_cp1.mjs` | CP1 checker for one run: gps.jsonl parses, `seq` contiguous, line count = plugin counter, schema fields, batches, gaps (background stretch), CPU/memory |
 | `baseline_sim_cp0/` | Simulator reference result recorded at CP0 (35 cues, arrived) plus CPU/memory baseline |
 
 The driver (`app/src/lib/simTest.ts` + `SimTestBridge` in `AppDelegate.swift`)
 receives commands as `Documents/simtest/command.json` + the Darwin notification
 `org.pharos.simtest.command`; both halves are absent from normal builds.
+
+## CP1: native logger runs
+Quote `--at` arguments in zsh (`?` is a glob). Options added for CP1:
+`--interval S` (Simulator fix spacing) and `--duration S` (collect after S
+seconds instead of waiting for arrival). An open native log is closed at the
+end with `native-log-stop`, whose counters land in `simtest/native-log.json`.
+```bash
+R=tools/regression
+$R/sim_walk.sh --out cp1_ref --at '0:cmd:native-log-start?dir=cp1_ref'
+node $R/check_cp1.mjs $R/runs/cp1_ref
+$R/sim_walk.sh --out cp1_long --track $R/reference_long.waypoints --duration 1200 \
+  --at '0:cmd:native-log-start?dir=cp1_long' --at 300:background --at 600:foreground
+$R/sim_walk.sh --out cp1_batch --duration 240 --at '0:cmd:native-log-start?dir=cp1_batch' \
+  --at '60:cmd:inject-batch?n=5' --at '120:cmd:inject-batch?n=5' --at '180:cmd:inject-batch?n=5'
+node $R/check_cp1.mjs $R/runs/cp1_batch --expect-batches 3
+$R/sim_walk.sh --out cp1_kill --duration 150 --at '0:cmd:native-log-start?dir=cp1_kill' \
+  --at 120:terminate --at 130:launch
+node $R/check_cp1.mjs $R/runs/cp1_kill --allow-partial
+$R/sim_walk.sh --out cp1_fast --interval 0.2 --duration 60 --at '0:cmd:native-log-start?dir=cp1_fast'
+```

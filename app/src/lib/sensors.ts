@@ -34,6 +34,8 @@ import { writable, type Readable } from "svelte/store";
 import {
   safeBackgroundLocationAvailable,
   startBackgroundLocation,
+  testFixExtras,
+  type TestFixExtras,
   type BackgroundWatchHandle,
 } from "./backgroundLocation";
 import type { LonLat } from "./beacon";
@@ -50,6 +52,10 @@ export interface PositionFix {
   speedMps: number | null;
   courseDeg: number | null;
   timestamp: number;
+  /** Test mode only (plan.md T1.4): the native logger's extra fields for
+   *  this fix, `seq` matching the gps.jsonl line. Absent when no test log
+   *  is open, so production fixes are unchanged. */
+  raw?: TestFixExtras;
 }
 
 export interface HeadingFix {
@@ -217,6 +223,7 @@ export async function startSensors(): Promise<SensorHandle> {
             speedMps: fix.speed ?? null,
             courseDeg: fix.course ?? null,
             timestamp: fix.timestamp,
+            ...(fix.seq != null ? { raw: testFixExtras(fix) } : {}),
           });
         },
         (message) => errorsStore.set(message),

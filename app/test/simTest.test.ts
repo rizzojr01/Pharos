@@ -120,3 +120,52 @@ describe("registerSimHooks", () => {
     expect(currentSimHooks().loadTrip).toBeUndefined();
   });
 });
+
+describe("Phase 1 driver actions (CP1)", () => {
+  it("test-mode toggles through the hook and validates on=", async () => {
+    const set = vi.fn();
+    const h: SimHooks = { setTestMode: set };
+    expect((await dispatchSimAction("test-mode", { on: "1" }, h, memIo())).ok).toBe(true);
+    expect((await dispatchSimAction("test-mode", { on: "0" }, h, memIo())).ok).toBe(true);
+    expect(set.mock.calls).toEqual([[true], [false]]);
+    expect((await dispatchSimAction("test-mode", { on: "yes" }, h, memIo())).ok).toBe(false);
+    expect(set).toHaveBeenCalledTimes(2);
+  });
+
+  it("native-log-start passes a safe dir and the motion flag", async () => {
+    const start = vi.fn(async () => ({ dir: "cp1", motion: false }));
+    const h: SimHooks = { nativeLogStart: start };
+    expect((await dispatchSimAction("native-log-start", { dir: "cp1", motion: "1" }, h, memIo())).ok).toBe(true);
+    expect(start).toHaveBeenCalledWith("cp1", true);
+    expect((await dispatchSimAction("native-log-start", { dir: "../x" }, h, memIo())).ok).toBe(false);
+    expect(start).toHaveBeenCalledTimes(1);
+    const failing: SimHooks = { nativeLogStart: async () => null };
+    expect((await dispatchSimAction("native-log-start", { dir: "cp1" }, failing, memIo())).ok).toBe(false);
+  });
+
+  it("native-log-stop writes the counters to native-log.json", async () => {
+    const io = memIo();
+    const h: SimHooks = { nativeLogStop: async () => ({ open: false, fixes: 12, received: 12 }) };
+    expect((await dispatchSimAction("native-log-stop", {}, h, io)).ok).toBe(true);
+    const out = JSON.parse(io.files["simtest/native-log.json"]);
+    expect(out).toMatchObject({ open: false, fixes: 12, received: 12 });
+  });
+
+  it("inject-batch is acknowledged (native does the work)", async () => {
+    expect(await dispatchSimAction("inject-batch", { n: "5" }, {}, memIo())).toEqual({
+      ok: true, msg: "inject-batch n=5 (native)",
+    });
+  });
+
+  it("dump-state includes the test flag and native log counters", async () => {
+    const io = memIo();
+    const h: SimHooks = {
+      testMode: () => true,
+      nativeLogStatus: async () => ({ open: true, received: 3, fixes: 3 }),
+    };
+    await dispatchSimAction("dump-state", {}, h, io);
+    const s = JSON.parse(io.files["simtest/state.json"]);
+    expect(s.testMode).toBe(true);
+    expect(s.nativeLog).toEqual({ open: true, received: 3, fixes: 3 });
+  });
+});

@@ -122,6 +122,13 @@ enum SimTestBridge {
     }
 
     static func dispatch(action: String, params: [String: String], id: String, attempt: Int = 0) {
+        // Native-only actions are handled here; the web side only logs the
+        // acknowledgement (simTest.ts "inject-batch").
+        if action == "inject-batch" && attempt == 0 {
+            let n = Int(params["n"] ?? "") ?? 5
+            if let p = BackgroundLocationPlugin.debugInstance { p.debugInjectBatch(n) }
+            else { NSLog("[SimTest] inject-batch: BackgroundLocation plugin not loaded") }
+        }
         DispatchQueue.main.async {
             guard let webView = bridgeWebView() else {
                 // Cold launch: the bridge may not exist yet. Retry for ~10 s.

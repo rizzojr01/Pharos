@@ -64,3 +64,41 @@ from CP0; see "Testing strategy" in `plan.md`.
   one fix later, at the start of the walk, with only ~3 m of simulated noise.
 - Fix 181: "Passed beacon 14 of 21. Continuing to beacon 18" — beacons 15–17 at
   the sharp left turn were skipped.
+
+## CP1: native logger captures every fix (2026-12-13) — PASSED
+
+Built: T1.1 (`lib/testMode.ts`), T1.3 (native raw logger in `BackgroundNav.swift`;
+GPS encoding and disk I/O moved off the location callback thread onto the
+writer's serial queue), T1.4 (TS bindings, `PositionFix.raw`), driver actions
+`test-mode`, `native-log-start/stop`, `inject-batch`, native counters in
+`dump-state`. `sim_walk.sh` gained `--interval` and `--duration`, relaunch
+after `terminate`, and closes an open native log at the end. New tools:
+`make_long_track.mjs` (5-leg back-and-forth over 80% of the route; navigation
+stops GPS on arrival, so "reference ×5" would not work) and `check_cp1.mjs`.
+
+| Check | Result |
+|---|---|
+| `npm test` / `npm run check` | 296/296 (+5 testMode, +5 driver) / 0 errors, 0 warnings |
+| Reference walk, native log on (`cp1_ref`) | 426 fixes, seq 1..426 contiguous, file = plugin `received` = 426, all JSONL valid, all schema fields present; cues MATCH `baseline_sim_cp0` |
+| Long walk 20 min, 5 min backgrounded (`cp1_long`) | 1192 fixes, contiguous, = plugin counter; 296 fixes with `app:"background"`, longest background gap 1012 ms (limit 3 s) |
+| Batched delivery, `inject-batch?n=5` ×3 (`cp1_batch`) | batches at seq 60, 125, 190, each [0,5]..[4,5], all written; 254 = counter |
+| Force-quit at 120 s (`cp1_kill`) | 119 complete lines, no partial line, last fix 0.4 s after the scripted terminate time: nothing measurable lost (design bound 5 fixes / 5 s) |
+| Fast playback 0.2 s for 60 s (`cp1_fast`) | 291 fixes, median interval 208 ms, contiguous, no corrupt lines |
+| Flag off (`cp1_flagoff`) | no `PharosTestLogs/` created; cues MATCH `baseline_sim_cp0` |
+| Browser regression walk | IDENTICAL to `baseline_cp0.json` (37 cues) |
+| CPU, reference walk, app+WebContent mean | 4.04% vs CP0 3.90% (+0.14 pp; limit +5). Same method (`check_cp1.mjs`) on both |
+| Memory, 20-min walk | app+WebContent minute 2 → last minute: −36 MB (limit +20 MB) |
+
+**Not verified on hardware (Simulator limits):** `heading.jsonl` is created and
+stays empty (no compass); `motion.csv` path not exercised (no device motion).
+
+**Notes:**
+- The Simulator reports `app:"inactive"` (not `active`) for the foreground app
+  while the Simulator window isn't focused; backgrounding correctly gives
+  `background`.
+- Injected batch fixes carry `sim:false` (synthetic `CLLocation`s have no
+  `sourceInformation` flags set); real playback fixes are `sim:true`.
+- `JSONSerialization` writes doubles with up to 17 digits (e.g.
+  `40.658073520000002`); harmless, ~10% larger files.
+- `simctl terminate` is a hard kill, so this tested the worst case (no
+  `willTerminate` flush).

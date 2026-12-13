@@ -29,12 +29,25 @@
  *   - state.json     written by `dump-state`
  *   - ready.json     written once the listener is installed
  *   - <trip>.json    trips the script copies in for `load-trip`
+ *
+ * Phase 1 actions (CP1): `test-mode?on=1|0`, `native-log-start?dir=&motion=`
+ * and `native-log-stop` drive the native raw logger directly (before the JS
+ * session recorder exists); `native-log-stop` writes its counters to
+ * native-log.json. `inject-batch?n=` is handled natively (SimTestBridge
+ * calls the plugin); here it is only acknowledged. `dump-state` adds the
+ * native logger's live counters (`nativeLog`).
  */
 
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
 
 import { liveAnnouncement } from "./a11y";
+import {
+  safeStartTestLog,
+  safeStopTestLog,
+  safeTestLogStatus,
+} from "./backgroundLocation";
 import type { Trip } from "./storage";
+import { isTestMode, setTestMode } from "./testMode";
 
 /** The DOM event the native side dispatches on `window`. */
 export const SIMTEST_EVENT = "pharos-simtest";
@@ -53,6 +66,13 @@ export interface SimHooks {
   appState?: () => Record<string, unknown>;
   /** Navigate.svelte: navigation state for `dump-state`. */
   navState?: () => Record<string, unknown>;
+  /** Test flag (installSimTest wires lib/testMode). */
+  setTestMode?: (on: boolean) => void;
+  testMode?: () => boolean;
+  /** Native raw logger (installSimTest wires lib/backgroundLocation). */
+  nativeLogStart?: (dir: string, motion: boolean) => Promise<unknown>;
+  nativeLogStop?: () => Promise<unknown>;
+  nativeLogStatus?: () => Promise<unknown>;
 }
 
 /** File access, injectable so the dispatcher is unit-testable. */
@@ -118,11 +138,36 @@ export async function dispatchSimAction(
         if (!h.stop) return { ok: false, msg: "no stop hook (Navigate not open)" };
         await h.stop();
         return { ok: true, msg: "stopped" };
+      case "test-mode": {
+        if (params.on !== "1" && params.on !== "0") return { ok: false, msg: "test-mode needs ?on=1|0" };
+        if (!h.setTestMode) return { ok: false, msg: "no setTestMode hook" };
+        h.setTestMode(params.on === "1");
+        return { ok: true, msg: `test mode ${params.on === "1" ? "on" : "off"}` };
+      }
+      case "native-log-start": {
+        const dir = safeFileName(params.dir);
+        if (!dir) return { ok: false, msg: "native-log-start needs ?dir=<name>" };
+        if (!h.nativeLogStart) return { ok: false, msg: "no nativeLogStart hook" };
+        const r = await h.nativeLogStart(dir, params.motion === "1");
+        return r ? { ok: true, msg: `native log ${dir}` } : { ok: false, msg: "native log did not start" };
+      }
+      case "native-log-stop": {
+        if (!h.nativeLogStop) return { ok: false, msg: "no nativeLogStop hook" };
+        const r = await h.nativeLogStop();
+        if (!r) return { ok: false, msg: "native log stop failed" };
+        await io.write(`${SIMTEST_DIR}/native-log.json`, JSON.stringify({ t: Date.now(), ...r }));
+        return { ok: true, msg: "native log stopped" };
+      }
+      case "inject-batch":
+        // The work happens natively (SimTestBridge -> BackgroundLocation).
+        return { ok: true, msg: `inject-batch n=${params.n ?? "5"} (native)` };
       case "dump-state": {
         const state = {
           t: Date.now(),
           app: h.appState ? h.appState() : null,
           nav: h.navState ? h.navState() : null,
+          testMode: h.testMode ? h.testMode() : null,
+          nativeLog: h.nativeLogStatus ? await h.nativeLogStatus() : null,
         };
         await io.write(`${SIMTEST_DIR}/state.json`, JSON.stringify(state));
         return { ok: true, msg: "state written" };
@@ -177,6 +222,13 @@ export function installSimTest(io: SimIo = fsIo): void {
   if (installed) return;
   installed = true;
   const writeLine = makeWriter(io);
+  registerSimHooks({
+    setTestMode,
+    testMode: isTestMode,
+    nativeLogStart: (dir, motion) => safeStartTestLog(dir, motion),
+    nativeLogStop: safeStopTestLog,
+    nativeLogStatus: safeTestLogStatus,
+  });
 
   liveAnnouncement.subscribe((text) => {
     if (text) writeLine(`${SIMTEST_DIR}/cues.jsonl`, JSON.stringify({ t: Date.now(), text }) + "\n");

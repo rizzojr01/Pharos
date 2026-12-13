@@ -18,10 +18,16 @@
 #       [--trip tools/regression/reference_trip.json]
 #       [--track tools/regression/reference_track.waypoints]
 #       [--at SECONDS:ACTION]...      (repeatable; seconds after GPS starts)
+#       [--interval S]                 seconds between Simulator fixes (default 1)
+#       [--duration S]                 stop S seconds after GPS starts, arrived
+#                                      or not (default: wait for arrival)
 #
 # ACTION is one of:
 #   background | foreground | terminate | launch | cmd:<driver action>[?k=v&...]
 #   e.g.  --at 60:background --at 120:foreground --at 90:cmd:mark-corner
+# After `terminate`, a later `launch`/`foreground` waits for the driver to be
+# ready again. At the end, an open native test log (native-log-start) is
+# closed with native-log-stop, so its counters land in simtest/native-log.json.
 #
 # Output: tools/regression/runs/NAME/
 #   simtest/            cues.jsonl, actions.jsonl, state.json (from the app)
@@ -43,6 +49,8 @@ BUILD=0
 TRIP="$HERE/reference_trip.json"
 TRACK="$HERE/reference_track.waypoints"
 SPEED=1.4
+INTERVAL=1
+FIXED_DUR=""
 ATS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -51,6 +59,8 @@ while [[ $# -gt 0 ]]; do
     --trip) TRIP="$2"; shift 2 ;;
     --track) TRACK="$2"; shift 2 ;;
     --at) ATS+=("$2"); shift 2 ;;
+    --interval) INTERVAL="$2"; shift 2 ;;
+    --duration) FIXED_DUR="$2"; shift 2 ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -168,7 +178,7 @@ sampler & SAMPLER=$!
 trap 'kill $SAMPLER 2>/dev/null || true' EXIT
 
 T0=$(date +%s)
-xcrun simctl location "$UDID" start --speed="$SPEED" --interval=1 - < "$TRACK"
+xcrun simctl location "$UDID" start --speed="$SPEED" --interval="$INTERVAL" - < "$TRACK"
 
 # Timed actions, in order of time.
 SORTED=()
@@ -182,8 +192,15 @@ for at in "${SORTED[@]+"${SORTED[@]}"}"; do
   log "t=${sec}s action $act"
   case "$act" in
     background) xcrun simctl launch "$UDID" com.apple.Preferences >/dev/null ;;
-    foreground|launch) xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null ;;
-    terminate) xcrun simctl terminate "$UDID" "$BUNDLE" ;;
+    foreground|launch)
+      xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+      if [[ ${TERMINATED:-0} -eq 1 ]]; then
+        wait_for 30 "driver after relaunch" test -s "$DOCS/simtest/ready.json" || true
+        TERMINATED=0
+      fi ;;
+    terminate)
+      xcrun simctl terminate "$UDID" "$BUNDLE"
+      rm -f "$DOCS/simtest/ready.json"; TERMINATED=1 ;;
     cmd:*) send "${act#cmd:}" || log "warning: no ack for ${act#cmd:} (app backgrounded or closed?)" ;;
     *) log "unknown action $act"; exit 2 ;;
   esac
@@ -193,7 +210,12 @@ done
 # estimate only says when to start checking; MAXS is the safety net.
 MAXS=$((DUR * 2 + 60))
 ARRIVED=false
-while true; do
+if [[ -n "$FIXED_DUR" ]]; then
+  now=$(( $(date +%s) - T0 ))
+  [[ $FIXED_DUR -gt $now ]] && sleep $((FIXED_DUR - now))
+  log "fixed duration ${FIXED_DUR}s reached"
+fi
+while [[ -z "$FIXED_DUR" ]]; do
   now=$(( $(date +%s) - T0 ))
   if [[ $now -ge $DUR ]] && send dump-state >/dev/null && grep -q '"arrived":true' "$DOCS/simtest/state.json"; then
     ARRIVED=true; log "arrived at t=${now}s"; sleep 5; break
@@ -206,12 +228,15 @@ ELAPSED=$(( $(date +%s) - T0 ))
 log "walk done; collecting"
 send dump-state || log "warning: no ack for dump-state"
 cp "$DOCS/simtest/state.json" "$RUN/state_end.json" 2>/dev/null || true
+if grep -q '"nativeLog":{[^}]*"open":true' "$DOCS/simtest/state.json" 2>/dev/null; then
+  send native-log-stop || log "warning: no ack for native-log-stop"
+fi
 send stop || log "warning: no ack for stop"
 xcrun simctl location "$UDID" clear || true
 kill $SAMPLER 2>/dev/null || true
 cp -R "$DOCS/simtest" "$RUN/simtest"
 [[ -d "$DOCS/PharosTestLogs" ]] && cp -R "$DOCS/PharosTestLogs" "$RUN/PharosTestLogs"
 cat > "$RUN/run.json" <<EOF
-{"out":"$OUT","trip":"$(basename "$TRIP")","track":"$(basename "$TRACK")","speed":$SPEED,"durationS":$DUR,"elapsedS":$ELAPSED,"arrived":$ARRIVED,"t0":$T0,"at":"${ATS[*]+${ATS[*]}}"}
+{"out":"$OUT","trip":"$(basename "$TRIP")","track":"$(basename "$TRACK")","speed":$SPEED,"interval":$INTERVAL,"fixedDurationS":${FIXED_DUR:-null},"durationS":$DUR,"elapsedS":$ELAPSED,"arrived":$ARRIVED,"t0":$T0,"at":"${ATS[*]+${ATS[*]}}"}
 EOF
 log "done -> $RUN ($(wc -l < "$RUN/simtest/cues.jsonl" | tr -d ' ') cues)"

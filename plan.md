@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** Phase 0 done, CP0 passed (2026-12-12). Next: Phase 1.
+**Status:** CP1 passed (2026-12-13): T1.1, T1.3, T1.4 done. Next: T1.2, then T1.5–T1.10 and CP2.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -283,7 +283,7 @@ Lets scripts drive the app in the Simulator without anyone clicking.
 
 ## Phase 1 — Capture everything (complete, verified recordings after this phase)
 
-### T1.1 Test flag module (S)
+### T1.1 Test flag module (S) — DONE
 - New `app/src/lib/testMode.ts`, with a doc comment explaining it's a personal tool,
   never shipped.
 - Keys: `pharos.testMode` ("1"/"0", default off), `pharos.test.strategy` (default
@@ -305,7 +305,7 @@ Lets scripts drive the app in the Simulator without anyone clicking.
 - Turning it off mid-walk calls `testLog.end("test_mode_off")` and returns to the
   production path.
 
-### T1.3 Native raw logger in BackgroundNav.swift (L) — *the "no missed fixes" task*
+### T1.3 Native raw logger in BackgroundNav.swift (L) — *the "no missed fixes" task* — DONE (CP1)
 - Extend `BackgroundLocationPlugin` (jsName `BackgroundLocation`) with methods:
   - `startTestLog({ dir, motion })`: opens `gps.jsonl` and `heading.jsonl` (and
     `motion.csv` with header if `motion`) under `Documents/PharosTestLogs/<dir>/`
@@ -340,7 +340,7 @@ Lets scripts drive the app in the Simulator without anyone clicking.
 - Test: Simulator GPS playback with `sim_walk.sh`, then check `seq` is contiguous,
   the line count matches the delivered fix count, and the file is valid JSONL.
 
-### T1.4 TS bindings for the native logger (S)
+### T1.4 TS bindings for the native logger (S) — DONE (native path; web fallback writer comes with T1.5)
 - `app/src/lib/backgroundLocation.ts`: add the new fields to `BackgroundLocationFix`
   (all optional) and wrappers `safeStartTestLog`, `safeStopTestLog`,
   `safeTestLogStatus`, `safeTestLogInfo`.
@@ -356,7 +356,8 @@ log is started and stopped with the driver actions `native-log-start` /
 
 **Test (all in the Simulator, via `sim_walk.sh`):**
 - **Reference walk** with the native log on (about 4 minutes of playback).
-- **Long walk:** the reference track played 5 times back to back (about 20 minutes).
+- **Long walk:** about 20 minutes on `reference_long.waypoints` (`make_long_track.mjs`:
+  back and forth over 80% of the route, since arrival stops GPS).
 - **Background:** during the long walk, background the app for 5 minutes
   (`simctl launch … com.apple.Preferences`), then bring it back.
 - **Batched delivery:** `inject-batch?n=5` three times during a walk.
