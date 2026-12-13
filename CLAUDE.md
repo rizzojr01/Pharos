@@ -31,7 +31,7 @@ Read this first; go to the detailed maps only when needed:
 ```bash
 npm install
 npm run dev        # PWA at http://localhost:5173
-npm test           # vitest (23 files / 253 tests, all passing as of 2026-11-12, d3a0f15)
+npm test           # vitest (29 files / 337 tests, all passing as of 2026-12-13, test-mode CP2)
 npm run test:e2e   # Playwright/WebKit browser tests (e2e/, network replayed from HAR fixtures)
 npm run check      # svelte-check type check
 npm run regression # browser regression walk vs tools/regression/baseline_cp0.json (Playwright + installed Chrome, ~15 s)

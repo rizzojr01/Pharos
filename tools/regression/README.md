@@ -42,6 +42,9 @@ fallback in `a11y.ts`, removed 2026-12-13).
 - `sim_walk.sh --post ACTION` (repeatable) runs after the walk has stopped:
   `cmd:<driver action>`, `screenshot:NAME`, `sleep:S`. A `share-session`
   zip is copied to `runs/<name>/share.zip`.
+- `sim_walk.sh --plan 'plan-preset?name=…'` / `--plan 'plan-nl?text=…'` plans the
+  trip with the driver instead of loading `--trip`. Every run ends with test mode
+  off, so the next run launches clean.
 - `node check_zip.mjs runs/<name>/share.zip`: the zip unzips, every file
   parses, and it carries its plan and network files.
 - `node check_session.mjs runs/<name> [--reason R] [--marks N --undone M]`:
