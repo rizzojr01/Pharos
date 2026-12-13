@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP3 passed (2026-12-13): Phase 1 done; Phase 2 T2.1 done. Next: T2.2, T2.4, CP4.
+**Status:** CP3 passed (2026-12-13): Phase 1 done; Phase 2 T2.1, T2.2 done. Next: T2.4, CP4.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -740,7 +740,7 @@ T2.1 → CP3 → T2.2 → T2.4 → CP4 → T2.3 → CP5.
   at walking pace): the meeting showed a late bias makes turn cues fire past the
   corner.
 
-### T2.2 Pipeline integration (M)
+### T2.2 Pipeline integration (M) — DONE
 - Position subscriber (test mode only):
   `raw → choosePosition (VPS) → steps fusion → run strategies → navPos = selected.pos → update(navPos, hd, true, rawPos)`.
 - `update()` gets an optional 4th parameter `rawForSafety`. With test mode off it's
@@ -755,6 +755,31 @@ T2.1 → CP3 → T2.2 → T2.4 → CP4 → T2.3 → CP5.
 - Shadow mode on: all strategies run on every fix and go into the `fix` record.
   Off: only the selected one runs.
 - Strategy switch mid-walk: `reset()` the new one, log `strategy_change`.
+
+**As built (2026-12-13):**
+- Navigate: while a test session records, `runTestStrategies(fix, pos)` runs the
+  selected strategy (all 7 with shadow on) on today's navigation position (after VPS
+  and steps fusion) with one shared projection (`rawProj`, the app's prior);
+  `update(stratPos, hd, true, rawForSafety = today's position)`. `effPos = stratPos`;
+  `safetyProj` (raw, same prior) feeds only `checkOffRoute` / `checkBacktrack`;
+  `maxAlongFt` / `lastProjAlongFt` still follow `proj`. Heading-only updates reuse the
+  last fix's strategy and safety positions, so the audio doesn't flip between them.
+  The nearby watcher keeps today's position.
+- Fix record: `strategies {id: {lon, lat, ...debug}}`, `selected`, `selectedPos`,
+  `safetyProj`; `procMs` includes the strategy time.
+- **Strategy switch (deviation):** a strategy that was already running in shadow is
+  NOT reset: it is warm on this walk, and a reset would jump the position back to the
+  raw fix, breaking CP4's "jump ≤ distance between the two strategies". A cold one is
+  reset. `strategy_change {from, to, warm, fromPos, toPos}`.
+- Settings load at session start; `changeStrategy` / `changeShadow` / `changeAvgN`
+  (avg-n restarts) persist and apply live. Driver: `strategy?id=`, `shadow?on=`,
+  `avgn?n=`; `dump-state` nav shows strategy/shadow/avgN.
+- Harness: `browser_walk.mjs --strategy <id> [--no-shadow]`; `check_session.mjs`
+  checks strategy outputs (`--shadow` = all 7 on every fix).
+- Checked: browser flag-off IDENTICAL; test mode with snap-blend IDENTICAL (all 7 in
+  shadow); kalman-cv and along-1d drive to arrival with different turn timing (10/11
+  turn_now vs 9); detour with avg-n: first off_route at the same raw fix and offset
+  (41.8 ft) as snap-blend.
 
 ### T2.4 Dropdown UI (S)
 - Test fieldset: a native `<select>` (VoiceOver-friendly) labeled "GPS solution"

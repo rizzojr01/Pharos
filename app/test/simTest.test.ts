@@ -228,3 +228,18 @@ describe("share-session (T1.10)", () => {
     expect((await dispatchSimAction("share-session", {}, { shareSession: async () => null }, io)).ok).toBe(false);
   });
 });
+
+describe("strategy / shadow / avgn (T2.2)", () => {
+  it("validate and pass through to Navigate", async () => {
+    const io = memIo();
+    const seen: unknown[] = [];
+    const h = { setStrategy: (id: string) => seen.push(id), setShadow: (on: boolean) => seen.push(on), setAvgN: (n: number) => seen.push(n) };
+    expect((await dispatchSimAction("strategy", { id: "kalman-cv" }, h, io)).ok).toBe(true);
+    expect((await dispatchSimAction("shadow", { on: "0" }, h, io)).ok).toBe(true);
+    expect((await dispatchSimAction("avgn", { n: "8" }, h, io)).ok).toBe(true);
+    expect(seen).toEqual(["kalman-cv", false, 8]);
+    expect((await dispatchSimAction("strategy", { id: "teleport" }, h, io)).ok).toBe(false);
+    expect((await dispatchSimAction("avgn", { n: "4" }, h, io)).ok).toBe(false);
+    expect((await dispatchSimAction("shadow", { on: "yes" }, h, io)).ok).toBe(false);
+  });
+});

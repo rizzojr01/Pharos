@@ -44,6 +44,10 @@
  * `plan-preset?name=` / `plan-nl?text=` plan a trip the way the Plan
  * screen's buttons do (T1.9 planning capture; Plan must be open).
  *
+ * `strategy?id=`, `shadow?on=1|0`, `avgn?n=3|5|8` set the GPS strategy
+ * settings (T2.2/T2.4): live through Navigate when it is open (a mid-walk
+ * switch logs strategy_change), otherwise only saved for the next walk.
+ *
  * `mark-corner` / `undo-mark` press the Mark corner / Undo mark buttons
  * (T1.8; ok:false when no session records or the undo window is over).
  *
@@ -62,7 +66,15 @@ import {
   safeTestLogStatus,
 } from "./backgroundLocation";
 import type { Trip } from "./storage";
-import { isTestMode, setTestMode } from "./testMode";
+import {
+  AVG_N_CHOICES,
+  isTestMode,
+  setAvgN as setAvgNPref,
+  setShadow as setShadowPref,
+  setStrategy as setStrategyPref,
+  setTestMode,
+  STRATEGY_IDS,
+} from "./testMode";
 
 /** The DOM event the native side dispatches on `window`. */
 export const SIMTEST_EVENT = "pharos-simtest";
@@ -83,6 +95,10 @@ export interface SimHooks {
   /** Navigate.svelte: Share test log for the last ended session (T1.10);
    *  null = nothing to share or the export failed. */
   shareSession?: (present: boolean) => Promise<unknown>;
+  /** Navigate.svelte: GPS strategy settings (T2.2 / T2.4); also persisted. */
+  setStrategy?: (id: string) => void;
+  setShadow?: (on: boolean) => void;
+  setAvgN?: (n: number) => void;
   /** Plan.svelte: plan from a preset / an utterance; returns what happened
    *  ("planned", "clarify: ...", "failed: ..."). */
   planPreset?: (name: string) => Promise<string>;
@@ -186,6 +202,28 @@ export async function dispatchSimAction(
         if (!r) return { ok: false, msg: "nothing shared (no ended session, or export failed)" };
         await io.write(`${SIMTEST_DIR}/share.json`, JSON.stringify({ t: Date.now(), ...(r as object) }));
         return { ok: true, msg: "shared" };
+      }
+      case "strategy": {
+        const id = params.id;
+        if (!id || !(STRATEGY_IDS as readonly string[]).includes(id)) {
+          return { ok: false, msg: `strategy needs ?id= one of ${STRATEGY_IDS.join(", ")}` };
+        }
+        if (h.setStrategy) h.setStrategy(id);
+        else setStrategyPref(id as (typeof STRATEGY_IDS)[number]); // Navigate closed: just persist
+        return { ok: true, msg: `strategy ${id}` };
+      }
+      case "shadow": {
+        if (params.on !== "1" && params.on !== "0") return { ok: false, msg: "shadow needs ?on=1|0" };
+        if (h.setShadow) h.setShadow(params.on === "1");
+        else setShadowPref(params.on === "1");
+        return { ok: true, msg: `shadow ${params.on === "1" ? "on" : "off"}` };
+      }
+      case "avgn": {
+        const n = Number(params.n);
+        if (!(AVG_N_CHOICES as readonly number[]).includes(n)) return { ok: false, msg: "avgn needs ?n=3|5|8" };
+        if (h.setAvgN) h.setAvgN(n);
+        else setAvgNPref(n as (typeof AVG_N_CHOICES)[number]);
+        return { ok: true, msg: `avg-n ${n}` };
       }
       case "mark-corner":
         if (!h.markCorner) return { ok: false, msg: "no markCorner hook (Navigate not open)" };

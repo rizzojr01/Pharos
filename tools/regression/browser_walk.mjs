@@ -24,6 +24,7 @@
  *   node tools/regression/browser_walk.mjs [--out NAME] [--test-mode]
  *        [--baseline baseline_cp0.json] [--track reference_track.json]
  *        [--trip reference_trip.json] [--headed] [--no-compare] [--stacks] [--offline]
+ *        [--strategy <id>] [--no-shadow]
  *        [--click <fixIdx>:<button label>]...
  * Exit code 0 = IDENTICAL (and session check PASS with --test-mode).
  */
@@ -45,7 +46,11 @@ const opt = (k, d) => {
   const i = argv.indexOf(`--${k}`);
   return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[i + 1] : d;
 };
-const testMode = flag("test-mode");
+// --strategy ID / --no-shadow (T2.2): test-mode GPS strategy settings,
+// saved before the reload like the test flag. --strategy implies --test-mode.
+const strategy = opt("strategy", null);
+const noShadow = flag("no-shadow");
+const testMode = flag("test-mode") || strategy != null;
 const offline = process.argv.includes("--offline");
 const out = opt("out", testMode ? "browser_testmode" : "browser_flagoff");
 const baseline = path.resolve(here, opt("baseline", "baseline_cp0.json"));
@@ -129,11 +134,13 @@ try {
   page.on("pageerror", (e) => pageErrors.push(flag("stacks") ? String(e.stack ?? e) : String(e)));
 
   await page.goto(url);
-  await page.evaluate(async ({ harness, tripJson, testMode }) => {
+  await page.evaluate(async ({ harness, tripJson, testMode, strategy, noShadow }) => {
     if (testMode) localStorage.setItem("pharos.testMode", "1");
+    if (strategy) localStorage.setItem("pharos.test.strategy", strategy);
+    if (noShadow) localStorage.setItem("pharos.test.shadow", "0");
     (0, eval)(harness);
     await window.__ph.prepare(tripJson);
-  }, { harness, tripJson, testMode });
+  }, { harness, tripJson, testMode, strategy, noShadow });
   await page.reload();
   await page.evaluate((harness) => {
     (0, eval)(harness);

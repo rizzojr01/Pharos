@@ -47,15 +47,28 @@
     CARRY_POSITIONS,
     getCarry,
     getMotion,
+    getTestSettings,
+    setAvgN,
     setCarry,
     setMotion,
+    setShadow,
+    setStrategy,
+    type AvgN,
     isTestMode,
     setTestMode,
     testModeStore,
     type CarryPosition,
   } from "./lib/testMode";
   import { activeNetCapture, netSummary, shareExtras } from "./lib/netLog";
-  import { SNAP_MAX_OFFROUTE_FT, snapBlendPos } from "./lib/gpsStrategy";
+  import {
+    SNAP_MAX_OFFROUTE_FT,
+    snapBlendPos,
+    STRATEGIES,
+    STRATEGY_ORDER,
+    type GpsStrategy,
+    type StrategyCtx,
+    type StrategyId,
+  } from "./lib/gpsStrategy";
   import { safeShareSession, type ShareSessionResult } from "./lib/backgroundLocation";
   import {
     buildTruthRecord,
@@ -1796,6 +1809,10 @@
     pos: LonLat,
     headingDeg: number,
     isPositionFix: boolean,
+    // Test mode only (T2.2): `pos` is the selected GPS strategy's output and
+    // this is the position today's app would use. Off-route and backtrack
+    // keep running on it (plan ground rule 5); omitted = today's behaviour.
+    rawForSafety?: LonLat,
   ): void {
     if (!trip || !engine) return;
 
@@ -1827,9 +1844,13 @@
     // toward the polyline as accuracy degrades. Drives audio pose,
     // distance/bearing display, arrival check, and the on-screen user
     // dot so what the user hears matches what the engine believes.
-    const effPos = proj
-      ? effectiveUserPos(pos, proj.foot, position?.accuracyM ?? null, proj.offRouteFt)
-      : pos;
+    // Test mode: the strategy already produced the navigation position
+    // (snap-blend = this same blend), so it is used as-is.
+    const effPos = rawForSafety !== undefined
+      ? pos
+      : proj
+        ? effectiveUserPos(pos, proj.foot, position?.accuracyM ?? null, proj.offRouteFt)
+        : pos;
     userMapPos = effPos;
 
     const d = haversineFt(effPos, target);
@@ -1887,8 +1908,15 @@
     checkCrossings(proj);
     checkHazards(proj);
     checkWaypoints(proj, effPos);
-    checkOffRoute(proj);
-    checkBacktrack(proj);
+    // Safety checks on the raw position in test mode (same prior as proj).
+    const safetyProj = rawForSafety !== undefined && routeCumFt.length
+      ? projectPointOntoPolylineFt(rawForSafety, trip.route.coords, routeCumFt, prior)
+      : proj;
+    if (testTick && rawForSafety !== undefined && safetyProj) {
+      testTick.safetyProj = { alongFt: safetyProj.distanceAlongRouteFt, offRouteFt: safetyProj.offRouteFt };
+    }
+    checkOffRoute(safetyProj);
+    checkBacktrack(safetyProj);
 
     const isFinal = beaconIdx === totalBeacons - 1;
     const confirmed = isFinal
@@ -2389,23 +2417,40 @@
           if (sub) navPos = sub;
         }
         if (testSession) testTick = {};
+        // Test mode (T2.2): GPS strategies turn today's position into the
+        // navigation position; today's position stays the safety input.
+        let rawForSafety: LonLat | undefined;
+        if (testSession && testTick) {
+          const r = runTestStrategies(p, navPos);
+          testTick.strategies = r.outs;
+          testTick.stratMs = r.ms;
+          testTick.selectedPos = r.nav;
+          rawForSafety = navPos;
+          navPos = r.nav;
+          testLastNav = { nav: navPos, raw: rawForSafety };
+        }
         let skipped: string | null = "no-heading";
         if (heading) {
           const hd = effectiveHeadingDeg(heading);
           if (hd != null) {
-            update(navPos, hd, true);
+            update(navPos, hd, true, rawForSafety);
             skipped = testTick?.ran ? null : !trip || !engine ? "no-trip" : "no-target";
           }
         }
-        nearbyTick(navPos); // place callouts (menu-gated) during navigation
-        if (testSession) logTestFix(raw, chosen.vps, p, navPos, skipped);
+        // Place callouts (menu-gated) during navigation: on today's position.
+        nearbyTick(rawForSafety ?? navPos);
+        if (testSession) logTestFix(raw, chosen.vps, p, rawForSafety ?? navPos, skipped);
       });
       unsubHeading = handle.heading.subscribe((h) => {
         if (!h) return;
         heading = h;
         if (position) {
           const hd = effectiveHeadingDeg(h);
-          if (hd != null) update(position.position, hd, false);
+          if (hd != null) {
+            // Test mode: keep the audio on the selected strategy's position.
+            if (testLastNav) update(testLastNav.nav, hd, false, testLastNav.raw);
+            else update(position.position, hd, false);
+          }
         }
         if (testSession) {
           const now = Date.now();
@@ -2647,6 +2692,13 @@
         return;
       }
       testSession = s;
+      const ts = getTestSettings();
+      testStrategyId = ts.strategy;
+      testShadow = ts.shadow;
+      testAvgN = ts.avgN;
+      testStrategies = new Map();
+      testLastOut = {};
+      testLastNav = null;
       testShare = {
         sid: s.sid,
         startedAt: Date.now(),
@@ -2673,6 +2725,8 @@
     testSession = null;
     testTick = null;
     setAnnounceTap(null);
+    testStrategies = new Map();
+    testLastNav = null;
     unsubTestNet?.();
     unsubTestNet = null;
     clearMarkUndo();
@@ -2681,6 +2735,93 @@
     await s.end(reason);
     // Shareable only once the end record and summary.json are on disk.
     if (testShare?.sid === s.sid) testShare = { ...testShare, endedAt };
+  }
+
+  // ---- GPS strategies (T2.2): run while a test session records.
+  let testStrategyId = $state<StrategyId>("snap-blend");
+  let testShadow = $state(true);
+  let testAvgN = $state(3);
+  let testStrategies = new Map<StrategyId, GpsStrategy>();
+  /** Each strategy's output at the last fix (for strategy_change). */
+  let testLastOut: Partial<Record<StrategyId, LonLat>> = {};
+  /** The last fix's navigation and safety positions (heading updates). */
+  let testLastNav: { nav: LonLat; raw: LonLat } | null = null;
+
+  function strategyFor(id: StrategyId): GpsStrategy {
+    let st = testStrategies.get(id);
+    if (!st) {
+      st = STRATEGIES[id]({ avgN: testAvgN });
+      testStrategies.set(id, st);
+    }
+    return st;
+  }
+
+  /** Run the selected strategy (all of them with shadow on) on one fix.
+   *  `pos` is today's navigation position (after VPS and steps fusion). */
+  function runTestStrategies(fix: PositionFix, pos: LonLat): {
+    nav: LonLat;
+    outs: Record<string, Record<string, number | null>>;
+    ms: number;
+  } {
+    const t0 = performance.now();
+    const route = trip && routeCumFt.length ? trip.route.coords : [];
+    const cumFt = route.length ? routeCumFt : [];
+    const prior = lastProjAlongFt ?? beaconAlongFts[beaconIdx] ?? null;
+    const ctx: StrategyCtx = {
+      route,
+      cumFt,
+      priorAlongFt: prior,
+      nowMs: Date.now(),
+      stepsAlongFt: pedoHandle ? pedoTotalFt : null,
+      snapToRoute,
+      rawProj: route.length ? projectPointOntoPolylineFt(pos, route, cumFt, prior) : null,
+    };
+    const sfix = { position: pos, accuracyM: fix.accuracyM, timestamp: fix.timestamp };
+    const outs: Record<string, Record<string, number | null>> = {};
+    let nav = pos;
+    for (const id of testShadow ? STRATEGY_ORDER : [testStrategyId]) {
+      const o = strategyFor(id).process(sfix, ctx);
+      outs[id] = { lon: o.pos[0], lat: o.pos[1], ...o.debug };
+      testLastOut[id] = o.pos;
+      if (id === testStrategyId) nav = o.pos;
+    }
+    return { nav, outs, ms: performance.now() - t0 };
+  }
+
+  /** Switch the method driving navigation (Test card, driver). A strategy
+   *  that was already running in shadow keeps its state (it is warm on this
+   *  walk; a reset would jump the position back to the raw fix); a cold one
+   *  starts fresh. Logged as strategy_change with both positions. */
+  function changeStrategy(id: StrategyId): void {
+    const from = testStrategyId;
+    if (id === from) return;
+    setStrategy(id);
+    testStrategyId = id;
+    if (!testSession) return;
+    const warm = testShadow && testLastOut[id] != null;
+    if (!warm) strategyFor(id).reset();
+    testEvent("strategy_change", {
+      from,
+      to: id,
+      warm,
+      fromPos: testLastOut[from] ?? null,
+      toPos: warm ? testLastOut[id] ?? null : null,
+    });
+  }
+
+  /** Shadow on: every strategy runs on every fix (logged); off: only the
+   *  selected one. Strategies that start later start cold. */
+  function changeShadow(on: boolean): void {
+    setShadow(on);
+    testShadow = on;
+  }
+
+  /** avg-n window (3 / 5 / 8): the running avg-n restarts with it. */
+  function changeAvgN(n: AvgN): void {
+    setAvgN(n);
+    testAvgN = n;
+    testStrategies.delete("avg-n");
+    delete testLastOut["avg-n"];
   }
 
   // ---- Share (T1.10): the last session, once it has ended.
@@ -2831,8 +2972,12 @@
             strideScale: stepsState.strideScale,
           }
         : null,
-      // Phase 2 fills `strategies` / `selected`; today's path is snap-blend.
-      selected: snapToRoute ? "snap-blend" : "raw",
+      // T2.2: every strategy run on this fix (all with shadow on), the one
+      // driving navigation, its position, and the safety projection.
+      strategies: tick.strategies ?? null,
+      selected: testStrategyId,
+      selectedPos: tick.selectedPos ?? null,
+      safetyProj: tick.safetyProj ?? null,
       rawProj,
       navProj,
       eff: tick.eff ?? null,
@@ -2861,7 +3006,7 @@
       },
       audio: engine ? engine.debugSnapshot() : null,
       skipped,
-      procMs: +(performance.now() - t0).toFixed(3),
+      procMs: +(performance.now() - t0 + ((tick.stratMs as number | undefined) ?? 0)).toFixed(3),
     });
   }
 
@@ -2994,11 +3139,17 @@
         stop: () => stop(),
         markCorner: () => markCorner(),
         shareSession: (present) => shareTestSession(present),
+        setStrategy: (id) => changeStrategy(id as StrategyId),
+        setShadow: (on) => changeShadow(on),
+        setAvgN: (n) => changeAvgN(n as AvgN),
         undoMark: () => undoMark(),
         navState: () => ({
           running, arrived, beaconIdx, totalBeacons, error,
           autoStarted, distanceFt,
           testSid: testSession?.sid ?? null,
+          strategy: testStrategyId,
+          shadow: testShadow,
+          avgN: testAvgN,
         }),
       });
     });

@@ -27,6 +27,9 @@
  * method; each session `net` event names a line there, and every JS
  * exchange during the session has its `net` event (both directions).
  *
+ * Strategies (T2.2): each fix that ran has `strategies` holding the
+ * `selected` one, every output finite; with --shadow, all 7 on every fix.
+ *
  * Usage: node tools/regression/check_session.mjs runs/<name> [--reason arrived]
  *          [--cues runs/<name>.json] [--marks N] [--undone M]
  * Exits 1 on a failure.
@@ -51,6 +54,8 @@ const ri = argv.indexOf("--reason");
 const wantReason = ri >= 0 ? argv[ri + 1] : null;
 const num = (k) => { const i = argv.indexOf(k); return i >= 0 ? Number(argv[i + 1]) : null; };
 const wantMarks = num("--marks");
+const wantShadow = argv.includes("--shadow");
+const ALL_STRATEGIES = ["raw", "snap-blend", "snap-hard", "avg-n", "wavg", "kalman-cv", "along-1d"];
 const wantUndone = num("--undone");
 const ci = argv.indexOf("--cues");
 const cuesPath = ci >= 0 ? argv[ci + 1]
@@ -138,6 +143,26 @@ for (const sid of sids) {
     if (turnCues !== turnEvents) fail(`turn_now events ${turnEvents} != turn-now cues ${turnCues}`);
     console.log(`  cues ${cues.length}: all in speech events in order${unmatched.length ? " (NO)" : ""}; ` +
       `turn_now ${turnEvents} vs cues ${turnCues}`);
+  }
+  // GPS strategies.
+  const ran = fixes.filter((f) => f.strategies);
+  let badStrat = 0, notAll = 0;
+  for (const f of ran) {
+    const ids = Object.keys(f.strategies);
+    if (!ids.includes(f.selected)) badStrat++;
+    for (const id of ids) {
+      const o = f.strategies[id];
+      if (!Number.isFinite(o.lon) || !Number.isFinite(o.lat)) badStrat++;
+    }
+    if (wantShadow && ALL_STRATEGIES.some((id) => !ids.includes(id))) notAll++;
+  }
+  if (badStrat) fail(`${badStrat} fix records with a missing selected strategy or a non-finite output`);
+  if (notAll) fail(`${notAll} fix records without all 7 strategies (--shadow)`);
+  if (ran.length) {
+    const sel = ran.reduce((m, f) => ((m[f.selected] = (m[f.selected] ?? 0) + 1), m), {});
+    const per = ran.map((f) => Object.keys(f.strategies).length);
+    console.log(`  strategies: ${ran.length} fixes, selected ${JSON.stringify(sel)}, ` +
+      `${Math.min(...per)}–${Math.max(...per)} strategies per fix`);
   }
   // Network capture.
   const netDir = path.join(root, "_net");
