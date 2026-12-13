@@ -59,7 +59,7 @@ describe("testMode", () => {
     });
     expect(DEFAULT_STRATEGY).toBe("snap-blend");
     expect(DEFAULT_SHADOW).toBe(true);
-    expect(DEFAULT_AVG_N).toBe(5);
+    expect(DEFAULT_AVG_N).toBe(3);
     expect(DEFAULT_MOTION).toBe(false);
   });
 

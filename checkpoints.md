@@ -145,3 +145,51 @@ IDENTICAL + session PASS.
   features are absent on the Simulator.
 - A stale system "Open in Pharos?" prompt (from an old `pharos://` link) survived
   across app launches until the Simulator was rebooted; not caused by the app.
+
+## CP3: GPS methods proven on recorded fixes (2026-12-13) — PASSED
+
+**Tested offline** with `node --experimental-strip-types tools/arrival_sim/strategies_offline.mts --seeds 20`
+(results `tools/arrival_sim/out/strategies_offline.json`; tracks for geojson.io in
+`out/strategies_<input>.geojson`): all 7 strategies (+ avg-n windows 3 and 8) over the
+5 CP2 Simulator recordings and 40 walks from arrival_sim's calibrated GPS model (fountain
+calibration: error scale 0.6, error time constant 10 s, lag 0; Prospect 4 m / Central 7 m
+accuracy; a pedometer reading 6 % long).
+
+**Pass criteria:**
+- Runs on every input with no NaN, no jump > 300 ft between outputs, nothing > 500 ft
+  from raw: **0 failures**.
+- `snap-blend` = the app's logged `eff` position on every fix of every CP2 recording:
+  **0 mismatches** (Simulator accuracy is 5 m, under the 8 m blend threshold; the blend
+  itself is pinned bit-identical by the unit test's accuracy sweep).
+- Against the true path (calibrated walks, mean over 20 walks):
+
+| strategy | Prospect mean / p95 ft | Central mean / p95 ft | along bias ft (- = behind) | error at corners ft (P / C) |
+|---|---|---|---|---|
+| raw | 8.3 / 18.1 | 14.2 / 31.1 | +0.2 | 8.3 / 13.9 |
+| snap-blend | 8.2 / 17.5 | 12.9 / 28.2 | +0.2 / +0.8 | 7.7 / 12.7 |
+| snap-hard | 5.5 / 14.9 | 9.4 / 26.4 | +0.5 / +1.6 | 4.7 / 9.2 |
+| avg-n (N=3, new default) | 8.7 / 18.2 | 13.7 / 29.8 | **−4.2** | 8.5 / 13.2 |
+| wavg | 8.5 / 17.6 | 13.4 / 28.6 | **−4.2** | 8.4 / 12.9 |
+| kalman-cv | 8.2 / 17.3 | 13.6 / 28.4 | −0.4 / −0.7 | 8.6 / 13.8 |
+| along-1d | **4.1 / 11.0** | **7.0 / 19.0** | +0.5 / +1.7 | 4.7 / 9.1 |
+
+- **Tuned here:** avg-n with N=5 was worse than raw (10.8 vs 8.3 ft) because the mean
+  runs ~(N−1)/2 fixes behind the walker (−8.4 ft; N=8: −14.8 ft, 15.5 ft error). Default
+  changed to N=3 (−4.2 ft, about level with raw, better in Central). 5 and 8 stay
+  selectable.
+- **Known reasons, not tuned:** avg-n(3) and wavg are 0.2–0.4 ft worse than raw in
+  Prospect Park: their ~4 ft lag at walking pace. kalman-cv ≈ raw: the calibrated error
+  is correlated over ~10 s, slower than a position filter can average out.
+- **Lag recorded** (Simulator recordings, where raw = the replayed track): avg-n −4.8 ft
+  (old N=5), wavg −2.5, kalman −0.2, along-1d −1.0, snap −0.9. A late bias makes turn
+  cues fire past the corner: watch avg-n / wavg turn timing at CP4.
+- In the Simulator recordings snap-hard / along-1d sit ~8 ft from "truth" because the
+  replayed track carries make_track.mjs's deliberate AR(1) noise; they put it back on the
+  route (correct).
+
+**Gate:** `npm test` 355/355 (parity included), `npm run check` 0 errors, browser flag-off
+IDENTICAL, Simulator flag-off (`cp3_flagoff`, rebuilt) MATCH `baseline_sim_cp0`, no
+`PharosTestLogs/` written.
+
+**Note:** one unit test (testLog meta) hard-coded the old avg-n default; caught by the
+gate's full suite and updated.

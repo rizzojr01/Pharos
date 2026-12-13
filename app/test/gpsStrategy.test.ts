@@ -95,7 +95,7 @@ describe("gpsStrategy registry", () => {
       expect(s.label.startsWith(STRATEGY_LABELS[id])).toBe(true);
     }
     expect(STRATEGIES["avg-n"]({ avgN: 8 }).label).toBe("Rolling average (8)");
-    expect(STRATEGIES["avg-n"]({ avgN: 7 }).label).toBe("Rolling average (5)"); // not a choice
+    expect(STRATEGIES["avg-n"]({ avgN: 7 }).label).toBe("Rolling average (3)"); // not a choice: default
   });
 
   it("wavg uses the pedometer's spike rule", () => {

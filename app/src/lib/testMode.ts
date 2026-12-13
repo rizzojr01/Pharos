@@ -42,7 +42,9 @@ export const DEFAULT_STRATEGY: StrategyId = "snap-blend";
 export const DEFAULT_SHADOW = true;
 export const AVG_N_CHOICES = [3, 5, 8] as const;
 export type AvgN = (typeof AVG_N_CHOICES)[number];
-export const DEFAULT_AVG_N: AvgN = 5;
+// 3, not 5: CP3 (2026-12-13) measured the window's lag at ~(N-1)/2 fixes;
+// N=5 ran 8 ft behind the walker and was worse than raw GPS.
+export const DEFAULT_AVG_N: AvgN = 3;
 export const DEFAULT_MOTION = false;
 export const CARRY_POSITIONS = ["hand", "pocket", "lanyard"] as const;
 export type CarryPosition = (typeof CARRY_POSITIONS)[number];

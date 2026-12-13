@@ -54,8 +54,10 @@ export const SNAP_FULL_SNAP_M = 25;
 export const SNAP_MAX_OFFROUTE_FT = 75;
 /** snap-hard: project onto the polyline whenever within this. */
 export const HARD_SNAP_MAX_OFFROUTE_FT = 75;
-/** avg-n: default window; the setting offers 3 / 5 / 8. */
-export const AVG_N_DEFAULT = 5;
+/** avg-n: default window; the setting offers 3 / 5 / 8. 3 since CP3: the
+ *  mean runs ~(N-1)/2 fixes behind the walker (N=5: 8 ft at walking pace,
+ *  worse than raw on the calibrated walks; N=3: 4 ft, about level). */
+export const AVG_N_DEFAULT = 3;
 export const AVG_N_CHOICES: readonly number[] = [3, 5, 8];
 /** wavg: samples in the weighted mean. */
 export const WAVG_SAMPLES = 3;
@@ -235,7 +237,9 @@ class AvgNStrategy implements GpsStrategy {
   readonly id = "avg-n" as const;
   readonly label: string;
   private buf: LonLat[] = [];
-  constructor(private readonly n = AVG_N_DEFAULT) {
+  private readonly n: number;
+  constructor(n = AVG_N_DEFAULT) {
+    this.n = n;
     this.label = `${STRATEGY_LABELS["avg-n"]} (${n})`;
   }
   reset(): void {

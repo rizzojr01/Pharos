@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP2 passed (2026-12-13): Phase 1 done. Phase 2: T2.1 done. Next: CP3.
+**Status:** CP3 passed (2026-12-13): Phase 1 done; Phase 2 T2.1 done. Next: T2.2, T2.4, CP4.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -677,7 +677,7 @@ export const STRATEGIES: Record<string, () => GpsStrategy>;
 | `raw` | fix as-is | — |
 | `snap-blend` | today's `effectiveUserPos`, moved here unchanged: no snap under `SNAP_NO_SNAP_M` (8 m), full snap at `SNAP_FULL_SNAP_M`, linear in between; no snap if off-route > 75 ft | reuse the existing values |
 | `snap-hard` | project onto the polyline whenever off-route ≤ 75 ft | `HARD_SNAP_MAX_OFFROUTE_FT = 75` |
-| `avg-n` | rolling mean of the last N fixes (N = 3/5/8 from settings) | `AVG_N_DEFAULT = 5` |
+| `avg-n` | rolling mean of the last N fixes (N = 3/5/8 from settings) | `AVG_N_DEFAULT = 3` (was 5; changed at CP3, see checkpoints.md) |
 | `wavg` | 3-sample average weighted by 1/accuracy², plus a spike gate: reject a fix that jumps > max(80 ft, 3 × accuracy) from the last output (same rule as `pedometer.ts` `JUMP_MIN_FT` / `JUMP_ACC_MULT`) | `WAVG_SAMPLES = 3` |
 | `kalman-cv` | 2-D constant-velocity Kalman in local ENU metres; R = accuracy², process noise q | `KALMAN_Q_MPS2 = 0.5` |
 | `along-1d` | 1-D along-route filter with state [alongFt, alongBiasFt, strideScale]; measurements are the projected GPS along-distance (variance from accuracy) and pedometer distance; 75 ft off-route gate (falls back to raw when off-route). Yongqing's IMU work extends this one | `ALONG_Q_*`, `ALONG_GATE_FT = 75` |
@@ -717,7 +717,7 @@ export const STRATEGIES: Record<string, () => GpsStrategy>;
 **Build order for Phase 2** (sections below are in this order):
 T2.1 → CP3 → T2.2 → T2.4 → CP4 → T2.3 → CP5.
 
-### CHECKPOINT CP3: methods proven on recorded fixes before they steer anyone
+### CHECKPOINT CP3: methods proven on recorded fixes before they steer anyone — PASSED 2026-12-13
 **Test (offline, on the Mac):**
 - Write a small script, `tools/arrival_sim/strategies_offline.mts` (a first slice of
   T4.2), that runs every strategy over:

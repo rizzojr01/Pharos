@@ -194,7 +194,7 @@ describe("TestSession", () => {
       k: "meta", sid, gpsLog: "native", carry: "hand", motion: false,
       app: { version: "1.0", build: "7", gitSha: "test" },
       device: { model: "iPhone17,1", iosVersion: "26.4", simulator: true },
-      settings: { turnCues: "precise", strategy: "snap-blend", shadow: true, avgN: 5, motion: false, carry: "hand" },
+      settings: { turnCues: "precise", strategy: "snap-blend", shadow: true, avgN: 3, motion: false, carry: "hand" },
       planRef: null,
       derived: { turns: [] },
     });
