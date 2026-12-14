@@ -306,3 +306,34 @@ Ideally on a real iPhone (Xcode memory gauge); in the Simulator, `footprint` on 
 process is the closer proxy.
 
 **Gate:** `npm test` 371/371, `npm run check` 0 errors, browser flag-off IDENTICAL.
+
+## CP7: offline tools agree with the app (2026-12-13) — PASSED
+
+Last checkpoint before the Prospect Park walks.
+
+**Exports (T4.1):**
+- CP5 session (`tools/arrival_sim/out/cp7_exports/`, for geojson.io / QGIS / a GPX viewer):
+  GeoJSON 2.26 MB, 1,597 features, 0 invalid geometries (RFC 7946 structure checked);
+  layers route 1, beacon 22, fix 1,198, track 7, event 134, shadow_confirm 235 (no taps in
+  that walk). GPX 0.95 MB: raw fixes + all 7 strategy tracks, well-formed.
+- New Simulator walk with taps (`cp7_marks`: reference walk, shadow on, marks at 63 / 217
+  (undone at 220) / 330 s): Share wrote `export/<sid>.geojson` + `.gpx` into the zip;
+  `check_zip.mjs` PASS (7 files); its GeoJSON has every layer incl. truth (#1, #2 undone,
+  #3).
+- Not done: opening the files in QGIS / geojson.io by hand (no QGIS or GDAL on this Mac);
+  the structural checks stand in. Size note: GeoJSON is ~6.8 MB/h (every fix keeps all
+  its logged fields) vs the plan's 0.6 MB/h estimate; GPX ~0.36 MB/h per track as planned.
+
+**Replay (T4.2, `node --experimental-strip-types tools/arrival_sim/replay_session.mts <run>`):**
+| session | turn_now (selected) | shadow_confirm | tap errors | positions | result |
+|---|---|---|---|---|---|
+| CP5 long walk (1,198 fixes, 9 re-routes) | 18/18 within 1 ft | 109/109 within 1 ft | no taps | ≤ 0.033 ft | MATCH |
+| cp7_marks (427 fixes, 3 taps, 1 undone) | 10/10 within 1 ft | 60/60 within 1 ft | 8/8 rows equal to the Test logs screen | ≤ 0.004 ft | MATCH |
+- Replay error at the 2 active taps (this Simulator walk): along-1d 1.9 ft, snap-hard 1.5 ft,
+  raw / snap-blend 6.0 ft, avg-n / wavg 5.8 ft, kalman-cv 5.0 ft.
+- Found while building it (fixed in the tool, not the app): events and shadow confirms are
+  stamped at log time, so they are matched to the fix whose record follows them; re-routes
+  change the beacons, so each fix is compared with its own trip's geometry.
+
+**Flag-off:** `cp7_flagoff` MATCH `baseline_sim_cp0`, nothing written. **Gate:** `npm test`
+377/377, `npm run check` 0 errors, browser flag-off IDENTICAL.

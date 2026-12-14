@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP6 passed (2026-12-13): Phases 1–3 done; Phase 4 T4.1–T4.2 done. Next: CP7.
+**Status:** CP7 passed (2026-12-13): Phases 1–4 done (all Simulator checkpoints). Next: Phase 5, field validation on a phone.
 **Before shipping the clean app (not test mode):** measure a Release build's physical
 memory footprint during backgrounded navigation (see checkpoints.md CP6).
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
@@ -1007,7 +1007,7 @@ cues IDENTICAL to CP0, 18–19 confirms per shadow method.
 - CP5 session: 18 turn_now and 109 shadow_confirm reproduced within 1 ft, through 9
   re-routes: MATCH.
 
-### CHECKPOINT CP7: offline tools agree with the app
+### CHECKPOINT CP7: offline tools agree with the app — PASSED 2026-12-13
 This is the last checkpoint before the Prospect Park walks.
 
 **Test:**
