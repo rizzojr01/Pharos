@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP3 passed (2026-12-13): Phase 1 done; Phase 2 T2.1, T2.2, T2.4 done. Next: CP4.
+**Status:** CP4 passed (2026-12-13): Phase 1 done; Phase 2 T2.1–T2.4 done. Next: CP5.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -796,7 +796,7 @@ ad-hoc Playwright script mid-walk: 14/14 (options, hidden/shown window select, s
 saved keys, 2 strategy_change events with both positions, fix records follow the
 selection, shadow off runs only the selected one, N=8 applied). Flag-off IDENTICAL.
 
-### CHECKPOINT CP4: navigation still safe with every method driving it
+### CHECKPOINT CP4: navigation still safe with every method driving it — PASSED 2026-12-13
 This is the first time a new method steers the audio and the turn cues.
 
 **Test (Simulator, via `sim_walk.sh`):**

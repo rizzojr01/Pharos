@@ -193,3 +193,49 @@ IDENTICAL, Simulator flag-off (`cp3_flagoff`, rebuilt) MATCH `baseline_sim_cp0`,
 
 **Note:** one unit test (testLog meta) hard-coded the old avg-n default; caught by the
 gate's full suite and updated.
+
+## CP4: navigation still safe with every GPS method driving it (2026-12-13) — PASSED
+
+**Deviation from the plan's test list (recorded here):** the 7 × 3 strategy matrix ran
+in the browser harness (same JS strategy/arrival/off-route code, ~15 s per walk)
+instead of 21 Simulator walks (~3 h); the Simulator ran the switch walk, the two
+riskiest combinations and the flag-off regression. Detour and double-back browser
+walks ran `--offline`, so a live re-route can't replace the trip mid-test.
+
+**Found and fixed during CP4 (with Shubham's go-ahead):** off-route/backtrack used
+the navigation projection's continuity prior, which follows the selected strategy,
+so the same raw fixes measured differently (snap-hard / along-1d missed the first
+off-route that raw fired). Safety now has its own prior (`lastSafetyAlongFt`), updated
+only from the raw projection and seeded with the beacon today's start rule picks for
+the raw fix (`startBeaconFor`, shared with `syncStartBeacon`); steps fusion uses it in
+test mode. Commit `892c70d`.
+
+**Browser matrix** (`node tools/regression/check_cp4.mjs --prefix bw4 --switch runs/cp4_switch`: PASS):
+| strategy | turn_now | off_route (same fix as raw) | back_on | backtrack | arrives on double-back |
+|---|---|---|---|---|---|
+| raw | 9 | 3 (0.0 ft) | 3 | 2 | yes |
+| snap-blend | 9 | 3 (0.0 ft) | 3 | 2 | yes |
+| snap-hard | 9 | 3 (0.0 ft) | 3 | 2 | yes |
+| avg-n | 9 | 3 (0.0 ft) | 3 | 2 | no |
+| wavg | 9 | 3 (0.0 ft) | 3 | 2 | no |
+| kalman-cv | 10 | 3 (0.0 ft) | 3 | 2 | yes |
+| along-1d | 11 | 3 (0.0 ft) | 3 | 2 | yes |
+- snap-blend with test mode on: cues IDENTICAL to CP0 (browser) — the move into
+  gpsStrategy.ts changed nothing.
+- 7 distinct turn-timing patterns: the dropdown changes something.
+- Double-back arrival is informational (Shubham agreed it is not a CP4 criterion): the
+  track's walker stops ~20 ft short, just outside beacon 20's confirm zone; raw arrives
+  only on noise spikes, the smoothing methods (avg-n, wavg) correctly don't.
+
+**Simulator** (rebuilt at `892c70d`):
+- `cp4_switch`: snap-blend → kalman-cv at 100 s → along-1d at 220 s, shadow on: nav
+  jump 3.2 ft (gap 2.2 + step 4.6) and 6.5 ft (gap 7.8); 2 strategy_change; beacons
+  confirmed 0–14,16,18–21 strictly increasing (15/17 fast-forwarded); session PASS.
+- `cp4_detour_along`: along-1d driving: off_route ×2, live re-route, arrived; PASS.
+- `cp4_dbl_avgn`: avg-n driving: off_route ×4 then a live re-route 2 s after the turn
+  back, so the walker was on a new route and no backtrack was due. The re-route
+  decision runs on the raw safety projection (strategy-independent, shown above); the
+  offline browser run, where the re-route fails, shows backtrack ×2 under avg-n.
+- `cp4_flagoff`: MATCH `baseline_sim_cp0`, no `PharosTestLogs/`.
+
+**Gate:** `npm test` 361/361, `npm run check` 0 errors, browser flag-off IDENTICAL.
