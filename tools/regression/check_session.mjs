@@ -71,7 +71,12 @@ for (const sid of sids) {
   const dir = path.join(root, sid);
   const gps = jsonl(path.join(dir, "gps.jsonl"));
   const an = jsonl(path.join(dir, "analysis.jsonl"));
-  const summary = JSON.parse(fs.readFileSync(path.join(dir, "summary.json"), "utf8"));
+  const summaryPath = path.join(dir, "summary.json");
+  if (!fs.existsSync(summaryPath)) {
+    fail(`${sid}: no summary.json (the session never ended: did the walk arrive?)`);
+    continue;
+  }
+  const summary = JSON.parse(fs.readFileSync(summaryPath, "utf8"));
   if (an[0]?.k !== "meta") fail("meta is not line 1");
   if (an[an.length - 1]?.k !== "end") fail("end is not the last line");
   const end = an[an.length - 1];

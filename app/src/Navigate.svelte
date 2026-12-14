@@ -550,6 +550,12 @@
   // a point project equally well; the prior makes the projection follow the
   // leg the user is actually walking instead of always the outbound copy.
   let lastProjAlongFt: number | null = null;
+  // Test mode (T2.2, fixed at CP4): the safety checks' own prior, updated
+  // only from the raw-position projection. lastProjAlongFt follows the
+  // selected GPS strategy's position; sharing it let the strategy shift the
+  // raw off-route offset (CP4 detour: a stuck prior under raw GPS, a
+  // tracking one under snap-hard). Unused with test mode off.
+  let lastSafetyAlongFt: number | null = null;
   // Along-route distance at which we last *spoke* a beacon count. Gates the
   // verbal "Beacon N of M" so densely-spaced beacons don't barrage the user
   // (see MIN_BEACON_ANNOUNCE_GAP_FT). -Infinity so the first beacon always speaks.
@@ -963,6 +969,7 @@
     startSynced = false;
     maxAlongFt = 0;
     lastProjAlongFt = null;
+    lastSafetyAlongFt = null;
     armedIdx = -1;
     approachAnnouncedIdx = -1;
     lastBeaconAnnounceAlongFt = -Infinity;
@@ -1910,10 +1917,20 @@
     checkCrossings(proj);
     checkHazards(proj);
     checkWaypoints(proj, effPos);
-    // Safety checks on the raw position in test mode (same prior as proj).
+    // Safety checks on the raw position in test mode, with their own prior
+    // (raw-only history), so the selected strategy cannot move them.
     const safetyProj = rawForSafety !== undefined && routeCumFt.length
-      ? projectPointOntoPolylineFt(rawForSafety, trip.route.coords, routeCumFt, prior)
+      ? projectPointOntoPolylineFt(
+          rawForSafety, trip.route.coords, routeCumFt,
+          // Before any raw history: the beacon raw GPS would target at the
+          // start (today's start rule on the raw fix), not beaconIdx, which
+          // follows the selected strategy. Equal to today's prior under raw.
+          lastSafetyAlongFt ?? beaconAlongFts[startBeaconFor(rawForSafety)?.idx ?? 0] ?? null,
+        )
       : proj;
+    if (rawForSafety !== undefined && safetyProj && safetyProj.offRouteFt <= SNAP_MAX_OFFROUTE_FT) {
+      lastSafetyAlongFt = safetyProj.distanceAlongRouteFt;
+    }
     if (testTick && rawForSafety !== undefined && safetyProj) {
       testTick.safetyProj = { alongFt: safetyProj.distanceAlongRouteFt, offRouteFt: safetyProj.offRouteFt };
     }
@@ -2276,18 +2293,28 @@
   // ahead of them rather than targeting beacon 1. Mirrors the backtrack
   // projection math but only ever moves forward, and only when the user
   // is actually near the route polyline (otherwise we trust beacon 1).
-  function syncStartBeacon(pos: LonLat): void {
-    if (!trip || !routeCumFt.length || !beaconAlongFts.length) return;
+  /** The first beacon still ahead of `pos` (the start-alignment rule), or
+   *  null when `pos` is too far off the route to trust the projection.
+   *  Shared by syncStartBeacon and the test-mode safety prior's seed. */
+  function startBeaconFor(pos: LonLat): { idx: number; userAlongFt: number } | null {
+    if (!trip || !routeCumFt.length || !beaconAlongFts.length) return null;
     // Prior 0: on a loop (or any route that reuses pavement) the start and
     // the end project equally well from the same spot. A fresh trip begins
     // at the beginning, so the tie goes to the start copy -- otherwise the
     // user "starts" at the final beacon and is told they have arrived.
     const proj = projectPointOntoPolylineFt(pos, trip.route.coords, routeCumFt, 0);
-    if (proj.offRouteFt > SNAP_MAX_OFFROUTE_FT) return;
+    if (proj.offRouteFt > SNAP_MAX_OFFROUTE_FT) return null;
     const userAlongFt = proj.distanceAlongRouteFt;
     const last = totalBeacons - 1;
     let idx = 0;
     while (idx < last && beaconAlongFts[idx] < userAlongFt - PASSED_FT) idx++;
+    return { idx, userAlongFt };
+  }
+
+  function syncStartBeacon(pos: LonLat): void {
+    const start = startBeaconFor(pos);
+    if (!trip || !start) return;
+    const { idx, userAlongFt } = start;
     if (idx <= beaconIdx) return;   // already targeting this beacon or further
 
     beaconIdx = idx;
@@ -2405,7 +2432,10 @@
         // never overridden.
         let navPos = p.position;
         if (stepsFallback && !chosen.vps && trip && routeCumFt.length) {
-          const prior = lastProjAlongFt ?? beaconAlongFts[beaconIdx] ?? null;
+          // In test mode the raw-only prior (lastProjAlongFt follows the
+          // selected strategy there); off: lastProjAlongFt, as before.
+          const prior = (testSession ? lastSafetyAlongFt : null)
+            ?? lastProjAlongFt ?? beaconAlongFts[beaconIdx] ?? null;
           const proj = projectPointOntoPolylineFt(
             p.position, trip.route.coords, routeCumFt, prior,
           );
@@ -2961,7 +2991,7 @@
     const navProj = (tick.navProj as { alongFt: number; offRouteFt: number } | null) ?? null;
     let rawProj = navProj;
     if ((vps || navPos !== gps.position) && trip && routeCumFt.length) {
-      const pr = projectPointOntoPolylineFt(gps.position, trip.route.coords, routeCumFt, lastProjAlongFt);
+      const pr = projectPointOntoPolylineFt(gps.position, trip.route.coords, routeCumFt, lastSafetyAlongFt ?? lastProjAlongFt);
       rawProj = { alongFt: pr.distanceAlongRouteFt, offRouteFt: pr.offRouteFt };
     }
     const source: FixSource = vps ? "vps" : gps.raw ? "bg-native" : "web";
@@ -3343,6 +3373,7 @@
     startSynced = false;
     maxAlongFt = 0;
     lastProjAlongFt = null;
+    lastSafetyAlongFt = null;
     armedIdx = -1;
     approachAnnouncedIdx = -1;
     userAlongFt = null;
