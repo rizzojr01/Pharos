@@ -374,6 +374,7 @@
     for (let i = drawnEvents; i < events.length; i++) {
       const e = events[i];
       L.circleMarker(ll(e.pos), {
+        renderer: canvas, // thousands of pins on a 2 h walk: canvas, not SVG
         radius: e.type === "shadow_confirm" ? 4 : 6,
         color: "#fff", weight: 1.5, fillColor: EVENT_COLORS[e.type] ?? "#444", fillOpacity: 1,
       }).bindTooltip(e.label, { direction: "top", offset: [0, -6], className: "beacon-label" }).addTo(eventLayer);
