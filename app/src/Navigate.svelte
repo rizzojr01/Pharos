@@ -71,6 +71,7 @@
     type StrategyCtx,
     type StrategyId,
   } from "./lib/gpsStrategy";
+  import { ShadowArrivalTracker } from "./lib/shadowArrival";
   import { safeShareSession, type ShareSessionResult } from "./lib/backgroundLocation";
   import {
     buildTruthRecord,
@@ -2469,6 +2470,11 @@
             skipped = testTick?.ran ? null : !trip || !engine ? "no-trip" : "no-target";
           }
         }
+        if (testSession && testTick?.strategies && testShadow) {
+          const t0 = performance.now();
+          runShadowArrival(testTick.strategies as Record<string, Record<string, number | null>>);
+          testTick.stratMs = ((testTick.stratMs as number | undefined) ?? 0) + performance.now() - t0;
+        }
         // Place callouts (menu-gated) during navigation: on today's position.
         nearbyTick(rawForSafety ?? navPos);
         if (testSession) logTestFix(raw, chosen.vps, p, rawForSafety ?? navPos, skipped);
@@ -2729,6 +2735,7 @@
       testShadow = ts.shadow;
       testAvgN = ts.avgN;
       testStrategies = new Map();
+      testShadowTrackers = new Map();
       testLastOut = {};
       testLastNav = null;
       testShare = {
@@ -2758,6 +2765,7 @@
     testTick = null;
     setAnnounceTap(null);
     testStrategies = new Map();
+    testShadowTrackers = new Map();
     testLastNav = null;
     unsubTestNet?.();
     unsubTestNet = null;
@@ -2834,6 +2842,10 @@
     if (!testSession) return;
     const warm = testShadow && testLastOut[id] != null;
     if (!warm) strategyFor(id).reset();
+    // The old selection becomes a shadow method: its tracker starts at
+    // navigation's target; the new selection is navigation itself.
+    testShadowTrackers.delete(from);
+    testShadowTrackers.delete(id);
     testEvent("strategy_change", {
       from,
       to: id,
@@ -2843,11 +2855,64 @@
     });
   }
 
+  // ---- Shadow arrival confirmers (T2.3): where each non-selected method
+  // WOULD confirm each beacon. Logged as shadow_confirm; never steers.
+  let testShadowTrackers = new Map<StrategyId, ShadowArrivalTracker>();
+
+  function runShadowArrival(outs: Record<string, Record<string, number | null>>): void {
+    const s = testSession;
+    if (!s || !trip || !totalBeacons) return;
+    const route = trip.route.coords;
+    const prior = lastProjAlongFt ?? beaconAlongFts[beaconIdx] ?? null;
+    const env = {
+      beacons: trip.tune.result.beacons,
+      beaconAlongFts,
+      arrivalRadiusFt,
+      innerRadiusFt,
+      passedFt: PASSED_FT,
+      maxOffRouteFt: SNAP_MAX_OFFROUTE_FT,
+      routeTotalFt,
+      loopLike,
+      loopMinProgress: LOOP_MIN_PROGRESS,
+      precise: turnCues === "precise",
+      navIdx: beaconIdx,
+    };
+    for (const id of STRATEGY_ORDER) {
+      if (id === testStrategyId) continue; // the selected one is navigation itself
+      const o = outs[id];
+      if (!o || o.lon == null || o.lat == null) continue;
+      let tr = testShadowTrackers.get(id);
+      if (!tr) {
+        tr = new ShadowArrivalTracker(beaconIdx);
+        testShadowTrackers.set(id, tr);
+      }
+      const pos: LonLat = [o.lon, o.lat];
+      const p = routeCumFt.length ? projectPointOntoPolylineFt(pos, route, routeCumFt, prior) : null;
+      const c = tr.update(
+        { pos, proj: p ? { alongFt: p.distanceAlongRouteFt, offRouteFt: p.offRouteFt } : null },
+        env,
+      );
+      if (c) {
+        s.shadowConfirm({
+          strategy: id,
+          beaconIdx: c.beaconIdx,
+          aheadFt: c.aheadFt,
+          distFt: c.distFt,
+          rule: c.rule,
+          navIdx: beaconIdx,
+          raw: position?.position ?? null,
+          pos,
+        });
+      }
+    }
+  }
+
   /** Shadow on: every strategy runs on every fix (logged); off: only the
    *  selected one. Strategies that start later start cold. */
   function changeShadow(on: boolean): void {
     setShadow(on);
     testShadow = on;
+    testShadowTrackers = new Map();
     announce(on ? "Shadow all methods on." : "Shadow all methods off.", { dedupeMs: 500 });
   }
 
@@ -3368,6 +3433,7 @@
    *  first fix re-syncs against the new polyline. */
   function adoptTrip(next: Trip): void {
     trip = next;
+    testShadowTrackers = new Map(); // new beacons: shadow trackers start over
     void saveCurrentTrip(next);
     beaconIdx = 0;
     startSynced = false;

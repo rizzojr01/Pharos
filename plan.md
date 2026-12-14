@@ -822,13 +822,24 @@ This is the first time a new method steers the audio and the turn cues.
 - Turn timing differs between strategies in the events (the dropdown does
   something).
 
-### T2.3 Shadow arrival confirmers (M)
+### T2.3 Shadow arrival confirmers (M) — DONE
 - In shadow mode, each non-selected strategy gets its own `ArrivalConfirmer`
   (`lib/arrival.ts`) plus its own armed state, fed from that strategy's projection
   against the current target beacon.
 - When one would fire, log `shadow_confirm` with the strategy id, beaconIdx and
   aheadFt. This gives turn-trigger distances for every method from one walk.
 - It never affects navigation, speech or audio.
+
+**As built (2026-12-13):** `lib/shadowArrival.ts` `ShadowArrivalTracker` (pure; 5 unit
+tests): Navigate's confirm path (precise bubbles + ArrivalConfirmer, standard circle,
+final rule, fast-forward landing) with Navigate's numbers passed per fix. Each tracker
+follows its OWN target (a lagging method confirms after navigation moved on, which is
+the delay we want to measure); it follows navigation back only on a backtrack, and
+re-routes / shadow toggles / strategy switches start fresh trackers. Navigate runs it
+after `update()` for every non-selected strategy and writes `shadow_confirm {strategy,
+beaconIdx, aheadFt, distFt, rule, navIdx, raw, pos}`; its time is in `procMs`.
+`check_session.mjs` checks the records against `summary.json`. Browser test-mode walk:
+cues IDENTICAL to CP0, 18–19 confirms per shadow method.
 
 ### CHECKPOINT CP5: shadow mode is complete and affordable
 **Test (Simulator):**

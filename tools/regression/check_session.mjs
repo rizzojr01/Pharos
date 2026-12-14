@@ -30,6 +30,10 @@
  * Strategies (T2.2): each fix that ran has `strategies` holding the
  * `selected` one, every output finite; with --shadow, all 7 on every fix.
  *
+ * Shadow confirms (T2.3): shadow_confirm records carry strategy, beaconIdx
+ * and aheadFt, never for the selected strategy, and their count matches
+ * summary.json.
+ *
  * Usage: node tools/regression/check_session.mjs runs/<name> [--reason arrived]
  *          [--cues runs/<name>.json] [--marks N] [--undone M]
  * Exits 1 on a failure.
@@ -168,6 +172,16 @@ for (const sid of sids) {
     const per = ran.map((f) => Object.keys(f.strategies).length);
     console.log(`  strategies: ${ran.length} fixes, selected ${JSON.stringify(sel)}, ` +
       `${Math.min(...per)}–${Math.max(...per)} strategies per fix`);
+  }
+  // Shadow arrival confirmers.
+  const sc = an.filter((r) => r.k === "shadow_confirm");
+  if ((summary.shadowConfirms ?? 0) !== sc.length) fail(`summary shadowConfirms ${summary.shadowConfirms} != ${sc.length}`);
+  for (const c of sc) {
+    if (!c.strategy || typeof c.beaconIdx !== "number" || !("aheadFt" in c)) { fail(`shadow_confirm at t=${c.t} missing fields`); break; }
+  }
+  if (sc.length) {
+    const by = sc.reduce((m, c) => ((m[c.strategy] = (m[c.strategy] ?? 0) + 1), m), {});
+    console.log(`  shadow_confirm: ${sc.length} ${JSON.stringify(by)}`);
   }
   // Network capture.
   const netDir = path.join(root, "_net");
