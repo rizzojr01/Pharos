@@ -291,6 +291,8 @@
     </div>
 
     {#if trip}
+      <!-- Keyed on the walk: RouteMap draws the route once, at mount. -->
+      {#key open.sid}
       <RouteMap
         bind:this={mapRef}
         tall
@@ -308,6 +310,7 @@
         truthMarks={open.layers.truthMarks}
         cursor={cursorPos}
       />
+      {/key}
     {/if}
 
     <label class="scrub">
