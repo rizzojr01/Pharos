@@ -53,6 +53,8 @@
  * (shows the in-app confirm), `confirm`, `cancel`; `map?on=&follow=` shows
  * the live map in Navigate. dump-state adds `logs` (view, sid, openMs, cursor,
  * layers, pending confirm).
+ * Guide screenshots: `scroll?to=<text>[&block=]` brings the first heading,
+ * label or button starting with that text into view.
  *
  * `mark-corner` / `undo-mark` press the Mark corner / Undo mark buttons
  * (T1.8; ok:false when no session records or the undo window is over).
@@ -281,6 +283,20 @@ export async function dispatchSimAction(
         if (!h.setMap) return { ok: false, msg: "no setMap hook (Navigate not open)" };
         h.setMap(params.on === "1", params.follow === "1" ? true : params.follow === "0" ? false : null);
         return { ok: true, msg: `map ${params.on === "1" ? "shown" : "hidden"}` };
+      }
+      case "scroll": {
+        // Screenshots of long screens (guide): bring the first heading,
+        // label or button whose text starts with `to` to the top
+        // (block=center|end also accepted). Reads the page only.
+        const doc = (globalThis as { document?: Document }).document;
+        if (!params.to) return { ok: false, msg: "scroll needs ?to=<text>[&block=start|center|end]" };
+        if (!doc) return { ok: false, msg: "no document" };
+        const el = [...doc.querySelectorAll("h1,h2,h3,h4,label,button,summary,legend")]
+          .find((x) => (x.textContent ?? "").trim().startsWith(params.to));
+        if (!el) return { ok: false, msg: `nothing starts with "${params.to}"` };
+        const block = (["start", "center", "end"].includes(params.block) ? params.block : "start") as ScrollLogicalPosition;
+        el.scrollIntoView({ block });
+        return { ok: true, msg: `scrolled to "${params.to}"` };
       }
       case "mark-corner":
         if (!h.markCorner) return { ok: false, msg: "no markCorner hook (Navigate not open)" };

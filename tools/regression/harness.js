@@ -121,12 +121,26 @@
     state.clicks = [];
     for (let i = 0; i < track.length; i++) {
       state.fixIdx = i;
-      state.vt += 1000;
+      // dtS (optional, sample walk): seconds since the previous fix, so a
+      // track can carry a GPS dropout. Absent = 1 s, the regression default.
+      state.vt += 1000 * (track[i].dtS ?? 1);
       const pos = toPosition(track[i], state.vt0 + state.vt);
       state.lastFix = pos;
       for (const cb of state.watchers.values()) cb(pos);
       await new Promise((r) => setTimeout(r, realGapMs));
       for (const label of clicks[i] ?? []) {
+        // "select:<label text>=<value>": choose an option in the <select>
+        // inside the <label> whose text starts with <label text>.
+        const sm = /^select:(.+)=(.+)$/.exec(label);
+        if (sm) {
+          const lab = [...document.querySelectorAll("label")]
+            .find((x) => x.textContent.trim().startsWith(sm[1]) && x.querySelector("select"));
+          const sel = lab && lab.querySelector("select");
+          if (sel) { sel.value = sm[2]; sel.dispatchEvent(new Event("change", { bubbles: true })); }
+          state.clicks.push({ fix: i, label, ok: !!sel && sel.value === sm[2] });
+          await new Promise((r) => setTimeout(r, realGapMs));
+          continue;
+        }
         const b = [...document.querySelectorAll("button")]
           .find((x) => x.textContent.trim() === label && !x.disabled);
         if (b) b.click();

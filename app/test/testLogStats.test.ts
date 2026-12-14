@@ -7,6 +7,7 @@ import {
   accColor,
   activeTaps,
   beaconStats,
+  legs,
   parseSession,
   quantile,
   recordingQuality,
@@ -118,5 +119,66 @@ describe("helpers", () => {
     const p = parseSession('{"seq":1,"t":1}\n{"seq":2,"t', '{"k":"meta","t":0}\n');
     expect(p.badLines).toBe(1);
     expect(p.gps).toHaveLength(1);
+  });
+});
+
+/*
+ * The same walk with a re-route at t = 6 s, between the two turns. The new
+ * trip starts at the old beacon 2 (along 200), so the old beacon 3 (the
+ * right turn) is the new beacon 1. Records after the re-route use the new
+ * numbering, as the app logs them. The stats must measure them against the
+ * new route and give the same answers as the walk without the re-route.
+ */
+describe("testLogStats after a re-route", () => {
+  const T_REROUTE = 1800000006000;
+  const g = fs.readFileSync(path.join(dir, "gps.jsonl"), "utf8");
+  const recs = fs.readFileSync(path.join(dir, "analysis.jsonl"), "utf8")
+    .split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  const meta = recs[0];
+  const b = meta.trip.tune.result.beacons;
+  const newTrip = { route: { coords: [b[2], b[4]] }, tune: { result: { beacons: [b[2], b[3], b[4]] } } };
+  const derived = { beaconAlongFts: [0, 100, 200], beaconTurns: [null, { kind: "right" }, null], totalBeacons: 3, routeTotalFt: 200 };
+  const renum = (r: Record<string, unknown>) => {
+    if ((r.t as number) < T_REROUTE) return r;
+    const o = { ...r };
+    for (const k of ["confirmedIdx", "beaconIdx", "nearestIdx"]) if (o[k] === 3) o[k] = 1;
+    return o;
+  };
+  const out = recs.filter((r) => r.k !== "end").map(renum);
+  out.splice(out.findIndex((r) => (r.t as number) >= T_REROUTE), 0,
+    { k: "event", t: T_REROUTE, type: "reroute", ok: true, trip: newTrip, derived });
+  out.push(recs.find((r) => r.k === "end"));
+  const r = parseSession(g, out.map((x) => JSON.stringify(x)).join("\n"));
+
+  it("finds both routes", () => {
+    expect(legs(r).map((l) => l.fromT)).toEqual([-Infinity, T_REROUTE]);
+  });
+
+  it("truth errors measure against the route in force at the tap", () => {
+    expect(truthErrors(r)).toEqual(truthErrors(s));
+  });
+
+  it("turn table has a block of rows per route", () => {
+    const rows = beaconStats(r);
+    expect(rows.map((x) => [x.leg, x.beaconIdx])).toEqual([[0, 1], [0, 3], [1, 1]]);
+    const before = beaconStats(s).find((x) => x.beaconIdx === 3)!;
+    const after = rows.find((x) => x.leg === 1)!;
+    // same corner, same answers (to float rounding: a different route start)
+    const near = (a: { distFt: number; earlyFt: number; t: number } | null | undefined,
+                  b: { distFt: number; earlyFt: number; t: number } | null | undefined) => {
+      expect(a!.t).toBe(b!.t);
+      expect(a!.distFt).toBeCloseTo(b!.distFt, 3);
+      expect(a!.earlyFt).toBeCloseTo(b!.earlyFt, 3);
+    };
+    near(after.turnNow, before.turnNow);
+    expect(Object.keys(after.shadow)).toEqual(Object.keys(before.shadow));
+    for (const id of Object.keys(before.shadow)) near(after.shadow[id], before.shadow[id]);
+    expect(after.truthOffsetS).toBe(before.truthOffsetS);
+    expect(rows.find((x) => x.leg === 0 && x.beaconIdx === 3)!.turnNow).toBeNull();
+  });
+
+  it("map labels use the new route", () => {
+    const lab = (x: ReturnType<typeof sessionLayers>) => x.events.map((e) => e.label);
+    expect(lab(sessionLayers(r))).toEqual(lab(sessionLayers(s)).map((l) => l.replace("beacon 3", "beacon 1")));
   });
 });

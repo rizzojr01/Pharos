@@ -15,6 +15,8 @@
  *                       off_route, ...) and shadow_confirm Points, truth taps.
  *                       Each feature has `layer` (route, beacon, fix, track,
  *                       event, shadow_confirm, truth) for styling / filtering.
+ *                       Route and beacon features carry `leg`: 0 = the planned
+ *                       route, 1.. = the route after each re-route.
  *   toGPX(session, id?) GPX 1.1: one <trk> per strategy (or only `id`), the
  *                       raw fixes as their own track, beacons as <wpt>.
  *
@@ -35,16 +37,27 @@ const pt = (p: LonLat, properties: Record<string, unknown>): Feature =>
 const line = (pts: readonly LonLat[], properties: Record<string, unknown>): Feature =>
   ({ type: "Feature", geometry: { type: "LineString", coordinates: pts.map((p) => [p[0], p[1]]) }, properties });
 
+/** The planned trip, then each successful re-route's trip (from its time). */
+function tripsOf(s: ParsedSession): { trip: Rec; derived: Rec | undefined; fromT: number }[] {
+  const out = s.meta?.trip ? [{ trip: s.meta.trip as Rec, derived: s.meta.derived as Rec | undefined, fromT: -Infinity }] : [];
+  for (const e of s.events) {
+    if (e.type === "reroute" && e.ok && e.trip) out.push({ trip: e.trip, derived: e.derived, fromT: e.t });
+  }
+  return out;
+}
+
 /** All of a session's layers as one GeoJSON FeatureCollection. */
 export function toGeoJSON(s: ParsedSession): { type: "FeatureCollection"; features: Feature[]; properties: Record<string, unknown> } {
   const features: Feature[] = [];
-  const trip = s.meta?.trip;
-  const turns: ({ kind: string } | null)[] = s.meta?.derived?.beaconTurns ?? [];
-  if (trip?.route?.coords?.length >= 2) {
-    features.push(line(trip.route.coords, { layer: "route", backend: trip.route.backend ?? null }));
-  }
-  (trip?.tune?.result?.beacons ?? []).forEach((b: LonLat, i: number) => {
-    features.push(pt(b, { layer: "beacon", index: i, kind: trip.beaconKinds?.[i] ?? "normal", turn: turns[i]?.kind ?? null }));
+  tripsOf(s).forEach(({ trip, derived, fromT }, leg) => {
+    const turns: ({ kind: string } | null)[] = derived?.beaconTurns ?? [];
+    const since = Number.isFinite(fromT) ? fromT : null;
+    if (trip?.route?.coords?.length >= 2) {
+      features.push(line(trip.route.coords, { layer: "route", leg, since, backend: trip.route.backend ?? null }));
+    }
+    (trip?.tune?.result?.beacons ?? []).forEach((b: LonLat, i: number) => {
+      features.push(pt(b, { layer: "beacon", leg, index: i, kind: trip.beaconKinds?.[i] ?? "normal", turn: turns[i]?.kind ?? null }));
+    });
   });
   for (const f of s.fixes) {
     if (f.lon == null || f.lat == null) continue;
@@ -100,8 +113,11 @@ export function toGPX(s: ParsedSession, strategyId?: string): string {
     '<gpx version="1.1" creator="Pharos test mode" xmlns="http://www.topografix.com/GPX/1/1">',
     `<metadata><name>${esc(String(s.meta?.sid ?? "session"))}</name></metadata>`,
   ];
-  (s.meta?.trip?.tune?.result?.beacons ?? []).forEach((b: LonLat, i: number) => {
-    out.push(`<wpt lat="${b[1]}" lon="${b[0]}"><name>beacon ${i}</name></wpt>`);
+  tripsOf(s).forEach(({ trip }, leg) => {
+    (trip?.tune?.result?.beacons ?? []).forEach((b: LonLat, i: number) => {
+      const name = leg ? `route ${leg + 1} beacon ${i}` : `beacon ${i}`;
+      out.push(`<wpt lat="${b[1]}" lon="${b[0]}"><name>${name}</name></wpt>`);
+    });
   });
   // GPX has no accuracy field (hdop is a different quantity), so accuracy
   // stays in the GeoJSON only.

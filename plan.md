@@ -1,6 +1,11 @@
 # Test mode — task plan
 
 **Status:** CP7 passed (2026-12-13): Phases 1–4 done (all Simulator checkpoints). Next: Phase 5, field validation on a phone.
+**Guide (2026-12-14):** how to use test mode and what a walk produces, with a simulated sample
+walk: https://claude.ai/artifact/BDNeZEySU4D66b7LeKWGB1 (sources and the sample session in
+`docs/test-mode-guide/`). Fixed while making it: Test logs stats and exports now follow
+re-routes (they measured everything against the planned route), and the replay follows
+navigation past a missed beacon.
 **Before shipping the clean app (not test mode):** measure a Release build's physical
 memory footprint during backgrounded navigation (see checkpoints.md CP6).
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,

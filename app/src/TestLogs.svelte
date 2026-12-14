@@ -247,6 +247,16 @@
     cur ? ((cur.selectedPos ?? cur.nav ?? [cur.lon, cur.lat]) as LonLat) : null,
   );
   const trip = $derived(open?.s.meta?.trip ?? null);
+  // Navigation's method over the walk, in order ("snap-blend → along-1d"
+  // when it was switched mid-walk).
+  const selectedMethods = $derived.by(() => {
+    const seq: string[] = [];
+    for (const f of open?.s.fixes ?? []) {
+      if (f.selected && seq[seq.length - 1] !== f.selected) seq.push(f.selected);
+    }
+    return seq.length ? seq.join(" → ") : (open?.layers.selectedTrack ?? "");
+  });
+  const multiLeg = $derived(!!open && open.beacons.some((b) => b.leg > 0));
   const shadowIds = $derived(
     open ? [...new Set(open.beacons.flatMap((b) => Object.keys(b.shadow)))].sort() : [],
   );
@@ -342,15 +352,16 @@
           <thead>
             <tr>
               <th scope="col">Beacon</th>
-              <th scope="col">Turn now ({open.layers.selectedTrack})</th>
+              <th scope="col">Turn now ({selectedMethods})</th>
               {#each shadowIds as id (id)}<th scope="col">{id}</th>{/each}
               <th scope="col">vs corner tap</th>
             </tr>
           </thead>
           <tbody>
-            {#each open.beacons as b (b.beaconIdx)}
+            {#each open.beacons as b (`${b.leg}:${b.beaconIdx}`)}
               <tr>
-                <th scope="row">{b.beaconIdx} ({b.kind})</th>
+                <!-- after a re-route the beacons are the new route's: "route 2 · 5" -->
+                <th scope="row">{multiLeg ? `route ${b.leg + 1} · ` : ""}{b.beaconIdx} ({b.kind})</th>
                 <td>{early(b.turnNow?.earlyFt)}</td>
                 {#each shadowIds as id (id)}<td>{early(b.shadow[id]?.earlyFt)}</td>{/each}
                 <td>{b.truthOffsetS == null ? "–" : `${Math.abs(b.truthOffsetS).toFixed(1)} s ${b.truthOffsetS >= 0 ? "after" : "before"}`}</td>

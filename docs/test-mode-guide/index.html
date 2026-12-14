@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pharos test mode guide</title>
+<meta name="claude:search" content="A guide to the test mode of an audio-beacon walking navigation app: how to turn it on, what it records during a walk, and how to read a walk afterwards. It opens with an interactive map of a simulated park walk where seven GPS smoothing methods are drawn against the true path, with a time slider, then app screenshots, sample log records and per-method results. A field-testing manual and data dictionary.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono&display=swap">
+<style>
+:root{color-scheme:light dark;
+--land:light-dark(#fbfbf2,#0d1c24);--sea:light-dark(#bfe3ee,#12303d);--ink:light-dark(#13242e,#e4edf1);
+--soft:light-dark(#4b5d67,#9fb3bd);--line:light-dark(#d9ddd0,#24404d);--card:light-dark(#ffffff,#132a35);
+--brown:light-dark(#a8551b,#d9874a);--mag:light-dark(#d6127e,#ff5cad);--truth:light-dark(#13242e,#f3f7f9)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--land);color:var(--ink);font:16.5px/1.55 Overpass,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{line-height:1.08;margin:0 0 .5em;font-weight:800}
+h1{font-size:clamp(34px,5vw,50px)}h2{font-size:clamp(26px,3.4vw,36px)}h3{font-size:19px;margin-top:1.2em}
+p,li{max-width:68ch}a{color:var(--mag)}
+code,pre{font:13.5px/1.5 "Overpass Mono",ui-monospace,monospace}
+pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow-x:auto;margin:.4em 0 1em}
+code{overflow-wrap:anywhere}
+.band{padding-block:clamp(28px,4vw,60px);padding-inline:max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+.sea{background:var(--sea)}
+.muted{color:var(--soft)}.small{font-size:14px}
+.scroll{overflow-x:auto}
+nav.links{display:flex;gap:6px 18px;flex-wrap:wrap;font-weight:600;font-size:15px;margin-top:14px}
+nav.links a{color:var(--ink);text-decoration:none;border-bottom:2px solid var(--brown)}
+.hero{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}}
+.mapbox{background:var(--land);border-radius:12px;border:1px solid var(--line);position:relative;overflow:hidden}
+#map{display:block;width:100%;height:auto;aspect-ratio:1/1;max-height:76vh;touch-action:manipulation}
+.maptools{position:absolute;top:10px;left:10px;display:flex;gap:6px}
+.panel{background:var(--card);border-radius:12px;padding:16px;border:1px solid var(--line)}
+.panel h3{margin-top:0}
+button,.btn{font:600 15px Overpass,sans-serif;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--land)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
+.time{display:flex;gap:10px;align-items:center;margin:12px 0 4px}
+.time input{flex:1;accent-color:var(--mag);height:44px}
+#clock{font:600 15px "Overpass Mono",monospace;min-width:4.5em;text-align:right}
+.meth{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:2px}
+.meth li{display:grid;grid-template-columns:auto minmax(0,1fr) 4.6em;gap:8px;align-items:center;max-width:none}
+.meth label{display:flex;gap:8px;align-items:center;min-height:36px;cursor:pointer}
+.meth input{width:18px;height:18px;accent-color:var(--ink)}
+.sw{width:22px;height:4px;border-radius:2px;display:inline-block;flex:none}
+.bar{height:10px;border-radius:5px;background:var(--line);position:relative;overflow:hidden}
+.bar i{position:absolute;inset:0 auto 0 0;border-radius:5px}
+.num{text-align:right;font-variant-numeric:tabular-nums;font-size:14px}
+#now{font-size:14px;margin:6px 0 0}
+.evs{list-style:none;padding:0;margin:10px 0 0;max-height:220px;overflow:auto;border-top:1px solid var(--line)}
+.evs li{max-width:none}
+.evs button{all:unset;display:flex;gap:10px;width:100%;padding:7px 2px;border-bottom:1px solid var(--line);cursor:pointer;font-size:14px}
+.evs button:focus-visible{outline:3px solid var(--mag)}
+.evs b{font:600 13.5px "Overpass Mono",monospace;min-width:3.6em}
+.figs{display:flex;flex-wrap:wrap;gap:10px 28px;margin:6px 0 0;font-size:14px}
+.figs b{display:block;font-size:26px;line-height:1.1;font-weight:800}
+.figs b.hi{color:var(--mag)}
+.note{font-size:14px;color:var(--soft);margin-top:10px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;align-items:start}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}}
+.shot{margin:0}
+.shot img{width:100%;max-width:320px;border-radius:22px;border:1px solid var(--line);display:block;background:#fff}
+.shot figcaption{font-size:14px;color:var(--soft);margin-top:8px;max-width:320px}
+.steps{padding-left:1.3em}.steps li{margin-bottom:.55em}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:8px 10px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600}
+.gal{display:flex;gap:20px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:10px}
+.gal .shot{flex:0 0 min(300px,78vw);scroll-snap-align:start}
+.galnav{display:flex;gap:8px;margin:0 0 12px}
+.res{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+@media(max-width:900px){.res{grid-template-columns:minmax(0,1fr)}}
+.rows{display:grid;gap:7px;margin-top:8px}
+.row{display:grid;grid-template-columns:6.6em minmax(0,1fr) 4.2em;gap:8px;align-items:center;font-size:14px}
+.row .bar{height:14px}
+.row .bar s{position:absolute;inset:0 auto 0 0;background:currentColor;opacity:.22;border-radius:5px;text-decoration:none}
+.find{padding-left:1.2em}.find li{margin-bottom:.6em}
+details{border-top:1px solid var(--line);padding:6px 0}
+summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+.copy{min-height:36px;font-size:13.5px;padding:0 10px;float:right}
+#status{font-size:14px;color:var(--soft)}
+footer{font-size:14px;color:var(--soft)}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band" style="padding-bottom:18px">
+  <div class="in">
+    <h1>Pharos test mode guide</h1>
+    <p>Test mode records every GPS fix and everything the app works out from it, runs seven ways of cleaning up GPS side by side on every fix, and lets you mark the real corners as you walk. This page shows how to use it and what one walk produces, using a sample walk.</p>
+    <nav class="links" aria-label="Sections">
+      <a href="#sample">Sample walk</a><a href="#turn-on">Turn it on</a><a href="#walking">On the walk</a><a href="#after">After the walk</a><a href="#files">What a walk writes</a><a href="#results">What the sample shows</a><a href="#mac">On the Mac</a><a href="#limits">Limits</a>
+    </nav>
+  </div>
+</header>
+
+<section class="band sea" id="sample" aria-labelledby="sample-h" style="padding-top:24px">
+  <div class="in">
+    <div class="hero">
+      <div class="mapbox">
+        <svg id="map" role="img" aria-label="Map of the sample walk: the planned route, the walker's true path, each GPS method's track, events and corner marks"></svg>
+        <div class="maptools">
+          <button id="zoom" type="button" aria-pressed="false">Close-up</button>
+          <button id="dots" type="button" aria-pressed="false">Raw fixes</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h2 id="sample-h" style="font-size:26px">One walk, seven GPS methods</h2>
+        <p class="small" style="margin:0">Prospect Park, Route 03. The black line is where the walker really was; each coloured line is one method's idea of it. Drag the time to follow the walk.</p>
+        <div class="figs" id="figs"></div>
+        <div class="time">
+          <button id="play" type="button" aria-pressed="false">Play</button>
+          <input id="t" type="range" min="0" max="707" value="0" step="1" aria-label="Time in the walk">
+          <span id="clock">0:00</span>
+        </div>
+        <p id="now" aria-live="polite"></p>
+        <ul class="meth" id="meth"></ul>
+        <p class="note">Distance from the true path at this moment. Sample walk: the GPS was simulated, with accuracy that worsens under trees, three multipath jumps, a 21 s dropout and one wrong turn, then played through the app's own code.</p>
+        <ul class="evs" id="evs" aria-label="Events in the walk; choose one to jump to it"></ul>
+        <p id="status"></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="turn-on" aria-labelledby="on-h">
+  <div class="in two">
+    <div>
+      <h2 id="on-h">Turn it on: five taps on “GPS”</h2>
+      <p>Test mode is hidden on purpose. It is a personal field-testing tool and never ships to users.</p>
+      <ol class="steps">
+        <li>Plan a walk and open <b>Navigate</b>.</li>
+        <li>Scroll down to the <b>GPS</b> switch (Raw / Snap to route) and tap the word <b>GPS</b> five times quickly. A <b>Test</b> card appears under it.</li>
+        <li>Tap <b>On</b>. A <b>Test logs</b> tab appears at the top. If you are already navigating, recording starts at once.</li>
+        <li>Set the options in the card (below). They are remembered.</li>
+      </ol>
+      <table class="stack">
+        <thead><tr><th scope="col">Option</th><th scope="col">What it does</th></tr></thead>
+        <tbody>
+          <tr><td>Carry</td><td>Hand, Pocket or Lanyard: written into the walk, so walks can be compared by how the phone was carried.</td></tr>
+          <tr><td>Motion sensors</td><td>Also records the motion sensors at 50 Hz (about 20 MB an hour). Takes effect from the next walk.</td></tr>
+          <tr><td>GPS solution</td><td>Which method drives navigation and the turn cues. The default, Snap blend, is today's app. Can be changed mid-walk.</td></tr>
+          <tr><td>Shadow all methods</td><td>Keep it on: every method runs on every fix, and for each turn the log shows where each method would have triggered it.</td></tr>
+        </tbody>
+      </table>
+      <p>Turning test mode off ends the recording and puts the app back to exactly today's behaviour: no logging and no extra work.</p>
+      <h3>The seven methods</h3>
+      <table class="stack">
+        <thead><tr><th scope="col">Method</th><th scope="col">What it does with each fix</th></tr></thead>
+        <tbody id="mtable"></tbody>
+      </table>
+    </div>
+    <figure class="shot"><img src="img/test_card.jpg" alt="The Test card in Navigate, below the GPS switch: Off and On buttons, Carry choices, Motion sensors, GPS solution menu and Shadow all methods" width="320"><figcaption>The Test card, under the GPS switch whose title you tap five times.</figcaption></figure>
+  </div>
+</section>
+
+<section class="band sea" id="walking" aria-labelledby="walk-h">
+  <div class="in">
+    <h2 id="walk-h">On the walk: tap Mark corner at every corner</h2>
+    <div class="two">
+      <div>
+        <p><b>Mark corner</b> records where you really are when you stand at a corner. That is the ground truth every method is scored against afterwards, so tap it at each turn you pass, standing at the corner. <b>Undo mark</b> shows for 10 seconds after a tap, for a mistaken one.</p>
+        <p>Tap a corner only once the app is back on route after a wrong turn or a re-route. A mark is matched to the nearest beacon of the route the app is following, so a mark made while that route doesn't pass the corner is matched to the wrong beacon.</p>
+        <p><b>Show map</b> opens the live map: raw fixes coloured by accuracy (green under 5 m, yellow 5–10, orange 10–20, red over 20), each method's track, and event pins. <b>Follow me</b> keeps you in the middle, and the layer list turns each one on or off.</p>
+        <h3>Recorded without you doing anything</h3>
+        <table><tbody id="auto"></tbody></table>
+      </div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap">
+        <figure class="shot" style="flex:1 1 220px"><img src="img/mark_corner.jpg" alt="Navigate during a walk: status cards, then Mark corner and Undo mark buttons above Where am I and Re-route from here" width="320"><figcaption>Mark corner, with Undo mark showing just after a tap.</figcaption></figure>
+        <figure class="shot" style="flex:1 1 220px"><img src="img/live_map.jpg" alt="The live map in Navigate with numbered beacons, the walked tracks and the layer list with a checkbox per method" width="320"><figcaption>The live map and its layers.</figcaption></figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="after" aria-labelledby="after-h">
+  <div class="in">
+    <h2 id="after-h">After the walk: Share test log, then read it in Test logs</h2>
+    <p>When you stop, <b>Share test log</b> appears. It zips the walk with its GeoJSON and GPX copies and every server exchange of the walk, and opens the share sheet: AirDrop it to the Mac or Save to Files. Everything also stays on the phone in <b>Files → On My iPhone → Pharos → PharosTestLogs</b>, visible in Finder over USB and kept in iPhone backups. Nothing is deleted unless you delete it.</p>
+    <div class="galnav"><button type="button" id="prev" aria-label="Previous screenshot">Previous</button><button type="button" id="next" aria-label="Next screenshot">Next</button></div>
+    <div class="gal" id="gal" tabindex="0" aria-label="Screenshots of sharing and the Test logs screen">
+      <figure class="shot"><img src="img/share.jpg" alt="Navigate after stopping: Navigation paused, Resume and Share test log buttons" width="300"><figcaption>Share test log, after stopping.</figcaption></figure>
+      <figure class="shot"><img src="img/share_sheet.jpg" alt="The iOS share sheet with a ZIP archive of the walk and Save to Files" width="300"><figcaption>The share sheet with the walk's zip (from an earlier test).</figcaption></figure>
+      <figure class="shot"><img src="img/logs_list.jpg" alt="Test logs list: two walks, each with duration, fix count, longest gap, size and Open, Share and Delete buttons" width="300"><figcaption>Test logs: every walk, with Open, Share and Delete (it asks first).</figcaption></figure>
+      <figure class="shot"><img src="img/walk_map.jpg" alt="An opened walk: the map with numbered beacons and coloured tracks along the park paths" width="300"><figcaption>An opened walk: all layers on the map, plus your corner marks.</figcaption></figure>
+      <figure class="shot"><img src="img/walk_time.jpg" alt="The Time slider and the values at that fix: time, accuracy, method, target beacon, distance, off route, heading, time per fix" width="300"><figcaption>The Time slider moves a cursor on the map and shows that fix's values.</figcaption></figure>
+      <figure class="shot"><img src="img/turn_table.jpg" alt="Turn beacons table: for each turn beacon, how many feet early or late the turn cue was" width="300"><figcaption>Turn beacons: how early or late each “now” cue was. After a re-route the rows say which route.</figcaption></figure>
+      <figure class="shot"><img src="img/corner_errors.jpg" alt="Error at corner taps table per method with mean, median and p90, and the Recording quality list" width="300"><figcaption>Error at corner taps, per method, and recording quality.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section class="band sea" id="files" aria-labelledby="files-h">
+  <div class="in">
+    <h2 id="files-h">What a walk writes: about 10 MB an hour</h2>
+    <div class="two">
+      <div>
+        <div class="scroll"><table><thead><tr><th scope="col">File</th><th scope="col">What it holds</th><th scope="col" class="num">This walk</th></tr></thead><tbody id="tree"></tbody></table></div>
+        <p class="small muted"><code>&lt;walk&gt;</code> is the walk's folder, named by date, time and route, e.g. 2026-12-14_1319_russ-robbie-route-03. Sizes are this 12-minute sample's. Files are JSON Lines (one record per line) and are joined on <code>t</code>, the fix time in milliseconds. The sample was run in a browser, so it has no compass file; the gps.jsonl example below is from the Simulator, with the phone's own fields.</p>
+      </div>
+      <div id="samples"></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="results" aria-labelledby="res-h">
+  <div class="in">
+    <h2 id="res-h">In this sample, route-based methods put turn cues 3 to 5 ft from the corner; raw GPS, 20 ft</h2>
+    <p>Lower is better in each chart. Bars are means; the paler extension in the first chart is the 90th percentile.</p>
+    <div class="res">
+      <div><h3>Distance from the true path, every fix</h3><div class="rows" id="r1"></div></div>
+      <div><h3>Turn cue: distance from the corner</h3><div class="rows" id="r2"></div></div>
+      <div><h3>Corner marks: distance from the corner</h3><div class="rows" id="r3"></div></div>
+    </div>
+    <h3>What stands out</h3>
+    <ul class="find" id="find"></ul>
+    <p class="small muted">One simulated walk with our own noise model: it shows that the tool measures these things, not which method is best. The Prospect Park walks in Phase 5 decide that.</p>
+  </div>
+</section>
+
+<section class="band sea" id="mac" aria-labelledby="mac-h">
+  <div class="in two">
+    <div>
+      <h2 id="mac-h">On the Mac: replay a walk and try other settings</h2>
+      <p>The replay feeds a walk's recorded fixes through the app's own code and prints, for each method, where every turn would have triggered and the error at each corner mark. Run with default settings, it first checks that it reproduces what the app did live; on this sample it matched all 11 turn cues and 50 shadow confirms within 1 ft. Change a method's numbers to see what they would have done on the same walk, without walking it again.</p>
+      <p>The GeoJSON opens in geojson.io or QGIS; every feature has a <code>layer</code> (route, beacon, fix, track, event, shadow_confirm, truth) to filter or style on. The GPX opens in any GPS track viewer, with one track per method.</p>
+    </div>
+    <div>
+      <button class="copy" type="button" data-copy="cmd1">Copy</button>
+      <pre id="cmd1">node --experimental-strip-types tools/arrival_sim/replay_session.mts \
+  ~/Downloads/2026-12-14_1319_russ-robbie-route-03
+
+# other settings for a method
+node --experimental-strip-types tools/arrival_sim/replay_session.mts \
+  &lt;walk folder&gt; --strategy-params '{"kalmanQMps2":1.0}' --avg-n 5</pre>
+      <button class="copy" type="button" data-copy="cmd2">Copy</button>
+      <pre id="cmd2"># remake this sample walk
+cd tools/regression
+node make_sample_track.mjs        # prints the --click list
+node browser_walk.mjs --test-mode --no-compare --gap 250 \
+  --out sample_walk --trip sample_trip_route03.json \
+  --track sample_track.json &lt;--click list&gt;
+node --experimental-strip-types ../../docs/test-mode-guide/build.mts</pre>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="limits" aria-labelledby="lim-h">
+  <div class="in">
+    <h2 id="lim-h">Limits of this sample</h2>
+    <ul class="find">
+      <li>The GPS was simulated with our own error model. Real phones in the park will behave differently; Phase 5 field walks are the real test.</li>
+      <li>The walk ran through the app's code in a browser, because the iOS Simulator always reports 5 m accuracy and cannot drop the signal. That is why it has no compass readings and its gps lines have the browser's fields. The screenshots are from the iOS Simulator, with this walk loaded into Test logs.</li>
+      <li>“GPS gaps (&gt; 5 s)” on the Recording card comes from the phone's own GPS logger, so it reads 0 here even though the longest gap was 21 s.</li>
+      <li>The Test logs map draws the planned route only. Routes after a re-route are in the GeoJSON and GPX and in the turn table.</li>
+    </ul>
+  </div>
+</section>
+
+<footer class="band" style="padding-top:0"><div class="in">Built from the recorded sample session and its offline replay (docs/test-mode-guide/build.mts). Map: the walk's own data, drawn without a base map.</div></footer>
+
+<script>
+{
+const COL={raw:"#6b7280","snap-blend":"#2563eb","snap-hard":"#7c3aed","avg-n":"#db2777",wavg:"#ea580c","kalman-cv":"#0891b2","along-1d":"#16a34a"};
+const DESC={raw:"Uses the phone's fix as it comes.","snap-blend":"Today's app: pulls the fix onto the route when it is close to it.","snap-hard":"Always puts you on the route line.","avg-n":"Averages the last 3 fixes.",wavg:"Averages the last 3 fixes weighted by their accuracy, and ignores sudden jumps (over 80 ft and over 3 times the accuracy).","kalman-cv":"A Kalman filter that assumes steady walking speed and direction.","along-1d":"Tracks only your distance along the route, with your speed and stride, then places you on the route."};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const $=id=>document.getElementById(id);
+const mmss=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,"0")}`;
+const kb=b=>b>=1e6?`${(b/1048576).toFixed(1)} MB`:`${Math.max(1,Math.round(b/1024))} KB`;
+const status=$("status");
+status.textContent="Loading the walk…";
+
+$("mtable").innerHTML=Object.keys(DESC).map(k=>`<tr><td><span class="sw" style="background:${COL[k]}"></span> ${k}${k==="snap-blend"?" (default)":""}</td><td>${DESC[k]}</td></tr>`).join("");
+
+let D=null,proj=null,cur=0,timer=null;
+const on=new Set(["raw","snap-blend","along-1d"]);
+
+function setupProj(){
+  const pts=[];
+  D.routes.forEach(r=>pts.push(...r.route));
+  D.fixes.forEach(f=>{pts.push(f.truth);for(const k of D.methods)pts.push(f.m[k]);});
+  const lat0=pts.reduce((a,p)=>a+p[1],0)/pts.length,k=Math.cos(lat0*Math.PI/180)*111320;
+  const P=p=>[p[0]*k,-p[1]*111320];
+  const xy=pts.map(P),xs=xy.map(p=>p[0]).sort((a,b)=>a-b),ys=xy.map(p=>p[1]).sort((a,b)=>a-b);
+  const q=(a,f)=>a[Math.floor(f*(a.length-1))];
+  // frame on the 1st-99th percentile so one wild jump doesn't shrink the walk
+  const x0=q(xs,.005),x1=q(xs,.995),y0=q(ys,.005),y1=q(ys,.995),pad=Math.max(x1-x0,y1-y0)*.06;
+  proj={P,full:[x0-pad,y0-pad,x1-x0+2*pad,y1-y0+2*pad]};
+}
+const xy=p=>proj.P(p);
+const pl=a=>a.map(p=>xy(p).map(v=>v.toFixed(1)).join(",")).join(" ");
+
+function drawMap(){
+  const svg=$("map"),[x,y,w,h]=proj.full,s=Math.max(w,h);
+  svg.setAttribute("viewBox",`${x+(w-s)/2} ${y+(h-s)/2} ${s} ${s}`);
+  const r0=D.routes[0];
+  let g=`<g fill="none" stroke-linecap="round" stroke-linejoin="round">`;
+  g+=`<polyline points="${pl(r0.route)}" stroke="var(--brown)" stroke-opacity=".28" stroke-width="16" vector-effect="non-scaling-stroke"/>`;
+  D.routes.slice(1).forEach(r=>{g+=`<polyline points="${pl(r.route)}" stroke="var(--brown)" stroke-width="2" stroke-dasharray="5 5" vector-effect="non-scaling-stroke"/>`;});
+  g+=`</g><g id="dotl" style="display:none">`;
+  const band=a=>a<5?"#16a34a":a<10?"#eab308":a<20?"#f97316":"#dc2626";
+  D.fixes.forEach(f=>{const p=xy(f.m.raw);g+=`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="1.6" fill="${band(f.acc)}"/>`;});
+  g+=`</g>`;
+  r0.beacons.forEach((b,i)=>{const p=xy(b),t=r0.turns[i];g+=`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${t?3.2:2}" fill="var(--land)" stroke="var(--brown)" stroke-width="1.4" vector-effect="non-scaling-stroke"><title>Beacon ${i}${t?` (${t})`:""}</title></circle>`;});
+  g+=`<g fill="none" stroke-linejoin="round">`;
+  for(const k of D.methods)g+=`<polyline class="trk" data-k="${k}" points="${pl(D.fixes.map(f=>f.m[k]))}" stroke="${COL[k]}" stroke-width="1.6" stroke-opacity=".85" vector-effect="non-scaling-stroke"/>`;
+  g+=`<polyline points="${pl(D.fixes.map(f=>f.truth))}" stroke="var(--truth)" stroke-width="2.6" vector-effect="non-scaling-stroke"/></g>`;
+  const ico={turn_now:"#16a34a",off_route:"#dc2626",back_on_route:"#0891b2",reroute:"var(--brown)",beacon_missed:"#ea580c",strategy_change:"#7c3aed",arrived:"var(--ink)",backtrack:"#ea580c"};
+  D.events.forEach(e=>{const p=xy(e.pos);g+=`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.4" fill="${ico[e.type]||"var(--ink)"}" stroke="var(--land)" stroke-width="1.2" vector-effect="non-scaling-stroke"><title>${esc(mmss(e.t)+" "+e.text)}</title></circle>`;});
+  D.marks.forEach(m=>{const p=xy(m.pos);g+=`<rect x="${(p[0]-4).toFixed(1)}" y="${(p[1]-4).toFixed(1)}" width="8" height="8" fill="${m.undone?"none":"var(--mag)"}" stroke="var(--mag)" stroke-width="1.6" vector-effect="non-scaling-stroke"><title>${esc(`Mark ${m.id}${m.undone?" (undone)":""} at ${mmss(m.t)}`)}</title></rect>`;});
+  g+=`<g id="cur"></g>`;
+  // scale bar: 100 ft
+  g+=`<g id="scale"></g>`;
+  svg.innerHTML=g;
+  showTracks();
+}
+function showTracks(){for(const el of document.querySelectorAll(".trk"))el.style.display=on.has(el.dataset.k)?"":"none";}
+function vb(){return $("map").viewBox.baseVal;}
+function drawCursor(){
+  const f=D.fixes[cur];let g="";
+  for(const k of D.methods){if(!on.has(k))continue;const p=xy(f.m[k]);g+=`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="5" fill="${COL[k]}" stroke="var(--land)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;}
+  const p=xy(f.truth);g+=`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="7" fill="none" stroke="var(--truth)" stroke-width="2.5" vector-effect="non-scaling-stroke"/>`;
+  $("cur").innerHTML=g;
+  if($("zoom").getAttribute("aria-pressed")==="true"){const s=90;$("map").setAttribute("viewBox",`${p[0]-s/2} ${p[1]-s/2} ${s} ${s}`);}
+  const b=vb(),m=30.48,x=b.x+b.width*.06,y=b.y+b.height*.95;
+  $("scale").innerHTML=`<line x1="${x}" y1="${y}" x2="${x+m}" y2="${y}" stroke="var(--ink)" stroke-width="3" vector-effect="non-scaling-stroke"/><text x="${x}" y="${y-b.height*.015}" font-size="${(b.height*.032).toFixed(2)}" fill="var(--ink)" font-family="Overpass,sans-serif">100 ft</text>`;
+}
+const dft=(a,b)=>{const k=Math.cos(a[1]*Math.PI/180);return Math.hypot((a[0]-b[0])*k,a[1]-b[1])*111320*3.28084;};
+function readout(){
+  const f=D.fixes[cur];
+  $("clock").textContent=mmss(f.t);
+  const ev=[...D.events].reverse().find(e=>e.t<=f.t&&f.t-e.t<6);
+  $("now").innerHTML=`Accuracy ${esc(f.acc)} m, navigating with <b>${esc(f.sel)}</b>${ev?`. <span style="color:var(--mag)">${esc(ev.text)}</span>`:""}`;
+  const max=150;
+  $("meth").innerHTML=D.methods.map(k=>{const d=dft(f.m[k],f.truth);return `<li><label><input type="checkbox" data-k="${k}" ${on.has(k)?"checked":""}><span class="sw" style="background:${COL[k]}"></span>${k}</label><span class="bar"><i style="width:${Math.min(100,d/max*100).toFixed(1)}%;background:${COL[k]}"></i></span><span class="num">${d.toFixed(0)} ft</span></li>`;}).join("");
+}
+function setT(i){cur=Math.max(0,Math.min(D.fixes.length-1,i));$("t").value=cur;readout();drawCursor();}
+function bars(el,rows,unit,max){
+  el.innerHTML=rows.map(r=>`<div class="row"><span>${esc(r.k)}</span><span class="bar" style="color:${COL[r.k]}">${r.x!=null?`<s style="width:${Math.min(100,r.x/max*100).toFixed(1)}%"></s>`:""}<i style="width:${Math.min(100,r.v/max*100).toFixed(1)}%;background:${COL[r.k]}"></i></span><span class="num">${r.v.toFixed(1)} ${unit}</span></div>`).join("");
+}
+function results(){
+  const M=D.methods;
+  bars($("r1"),M.map(k=>({k,v:D.vsTruth[k].mean,x:D.vsTruth[k].p90})),"ft",40);
+  bars($("r2"),M.map(k=>({k,v:D.per[k].cueDistFt})),"ft",25);
+  bars($("r3"),M.map(k=>({k,v:D.per[k].tapMeanFt})),"ft",16);
+  const v=D.vsTruth,p=D.per,c=D.counts;
+  const items=[
+    `Turn cues: along-1d fired its “now” cues ${p["along-1d"].cueDistFt.toFixed(1)} ft from the corner on average, snap-hard and snap-blend ${p["snap-hard"].cueDistFt.toFixed(1)} ft; raw GPS, averaging and the Kalman filter ${Math.min(p.raw.cueDistFt,p["avg-n"].cueDistFt,p.wavg.cueDistFt,p["kalman-cv"].cueDistFt).toFixed(0)}–${Math.max(p.raw.cueDistFt,p["avg-n"].cueDistFt,p.wavg.cueDistFt,p["kalman-cv"].cueDistFt).toFixed(0)} ft. Methods that know the route put the cue at the corner, even when the position itself is off.`,
+    `Position itself barely improves: every method was ${v["along-1d"].mean.toFixed(1)}–${v.raw.mean.toFixed(1)} ft from the true path on average, and ${v["along-1d"].p90.toFixed(0)}–${v.raw.p90.toFixed(0)} ft one fix in ten. Slow drift under trees moves every method alike.`,
+    `The worst moment was a multipath jump at 1:58: raw and both snap methods were ${v.raw.max.toFixed(0)} ft off. The Kalman filter's worst in the whole walk was ${v["kalman-cv"].max.toFixed(0)} ft.`,
+    `along-1d's worst, ${v["along-1d"].max.toFixed(0)} ft, came right at the first re-route (3:02), when it starts over on the new route. Worth fixing before it drives navigation in the field.`,
+    `Two of the ${c.off_route} “off route” alerts were multipath jumps, back on route 2 seconds later, not real departures; the other four came from the wrong turn. The wrong turn caused ${c.reroute} re-routes: one from 45 m off the path, and one more when the walker went back to the original path instead.`,
+    `Corner marks: ${D.marks.filter(m=>!m.undone).length} kept and 1 undone. snap-hard was closest to the marked corners (${p["snap-hard"].tapMeanFt.toFixed(1)} ft on average), raw GPS ${p.raw.tapMeanFt.toFixed(1)} ft.`,
+  ];
+  $("find").innerHTML=items.map(t=>`<li>${t}</li>`).join("");
+}
+function files(){
+  const F=D.files;
+  const rows=[
+    ["PharosTestLogs/<walk>/gps.jsonl","Every GPS fix as the phone gave it",kb(F.gps)],
+    ["…/heading.jsonl","Every compass reading (on the phone)","–"],
+    ["…/motion.csv","Motion sensors, when switched on","–"],
+    ["…/analysis.jsonl","Per fix: all 7 methods and every value the app works out from it; events, corner marks, shadow confirms",kb(F.analysis)],
+    ["…/summary.json","End-of-walk counts",kb(F.summary)],
+    ["…/export/","GeoJSON and GPX, written when shared",`${kb(F.geojson)} + ${kb(F.gpx)}`],
+    ["PharosTestLogs/_plans/",`Each planned trip and the server replies it was built from (${F.plans} re-routes here)`,kb(F.planBytes)],
+    ["PharosTestLogs/_net/","Every request the app sent and every reply, one file a day",kb(F.net)],
+  ];
+  $("tree").innerHTML=rows.map(r=>`<tr><td style="white-space:nowrap"><code style="overflow-wrap:normal">${esc(r[0])}</code></td><td>${esc(r[1])}</td><td class="num" style="white-space:nowrap">${esc(r[2])}</td></tr>`).join("");
+  const S=D.samples;
+  const list=[
+    ["gps.jsonl: one fix (Simulator)",S.gps],
+    ["analysis.jsonl: the first record, about the walk",S.meta],
+    ["analysis.jsonl: one fix record",S.fix],
+    ["analysis.jsonl: a turn cue",S.event],
+    ["analysis.jsonl: a shadow confirm (where kalman-cv would have triggered)",S.shadow],
+    ["analysis.jsonl: a corner mark, and an undo",S.truth+"\n"+S.undo],
+    ["_net: one server exchange (bodies shortened)",S.net],
+    ["summary.json",S.summary],
+    ["Replay output (CSV, first rows)",S.replayCsv],
+  ];
+  $("samples").innerHTML=list.map(([h,t])=>`<details><summary>${esc(h)}</summary><pre>${esc(t)}</pre></details>`).join("");
+}
+function auto(){
+  const c=D.counts;
+  const rows=[["Every fix, with all 7 methods",D.fixCount],["Spoken messages",c.speech],["“Turn now” cues",c.turn_now],["Beacons reached",c.beacon_confirmed],["Off route / back on route",`${c.off_route} / ${c.back_on_route}`],["Re-routes",c.reroute],["Beacon given up as missed",c.beacon_missed],["Method switched",c.strategy_change],["Shadow confirms",D.shadowConfirms],["Server exchanges",c.net]];
+  $("auto").innerHTML=rows.map(r=>`<tr><td>${esc(r[0])}</td><td class="num">${esc(r[1])}</td></tr>`).join("");
+}
+function figs(){
+  const f=[[mmss(D.durationS),"walk, "+D.routeFt.toLocaleString("en-US")+" ft"],[D.fixCount,"fixes"],[D.counts.reroute,"re-routes"],["0","replay mismatches",true]];
+  $("figs").innerHTML=f.map(x=>`<div><b${x[2]?' class="hi"':""}>${esc(x[0])}</b>${esc(x[1])}</div>`).join("");
+  $("evs").innerHTML=D.events.map((e,i)=>`<li><button type="button" data-i="${i}"><b>${mmss(e.t)}</b><span>${esc(e.text)}</span></button></li>`).join("")+D.marks.map(m=>`<li><button type="button" data-m="${m.id}"><b>${mmss(m.t)}</b><span>Corner mark ${m.id}${m.undone?" (undone)":""}</span></button></li>`).join("");
+  const items=[...$("evs").children].sort((a,b)=>a.textContent.localeCompare(b.textContent,undefined,{numeric:true}));
+  items.forEach(li=>$("evs").appendChild(li));
+}
+const idxAt=t=>{let i=0;while(i<D.fixes.length-1&&D.fixes[i+1].t<=t)i++;return i;};
+
+$("meth").addEventListener("change",e=>{const k=e.target.dataset.k;if(!k)return;e.target.checked?on.add(k):on.delete(k);showTracks();drawCursor();});
+$("t").addEventListener("input",e=>setT(+e.target.value));
+$("evs").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const t=b.dataset.i!=null?D.events[+b.dataset.i].t:D.marks.find(m=>m.id==b.dataset.m).t;setT(idxAt(t));});
+$("zoom").addEventListener("click",e=>{const z=e.currentTarget.getAttribute("aria-pressed")!=="true";e.currentTarget.setAttribute("aria-pressed",z);if(!z){const[x,y,w,h]=proj.full,s=Math.max(w,h);$("map").setAttribute("viewBox",`${x+(w-s)/2} ${y+(h-s)/2} ${s} ${s}`);}drawCursor();});
+$("dots").addEventListener("click",e=>{const z=e.currentTarget.getAttribute("aria-pressed")!=="true";e.currentTarget.setAttribute("aria-pressed",z);$("dotl").style.display=z?"":"none";});
+$("play").addEventListener("click",e=>{const b=e.currentTarget;if(timer){clearInterval(timer);timer=null;b.textContent="Play";b.setAttribute("aria-pressed","false");return;}
+  if(cur>=D.fixes.length-1)setT(0);b.textContent="Pause";b.setAttribute("aria-pressed","true");
+  timer=setInterval(()=>{if(cur>=D.fixes.length-1){clearInterval(timer);timer=null;b.textContent="Play";b.setAttribute("aria-pressed","false");return;}setT(cur+2);},60);});
+const gal=$("gal");
+const step=d=>{const w=gal.firstElementChild.getBoundingClientRect().width+20;gal.scrollBy({left:d*w,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});};
+$("prev").addEventListener("click",()=>step(-1));$("next").addEventListener("click",()=>step(1));
+gal.addEventListener("keydown",e=>{if(e.key==="ArrowRight"){e.preventDefault();step(1);}if(e.key==="ArrowLeft"){e.preventDefault();step(-1);}});
+for(const b of document.querySelectorAll("[data-copy]"))b.addEventListener("click",async()=>{try{await navigator.clipboard.writeText($(b.dataset.copy).textContent);b.textContent="Copied";}catch{b.textContent="Select and copy";}setTimeout(()=>b.textContent="Copy",1600);});
+
+fetch("data.json").then(async r=>{
+  if(!r.ok)throw new Error(r.status);
+  const reader=r.body.getReader();const parts=[];let n=0;
+  for(;;){const{done,value}=await reader.read();if(done)break;parts.push(value);n+=value.length;status.textContent=`Loading the walk… ${Math.round(n/1024)} KB`;}
+  const buf=new Uint8Array(n);let o=0;for(const p of parts){buf.set(p,o);o+=p.length;}
+  return JSON.parse(new TextDecoder().decode(buf));
+}).then(d=>{
+  D=d;status.textContent="";
+  $("t").max=D.fixes.length-1;
+  setupProj();drawMap();figs();results();files();auto();
+  setT(idxAt(118));
+}).catch(err=>{status.textContent="The walk's data did not load ("+err.message+").";});
+}
+</script>
+</body>
+</html>

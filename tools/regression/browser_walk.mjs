@@ -24,7 +24,7 @@
  *   node tools/regression/browser_walk.mjs [--out NAME] [--test-mode]
  *        [--baseline baseline_cp0.json] [--track reference_track.json]
  *        [--trip reference_trip.json] [--headed] [--no-compare] [--stacks] [--offline]
- *        [--strategy <id>] [--no-shadow]
+ *        [--strategy <id>] [--no-shadow] [--gap MS]
  *        [--click <fixIdx>:<button label>]...
  * Exit code 0 = IDENTICAL (and session check PASS with --test-mode).
  */
@@ -66,6 +66,10 @@ process.argv.forEach((a, i) => {
   (clicks[m[1]] ??= []).push(m[2]);
 });
 const tripPath = path.resolve(here, opt("trip", "reference_trip.json"));
+// --gap MS: wall time between fixes (default 40). Each fix is 1 s of walk
+// time, so a server reply that takes ~1 s lands ~25 fixes late at 40 ms;
+// the sample walk uses ~250 so re-routes arrive about when they would live.
+const gapMs = Number(opt("gap", "40"));
 const runs = path.join(here, "runs");
 fs.mkdirSync(runs, { recursive: true });
 
@@ -159,7 +163,7 @@ try {
   if (w !== 1) throw new Error(`expected 1 geolocation watcher, found ${w}`);
 
   log(`navigation running${testMode ? " (test mode ON)" : ""}; playing ${track.length} fixes`);
-  const res = await page.evaluate(([t, c]) => window.__ph.run(t, 40, c), [track, clicks]);
+  const res = await page.evaluate(([t, c, gap]) => window.__ph.run(t, gap, c), [track, clicks, gapMs]);
   for (const c of res.clicks ?? []) log(`click fix ${c.fix} "${c.label}": ${c.ok ? "pressed" : "NOT FOUND"}`);
   const clicksOk = (res.clicks ?? []).every((c) => c.ok);
   const resPath = path.join(runs, `${out}.json`);

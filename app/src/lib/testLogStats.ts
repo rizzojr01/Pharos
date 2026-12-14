@@ -21,6 +21,12 @@
  *                       nearest a tap to the tapped beacon; mean / median /
  *                       p90 per strategy. Undone taps are ignored.
  *
+ * Re-routes: a walk can have several routes. Each successful `reroute`
+ * event carries the new trip, and from that moment the beacon numbers, the
+ * corners and the along-route distances are the new trip's. Every record is
+ * measured against the route in force at its own time (`legs`), and the
+ * turn-beacon table has one block of rows per route (`BeaconRow.leg`).
+ *
  * Node-safe imports only (beacon.ts, crossings.ts).
  */
 
@@ -138,18 +144,40 @@ interface Geometry {
   turns: ({ kind: string } | null)[];
 }
 
-function geometry(s: ParsedSession): Geometry | null {
-  const trip = s.meta?.trip;
+function geometryOf(trip: Rec | undefined, derived: Rec | undefined): Geometry | null {
   if (!trip?.route?.coords?.length || !trip?.tune?.result?.beacons) return null;
   const route = trip.route.coords as LonLat[];
   const cum = cumulativePolylineLengthsFt(route);
   return {
     route, cum,
     beacons: trip.tune.result.beacons,
-    along: (s.meta?.derived?.beaconAlongFts as number[]) ?? [],
-    turns: (s.meta?.derived?.beaconTurns as ({ kind: string } | null)[]) ?? [],
+    along: (derived?.beaconAlongFts as number[]) ?? [],
+    turns: (derived?.beaconTurns as ({ kind: string } | null)[]) ?? [],
   };
 }
+
+/** One route of the walk: the trip at the start, then one per successful
+ *  re-route, in force from `fromT` (ms) until the next one. */
+export interface Leg { fromT: number; g: Geometry }
+
+export function legs(s: ParsedSession): Leg[] {
+  const out: Leg[] = [];
+  const g0 = geometryOf(s.meta?.trip, s.meta?.derived);
+  if (g0) out.push({ fromT: -Infinity, g: g0 });
+  for (const e of s.events) {
+    if (e.type !== "reroute" || !e.ok || !e.trip) continue;
+    const g = geometryOf(e.trip, e.derived);
+    if (g) out.push({ fromT: e.t, g });
+  }
+  return out;
+}
+
+function legIndexAt(L: Leg[], t: number): number {
+  let k = -1;
+  for (let i = 0; i < L.length; i++) if (L[i].fromT <= t) k = i;
+  return k;
+}
+const geometryAt = (L: Leg[], t: number): Geometry | null => L[legIndexAt(L, t)]?.g ?? null;
 
 const isTurn = (g: Geometry, i: number) => !!g.turns[i] && g.turns[i]!.kind !== "straight";
 
@@ -162,6 +190,8 @@ function earlyFt(g: Geometry, idx: number, pos: LonLat): number {
 }
 
 export interface BeaconRow {
+  /** Which route of the walk (0 = planned, 1 = after the first re-route). */
+  leg: number;
   beaconIdx: number;
   kind: string;
   turnNow: { distFt: number; earlyFt: number; t: number } | null;
@@ -172,30 +202,37 @@ export interface BeaconRow {
 }
 
 export function beaconStats(s: ParsedSession): BeaconRow[] {
-  const g = geometry(s);
-  if (!g) return [];
-  const taps = activeTaps(s);
+  const L = legs(s);
+  const allTaps = activeTaps(s);
   const rows: BeaconRow[] = [];
-  for (let i = 0; i < g.beacons.length; i++) {
-    if (!isTurn(g, i)) continue;
-    const tn = s.events.find((e) => e.type === "turn_now" && e.confirmedIdx === i && e.nav);
-    const turnNow = tn
-      ? { distFt: haversineFt(tn.nav, g.beacons[i]), earlyFt: earlyFt(g, i, tn.nav), t: tn.t }
-      : null;
-    const shadow: BeaconRow["shadow"] = {};
-    for (const c of s.shadow) {
-      if (c.beaconIdx !== i || !c.pos || shadow[c.strategy]) continue;
-      shadow[c.strategy] = { distFt: haversineFt(c.pos, g.beacons[i]), earlyFt: earlyFt(g, i, c.pos), t: c.t };
+  L.forEach(({ fromT, g }, leg) => {
+    const toT = L[leg + 1]?.fromT ?? Infinity;
+    const inLeg = (t: number) => t >= fromT && t < toT;
+    const events = s.events.filter((e) => inLeg(e.t));
+    const shadowRecs = s.shadow.filter((c) => inLeg(c.t));
+    const taps = allTaps.filter((t) => inLeg(t.t));
+    for (let i = 0; i < g.beacons.length; i++) {
+      if (!isTurn(g, i)) continue;
+      const tn = events.find((e) => e.type === "turn_now" && e.confirmedIdx === i && e.nav);
+      const turnNow = tn
+        ? { distFt: haversineFt(tn.nav, g.beacons[i]), earlyFt: earlyFt(g, i, tn.nav), t: tn.t }
+        : null;
+      const shadow: BeaconRow["shadow"] = {};
+      for (const c of shadowRecs) {
+        if (c.beaconIdx !== i || !c.pos || shadow[c.strategy]) continue;
+        shadow[c.strategy] = { distFt: haversineFt(c.pos, g.beacons[i]), earlyFt: earlyFt(g, i, c.pos), t: c.t };
+      }
+      const tap = taps.find((t) => t.nearestIdx === i);
+      rows.push({
+        leg,
+        beaconIdx: i,
+        kind: g.turns[i]!.kind,
+        turnNow,
+        shadow,
+        truthOffsetS: tn && tap ? (tn.t - tap.t) / 1000 : null,
+      });
     }
-    const tap = taps.find((t) => t.nearestIdx === i);
-    rows.push({
-      beaconIdx: i,
-      kind: g.turns[i]!.kind,
-      turnNow,
-      shadow,
-      truthOffsetS: tn && tap ? (tn.t - tap.t) / 1000 : null,
-    });
-  }
+  });
   return rows;
 }
 
@@ -226,12 +263,13 @@ function errorStats(values: number[]): ErrorStats {
 /** Per strategy (and `nav`, the position navigation used), the error at
  *  each active truth tap. */
 export function truthErrors(s: ParsedSession): Record<string, ErrorStats> {
-  const g = geometry(s);
-  if (!g) return {};
+  const L = legs(s);
+  if (!L.length) return {};
   const taps = activeTaps(s);
   const per: Record<string, number[]> = {};
   for (const tap of taps) {
-    const corner = g.beacons[tap.nearestIdx];
+    // nearestIdx is a beacon of the route in force when the tap was made
+    const corner = geometryAt(L, tap.t)?.beacons[tap.nearestIdx];
     if (!corner || !s.fixes.length) continue;
     let best = s.fixes[0];
     for (const f of s.fixes) if (Math.abs(f.t - tap.t) < Math.abs(best.t - tap.t)) best = f;
@@ -260,7 +298,7 @@ export interface MapLayers {
 
 /** Everything the RouteMap layers need, from a parsed session. */
 export function sessionLayers(s: ParsedSession): MapLayers {
-  const g = geometry(s);
+  const L = legs(s);
   const rawFixes = s.fixes
     .filter((f) => f.lon != null && f.lat != null)
     .map((f) => ({ pos: [f.lon, f.lat] as LonLat, acc: f.acc ?? -1 }));
@@ -279,6 +317,7 @@ export function sessionLayers(s: ParsedSession): MapLayers {
   const events: MapLayers["events"] = [];
   for (const e of s.events) {
     if (!e.nav) continue;
+    const g = geometryAt(L, e.t);
     if (e.type === "turn_now" && g && e.confirmedIdx != null) {
       events.push({ pos: e.nav, type: "turn_now", label: `turn now · ${fmt(earlyFt(g, e.confirmedIdx, e.nav))}` });
     } else if (e.type === "beacon_confirmed") {
@@ -287,6 +326,7 @@ export function sessionLayers(s: ParsedSession): MapLayers {
   }
   for (const c of s.shadow) {
     if (!c.pos) continue;
+    const g = geometryAt(L, c.t);
     events.push({
       pos: c.pos,
       type: "shadow_confirm",

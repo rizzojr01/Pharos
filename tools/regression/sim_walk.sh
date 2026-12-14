@@ -38,6 +38,7 @@
 #
 # ACTION is one of:
 #   background | foreground | terminate | launch | cmd:<driver action>[?k=v&...]
+#   | screenshot:NAME (NAME.png in the run folder, mid-walk)
 #   e.g.  --at 60:background --at 120:foreground --at 90:cmd:mark-corner
 # After `terminate`, a later `launch`/`foreground` waits for the driver to be
 # ready again. At the end, an open native test log (native-log-start) is
@@ -240,6 +241,8 @@ for at in "${SORTED[@]+"${SORTED[@]}"}"; do
       xcrun simctl terminate "$UDID" "$BUNDLE"
       rm -f "$DOCS/simtest/ready.json"; TERMINATED=1 ;;
     cmd:*) send "${act#cmd:}" || log "warning: no ack for ${act#cmd:} (app backgrounded or closed?)" ;;
+    screenshot:*) xcrun simctl io "$UDID" screenshot "$RUN/${act#screenshot:}.png" >/dev/null 2>&1 \
+                    || log "warning: screenshot failed" ;;
     *) log "unknown action $act"; exit 2 ;;
   esac
 done

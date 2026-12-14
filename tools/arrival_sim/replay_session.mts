@@ -175,6 +175,7 @@ for (const r of records) {
   // Navigate's update() ran here; its results are in the record.
   if (r.navProj && r.navProj.offRouteFt <= SNAP_MAX_OFFROUTE_FT) lastProjAlong = r.navProj.alongFt;
   const navIdx = r.beaconIdx ?? prevBeaconIdx;
+  const navBefore = prevBeaconIdx; // navigation's target before this fix
   prevBeaconIdx = navIdx;
   if (!r.arrival || r.skipped) continue;
   const env = {
@@ -189,6 +190,10 @@ for (const r of records) {
   for (const id of Object.keys(outs) as StrategyId[]) {
     let tr = trackers.get(id);
     if (!tr) { tr = new ShadowArrivalTracker(navIdx); trackers.set(id, tr); }
+    // The selected strategy IS navigation: when navigation moved on without
+    // this tracker confirming (beacon_missed, skips), follow it. Uses the
+    // target before this fix, so a confirm on this fix is not skipped.
+    if (id === (r.selected ?? selected) && navBefore > tr.targetIdx) tr.resync(navBefore);
     const p = outs[id];
     const pr = projectPointOntoPolylineFt(p, G.route, G.cum, shadowPrior);
     const c = tr.update({ pos: p, proj: { alongFt: pr.distanceAlongRouteFt, offRouteFt: pr.offRouteFt } }, env);
