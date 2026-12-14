@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP6 passed (2026-12-13): Phases 1–3 done. Next: Phase 4 and CP7.
+**Status:** CP6 passed (2026-12-13): Phases 1–3 done; Phase 4 T4.1–T4.2 done. Next: CP7.
 **Before shipping the clean app (not test mode):** measure a Release build's physical
 memory footprint during backgrounded navigation (see checkpoints.md CP6).
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
@@ -966,7 +966,7 @@ cues IDENTICAL to CP0, 18–19 confirms per shadow method.
 
 ## Phase 4 — Export formats and offline replay
 
-### T4.1 GeoJSON / GPX export (S)
+### T4.1 GeoJSON / GPX export (S) — DONE
 - New `app/src/lib/testLogExport.ts` (pure):
   - `toGeoJSON(session)` → a FeatureCollection with raw fixes as Points (all
     fields as properties), one LineString per strategy track, event and truth
@@ -976,7 +976,7 @@ cues IDENTICAL to CP0, 18–19 confirms per shadow method.
 - Sizes: GeoJSON about 0.6 MB/h; GPX about 0.3 MB/h per track.
 - Test: a round trip on the fixture session; the output validates as GeoJSON.
 
-### T4.2 Simulator replay `tools/arrival_sim/replay_session.mts` (M)
+### T4.2 Simulator replay `tools/arrival_sim/replay_session.mts` (M) — DONE
 - Input: a session folder (unzipped on the Mac).
 - Feeds gps.jsonl fixes, in timestamp order, through every strategy in
   `app/src/lib/gpsStrategy.ts` and the real arrival code (`lib/arrival.ts`), the
@@ -986,6 +986,26 @@ cues IDENTICAL to CP0, 18–19 confirms per shadow method.
   re-walking.
 - This replaces the synthetic GPS error model the meeting distrusted with the
   recorded data.
+
+**As built, T4.1–T4.2 (2026-12-13):**
+- `lib/testLogExport.ts` (pure, Node-safe): `toGeoJSON` (layers route / beacon / fix /
+  track / event / shadow_confirm / truth in a `layer` property; fix properties flattened,
+  strategy outputs as the tracks; undone marks kept with `undone: true`), `toGPX`
+  (GPX 1.1, raw fixes + one `<trk>` per strategy, beacons as `<wpt>`; accuracy left out:
+  GPX has no field for it). `lib/testLogExportFiles.ts` writes `<sid>/export/<sid>.geojson`
+  and `.gpx` before both Share buttons; `check_zip.mjs` checks them. 6 tests (RFC 7946
+  structure + round trip, every layer, GPX well-formed).
+- `gpsStrategy.ts`: `StrategyParams` / `DEFAULT_PARAMS` (= the constants) passed to the
+  stateful strategies; `STRATEGIES[id]({avgN, params})`. The app never passes params.
+- `tools/arrival_sim/replay_session.mts`: rebuilds Navigate's per-fix inputs from the
+  session's own records (prior, radii, target, re-route trips, strategy switches) and runs
+  every strategy + a `ShadowArrivalTracker` per strategy (the selected one too, compared
+  with `turn_now`). Events / shadow confirms are matched to the fix whose record follows
+  them in the file (they are stamped at log time). Positions match the logged ones within
+  0.1 ft (timestamps are stored to the ms; the app's were sub-ms). `--strategy-params JSON`,
+  `--avg-n N` for tuning (then no comparison). Writes `out/replay_<sid>.csv` + `.json`.
+- CP5 session: 18 turn_now and 109 shadow_confirm reproduced within 1 ft, through 9
+  re-routes: MATCH.
 
 ### CHECKPOINT CP7: offline tools agree with the app
 This is the last checkpoint before the Prospect Park walks.

@@ -26,6 +26,7 @@
   import { safeShareSession } from "./lib/backgroundLocation";
   import type { LonLat } from "./lib/beacon";
   import { shareExtras } from "./lib/netLog";
+  import { writeSessionExports } from "./lib/testLogExportFiles";
   import { TEST_LOG_ROOT } from "./lib/testLog";
   import {
     beaconStats,
@@ -156,6 +157,7 @@
       const an = await readText(`${TEST_LOG_ROOT}/${row.sid}/analysis.jsonl`).catch(() => "");
       const refs = [...an.matchAll(/"planRef":"(_plans\/[A-Za-z0-9._-]+)"/g)].map((m) => m[1]);
       const now = Date.now();
+      await writeSessionExports(row.sid); // GeoJSON + GPX into the zip (T4.1)
       const r = await safeShareSession(row.sid, shareExtras(refs, row.startT ?? now, row.endT ?? now));
       if (!r) announce("Could not share the test log. Sharing needs the iPhone app.", { interrupt: true });
     } finally {

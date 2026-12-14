@@ -51,6 +51,14 @@ for (const f of files) {
     rows.forEach((l, i) => {
       try { (parsed[f] ??= []).push(JSON.parse(l)); lines++; } catch { fail(`${f} line ${i + 1} does not parse`); }
     });
+  } else if (f.endsWith(".geojson")) {
+    try {
+      const g = JSON.parse(text);
+      if (g.type !== "FeatureCollection" || !Array.isArray(g.features)) fail(`${f} is not a FeatureCollection`);
+      parsed[f] = g;
+    } catch { fail(`${f} does not parse`); }
+  } else if (f.endsWith(".gpx")) {
+    if (!text.startsWith("<?xml") || !text.includes("<gpx") || !text.trimEnd().endsWith("</gpx>")) fail(`${f} is not GPX`);
   } else if (f.endsWith(".json")) {
     try { parsed[f] = JSON.parse(text); } catch { fail(`${f} does not parse`); }
   } else if (f.endsWith(".csv")) {

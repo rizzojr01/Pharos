@@ -73,6 +73,7 @@
   } from "./lib/gpsStrategy";
   import { ShadowArrivalTracker } from "./lib/shadowArrival";
   import { safeShareSession, type ShareSessionResult } from "./lib/backgroundLocation";
+  import { writeSessionExports } from "./lib/testLogExportFiles";
   import {
     buildTruthRecord,
     MARK_UNDO_MS,
@@ -2996,6 +2997,7 @@
     if (!info || info.endedAt == null || sharing) return null;
     sharing = true;
     try {
+      await writeSessionExports(info.sid); // GeoJSON + GPX into the zip (T4.1)
       const r = await safeShareSession(
         info.sid,
         shareExtras(info.planRefs, info.startedAt, info.endedAt),

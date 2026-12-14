@@ -88,6 +88,38 @@ export const ACC_MAX_M = 100;
 
 const FT_PER_M = 3.28084;
 
+/** Tunable numbers (T4.2 replay `--strategy-params`). The app always uses
+ *  DEFAULT_PARAMS, which are the constants above. */
+export interface StrategyParams {
+  hardSnapMaxOffRouteFt: number;
+  wavgSamples: number;
+  wavgJumpMinFt: number;
+  wavgJumpAccMult: number;
+  wavgMaxRejects: number;
+  kalmanQMps2: number;
+  filterResetGapS: number;
+  alongGateFt: number;
+  alongQPosFt2: number;
+  alongQSpeedFt2s2: number;
+  alongQScale: number;
+  alongBiasEma: number;
+}
+
+export const DEFAULT_PARAMS: Readonly<StrategyParams> = {
+  hardSnapMaxOffRouteFt: HARD_SNAP_MAX_OFFROUTE_FT,
+  wavgSamples: WAVG_SAMPLES,
+  wavgJumpMinFt: WAVG_JUMP_MIN_FT,
+  wavgJumpAccMult: WAVG_JUMP_ACC_MULT,
+  wavgMaxRejects: WAVG_MAX_REJECTS,
+  kalmanQMps2: KALMAN_Q_MPS2,
+  filterResetGapS: FILTER_RESET_GAP_S,
+  alongGateFt: ALONG_GATE_FT,
+  alongQPosFt2: ALONG_Q_POS_FT2,
+  alongQSpeedFt2s2: ALONG_Q_SPEED_FT2S2,
+  alongQScale: ALONG_Q_SCALE,
+  alongBiasEma: ALONG_BIAS_EMA,
+};
+
 // ------------------------------------------------------------- interfaces
 
 /** The fields a strategy reads from a fix (sensors.PositionFix has them). */
@@ -223,10 +255,12 @@ class SnapBlendStrategy implements GpsStrategy {
 class SnapHardStrategy implements GpsStrategy {
   readonly id = "snap-hard" as const;
   readonly label = STRATEGY_LABELS["snap-hard"];
+  private readonly p: StrategyParams;
+  constructor(p: StrategyParams = DEFAULT_PARAMS) { this.p = p; }
   reset(): void {}
   process(fix: StrategyFix, ctx: StrategyCtx): StrategyOut {
     const proj = projectionOf(fix, ctx);
-    if (!proj || proj.offRouteFt > HARD_SNAP_MAX_OFFROUTE_FT) {
+    if (!proj || proj.offRouteFt > this.p.hardSnapMaxOffRouteFt) {
       return { pos: fix.position, debug: { snapped: 0, offRouteFt: proj?.offRouteFt ?? null } };
     }
     return { pos: proj.foot, debug: { snapped: 1, offRouteFt: proj.offRouteFt } };
@@ -258,6 +292,8 @@ class AvgNStrategy implements GpsStrategy {
 class WavgStrategy implements GpsStrategy {
   readonly id = "wavg" as const;
   readonly label = STRATEGY_LABELS.wavg;
+  private readonly p: StrategyParams;
+  constructor(p: StrategyParams = DEFAULT_PARAMS) { this.p = p; }
   private buf: { p: LonLat; w: number }[] = [];
   private last: LonLat | null = null;
   private rejects = 0;
@@ -271,8 +307,8 @@ class WavgStrategy implements GpsStrategy {
     let rejected = 0;
     if (this.last) {
       const jump = haversineFt(this.last, fix.position);
-      const gate = Math.max(WAVG_JUMP_MIN_FT, WAVG_JUMP_ACC_MULT * acc * FT_PER_M);
-      if (jump > gate && this.rejects < WAVG_MAX_REJECTS) {
+      const gate = Math.max(this.p.wavgJumpMinFt, this.p.wavgJumpAccMult * acc * FT_PER_M);
+      if (jump > gate && this.rejects < this.p.wavgMaxRejects) {
         this.rejects++;
         return { pos: this.last, debug: { rejected: 1, rejects: this.rejects, jumpFt: jump, gateFt: gate } };
       }
@@ -284,7 +320,7 @@ class WavgStrategy implements GpsStrategy {
     }
     this.rejects = 0;
     this.buf.push({ p: fix.position, w: 1 / (acc * acc) });
-    if (this.buf.length > WAVG_SAMPLES) this.buf.shift();
+    if (this.buf.length > this.p.wavgSamples) this.buf.shift();
     let lon = 0, lat = 0, ws = 0;
     for (const s of this.buf) { lon += s.p[0] * s.w; lat += s.p[1] * s.w; ws += s.w; }
     this.last = [lon / ws, lat / ws];
@@ -295,6 +331,8 @@ class WavgStrategy implements GpsStrategy {
 class KalmanCvStrategy implements GpsStrategy {
   readonly id = "kalman-cv" as const;
   readonly label = STRATEGY_LABELS["kalman-cv"];
+  private readonly p: StrategyParams;
+  constructor(p: StrategyParams = DEFAULT_PARAMS) { this.p = p; }
   private enu: Enu | null = null;
   private x = [0, 0, 0, 0]; // e, n, ve, vn (m, m/s)
   private P: number[][] = [];
@@ -306,7 +344,7 @@ class KalmanCvStrategy implements GpsStrategy {
     const acc = accOf(fix);
     const R = acc * acc;
     const dt = (fix.timestamp - this.tPrev) / 1000;
-    if (!this.enu || !(dt >= 0) || dt > FILTER_RESET_GAP_S) {
+    if (!this.enu || !(dt >= 0) || dt > this.p.filterResetGapS) {
       this.enu = new Enu(fix.position);
       this.x = [0, 0, 0, 0];
       // Position as uncertain as the fix; speed up to ~2 m/s either way.
@@ -321,7 +359,7 @@ class KalmanCvStrategy implements GpsStrategy {
     }
     this.tPrev = fix.timestamp;
     // Predict (per axis: [pos, vel], F = [[1, dt], [0, 1]]).
-    const q = KALMAN_Q_MPS2 * KALMAN_Q_MPS2;
+    const q = this.p.kalmanQMps2 * this.p.kalmanQMps2;
     const q11 = (q * dt ** 3) / 3, q12 = (q * dt ** 2) / 2, q22 = q * dt;
     for (const [ip, iv] of [[0, 2], [1, 3]] as const) {
       this.x[ip] += dt * this.x[iv];
@@ -372,6 +410,8 @@ class KalmanCvStrategy implements GpsStrategy {
 class Along1dStrategy implements GpsStrategy {
   readonly id = "along-1d" as const;
   readonly label = STRATEGY_LABELS["along-1d"];
+  private readonly p: StrategyParams;
+  constructor(p: StrategyParams = DEFAULT_PARAMS) { this.p = p; }
   private x = [0, 0, 1];
   private P: number[][] = [];
   private started = false;
@@ -389,7 +429,7 @@ class Along1dStrategy implements GpsStrategy {
       : null;
     // Projection with our own along as the prior, unless the caller's
     // precomputed raw projection is given (it used the app's prior).
-    if (!proj || proj.offRouteFt > ALONG_GATE_FT) {
+    if (!proj || proj.offRouteFt > this.p.alongGateFt) {
       return { pos: fix.position, debug: this.debug(proj?.offRouteFt ?? null, null, 1) };
     }
     const accFt = accOf(fix) * FT_PER_M;
@@ -397,7 +437,7 @@ class Along1dStrategy implements GpsStrategy {
     const z = proj.distanceAlongRouteFt;
     const steps = ctx.stepsAlongFt ?? null;
     const dt = (fix.timestamp - this.tPrev) / 1000;
-    if (!this.started || !(dt >= 0) || dt > FILTER_RESET_GAP_S) {
+    if (!this.started || !(dt >= 0) || dt > this.p.filterResetGapS) {
       this.started = true;
       this.x = [z, 0, 1];
       this.P = [[R, 0, 0], [0, 9, 0], [0, 0, 0.04]];
@@ -418,9 +458,9 @@ class Along1dStrategy implements GpsStrategy {
     }
     this.x = mulMV(F, this.x);
     this.P = addM(mulM(mulM(F, this.P), transpose(F)), [
-      [ALONG_Q_POS_FT2 * dt, 0, 0],
-      [0, ALONG_Q_SPEED_FT2S2 * dt, 0],
-      [0, 0, ALONG_Q_SCALE * dt],
+      [this.p.alongQPosFt2 * dt, 0, 0],
+      [0, this.p.alongQSpeedFt2s2 * dt, 0],
+      [0, 0, this.p.alongQScale * dt],
     ]);
     // Update with H = [1, 0, 0].
     const y = z - this.x[0];
@@ -430,7 +470,7 @@ class Along1dStrategy implements GpsStrategy {
     const row0 = [...this.P[0]];
     this.P = this.P.map((row, i) => row.map((v, j) => v - K[i] * row0[j]));
     this.x[2] = Math.min(2, Math.max(0.5, this.x[2])); // stride scale stays sane
-    this.bias = (1 - ALONG_BIAS_EMA) * this.bias + ALONG_BIAS_EMA * y;
+    this.bias = (1 - this.p.alongBiasEma) * this.bias + this.p.alongBiasEma * y;
     return {
       pos: pointAtAlongFt(ctx.route, ctx.cumFt, this.x[0]),
       debug: this.debug(proj.offRouteFt, y, 0),
@@ -465,14 +505,20 @@ function addM(a: number[][], b: number[][]): number[][] {
 
 // ------------------------------------------------------------- registry
 
-export const STRATEGIES: Record<StrategyId, (opts?: { avgN?: number }) => GpsStrategy> = {
+export interface StrategyOptions {
+  avgN?: number;
+  /** Overrides of DEFAULT_PARAMS (offline tuning only). */
+  params?: Partial<StrategyParams>;
+}
+
+export const STRATEGIES: Record<StrategyId, (opts?: StrategyOptions) => GpsStrategy> = {
   raw: () => new RawStrategy(),
   "snap-blend": () => new SnapBlendStrategy(),
-  "snap-hard": () => new SnapHardStrategy(),
+  "snap-hard": (o) => new SnapHardStrategy({ ...DEFAULT_PARAMS, ...o?.params }),
   "avg-n": (o) => new AvgNStrategy(o?.avgN && AVG_N_CHOICES.includes(o.avgN) ? o.avgN : AVG_N_DEFAULT),
-  wavg: () => new WavgStrategy(),
-  "kalman-cv": () => new KalmanCvStrategy(),
-  "along-1d": () => new Along1dStrategy(),
+  wavg: (o) => new WavgStrategy({ ...DEFAULT_PARAMS, ...o?.params }),
+  "kalman-cv": (o) => new KalmanCvStrategy({ ...DEFAULT_PARAMS, ...o?.params }),
+  "along-1d": (o) => new Along1dStrategy({ ...DEFAULT_PARAMS, ...o?.params }),
 };
 
 export const STRATEGY_ORDER: readonly StrategyId[] = [
