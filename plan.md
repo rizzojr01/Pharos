@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP4 passed (2026-12-13): Phase 1 done; Phase 2 T2.1–T2.4 done. Next: CP5.
+**Status:** CP5 passed (2026-12-13): Phases 1 and 2 done. Next: Phase 3 (trajectory map) and CP6.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -841,7 +841,7 @@ beaconIdx, aheadFt, distFt, rule, navIdx, raw, pos}`; its time is in `procMs`.
 `check_session.mjs` checks the records against `summary.json`. Browser test-mode walk:
 cues IDENTICAL to CP0, 18–19 confirms per shadow method.
 
-### CHECKPOINT CP5: shadow mode is complete and affordable
+### CHECKPOINT CP5: shadow mode is complete and affordable — PASSED 2026-12-13
 **Test (Simulator):**
 - The long walk (reference track 5 times, about 20 minutes) with shadow mode on.
 - The same walk with test mode off, for the cost comparison.

@@ -239,3 +239,26 @@ test mode. Commit `892c70d`.
 - `cp4_flagoff`: MATCH `baseline_sim_cp0`, no `PharosTestLogs/`.
 
 **Gate:** `npm test` 361/361, `npm run check` 0 errors, browser flag-off IDENTICAL.
+
+## CP5: shadow mode complete and affordable (2026-12-13) — PASSED
+
+**Simulator** (rebuilt at `d8f1978`, T2.3 included), 20-minute long walk
+(`reference_long.waypoints`, 5 legs back and forth), three times; checked with
+`node tools/regression/check_cp5.mjs --shadow runs/cp5_shadow --noshadow runs/cp5_noshadow --off runs/cp5_off`: PASS.
+| criterion | result | limit |
+|---|---|---|
+| every fix holds all 7 strategy outputs (shadow on) | 1198/1198 | all |
+| shadow_confirm for the turn beacons navigation confirmed | 100 % for each of the 6 shadow methods (235 confirms) | most |
+| speech with shadow on vs off | 108 vs 108 cues, same sequence (even with 9 live re-routes per walk) | identical |
+| procMs per fix (shadow on) | p50 1 ms, p95 3 ms, max 22 ms | p95 < 5 ms |
+| CPU app + WebContent mean | shadow 4.48 %, shadow off 4.19 %, test off 4.09 % → **+0.39 pp** | ≤ +8 pp |
+| memory growth (minute 2 → last minute) | shadow −114 MB, shadow off −46 MB, test off −24 MB | ≤ 30 MB |
+
+- Flag-off regression: `cp5_flagoff` MATCH `baseline_sim_cp0`; neither `cp5_off` nor
+  `cp5_flagoff` wrote `PharosTestLogs/`. Browser flag-off IDENTICAL; `npm test` 361/361,
+  `npm run check` 0 errors (no app code changed since CP4's gate).
+- Not verifiable in the Simulator (recorded as such): battery drain, heat, audio
+  stutter on real hardware. The Simulator runs on the Mac's CPU, so the 3 ms p95 keeps
+  headroom against the phone's 20 ms budget but is not a phone measurement.
+- Note: the long walk's leg reversals go > 50 ft off route, so every run re-routed live
+  ~9 times (pharos-osrm + Overpass, all captured in `_net/`).
