@@ -48,6 +48,12 @@
  * settings (T2.2/T2.4): live through Navigate when it is open (a mid-walk
  * switch logs strategy_change), otherwise only saved for the next walk.
  *
+ * Test logs (T3.3, CP6): `open-logs`, `open-session?sid=`, `layer?id=&on=`,
+ * `scrub?t=` (0..1 = fraction of the walk, else ms epoch), `delete-session?sid=`
+ * (shows the in-app confirm), `confirm`, `cancel`; `map?on=&follow=` shows
+ * the live map in Navigate. dump-state adds `logs` (view, sid, openMs, cursor,
+ * layers, pending confirm).
+ *
  * `mark-corner` / `undo-mark` press the Mark corner / Undo mark buttons
  * (T1.8; ok:false when no session records or the undo window is over).
  *
@@ -99,6 +105,17 @@ export interface SimHooks {
   setStrategy?: (id: string) => void;
   setShadow?: (on: boolean) => void;
   setAvgN?: (n: number) => void;
+  /** App.svelte / TestLogs.svelte: the Test logs screen (T3.3, CP6). */
+  openLogs?: () => boolean;
+  openSession?: (sid: string) => Promise<number>;
+  layer?: (id: string, on: boolean) => boolean;
+  scrub?: (t: number) => number;
+  deleteSession?: (sid: string) => boolean;
+  confirm?: () => Promise<boolean>;
+  cancel?: () => boolean;
+  logsState?: () => Record<string, unknown>;
+  /** Navigate.svelte: Show map / Follow me (T3.2). */
+  setMap?: (on: boolean, follow: boolean | null) => void;
   /** Plan.svelte: plan from a preset / an utterance; returns what happened
    *  ("planned", "clarify: ...", "failed: ..."). */
   planPreset?: (name: string) => Promise<string>;
@@ -225,6 +242,46 @@ export async function dispatchSimAction(
         else setAvgNPref(n as (typeof AVG_N_CHOICES)[number]);
         return { ok: true, msg: `avg-n ${n}` };
       }
+      case "open-logs":
+        if (!h.openLogs) return { ok: false, msg: "no openLogs hook" };
+        return h.openLogs() ? { ok: true, msg: "logs open" } : { ok: false, msg: "test mode is off" };
+      case "open-session": {
+        const sid = safeFileName(params.sid);
+        if (!sid) return { ok: false, msg: "open-session needs ?sid=" };
+        if (!h.openSession) return { ok: false, msg: "no openSession hook (Test logs not open)" };
+        const ms = await h.openSession(sid);
+        return { ok: true, msg: `opened ${sid} in ${ms} ms` };
+      }
+      case "layer": {
+        if (!params.id || (params.on !== "1" && params.on !== "0")) return { ok: false, msg: "layer needs ?id=&on=1|0" };
+        if (!h.layer) return { ok: false, msg: "no layer hook (Test logs not open)" };
+        return h.layer(params.id, params.on === "1") ? { ok: true, msg: `layer ${params.id} ${params.on}` } : { ok: false, msg: "no session map" };
+      }
+      case "scrub": {
+        const t = Number(params.t);
+        if (!Number.isFinite(t)) return { ok: false, msg: "scrub needs ?t= (0..1 fraction or ms epoch)" };
+        if (!h.scrub) return { ok: false, msg: "no scrub hook (Test logs not open)" };
+        const i = h.scrub(t);
+        return i >= 0 ? { ok: true, msg: `cursor at fix ${i}` } : { ok: false, msg: "no session open" };
+      }
+      case "delete-session": {
+        const sid = safeFileName(params.sid);
+        if (!sid) return { ok: false, msg: "delete-session needs ?sid=" };
+        if (!h.deleteSession) return { ok: false, msg: "no deleteSession hook (Test logs not open)" };
+        return h.deleteSession(sid) ? { ok: true, msg: `confirm shown for ${sid}` } : { ok: false, msg: `no session ${sid}` };
+      }
+      case "confirm":
+        if (!h.confirm) return { ok: false, msg: "no confirm hook" };
+        return (await h.confirm()) ? { ok: true, msg: "confirmed" } : { ok: false, msg: "nothing to confirm" };
+      case "cancel":
+        if (!h.cancel) return { ok: false, msg: "no cancel hook" };
+        return h.cancel() ? { ok: true, msg: "cancelled" } : { ok: false, msg: "nothing to cancel" };
+      case "map": {
+        if (params.on !== "1" && params.on !== "0") return { ok: false, msg: "map needs ?on=1|0[&follow=1|0]" };
+        if (!h.setMap) return { ok: false, msg: "no setMap hook (Navigate not open)" };
+        h.setMap(params.on === "1", params.follow === "1" ? true : params.follow === "0" ? false : null);
+        return { ok: true, msg: `map ${params.on === "1" ? "shown" : "hidden"}` };
+      }
       case "mark-corner":
         if (!h.markCorner) return { ok: false, msg: "no markCorner hook (Navigate not open)" };
         return h.markCorner() ? { ok: true, msg: "marked" } : { ok: false, msg: "no test session recording" };
@@ -272,6 +329,7 @@ export async function dispatchSimAction(
           t: Date.now(),
           app: h.appState ? h.appState() : null,
           nav: h.navState ? h.navState() : null,
+          logs: h.logsState ? h.logsState() : null,
           testMode: h.testMode ? h.testMode() : null,
           nativeLog: h.nativeLogStatus ? await h.nativeLogStatus() : null,
         };

@@ -2738,6 +2738,7 @@
       testShadowTrackers = new Map();
       testLastOut = {};
       testLastNav = null;
+      liveReset();
       testShare = {
         sid: s.sid,
         startedAt: Date.now(),
@@ -2855,6 +2856,56 @@
     });
   }
 
+  // ---- Live trajectory map (T3.2): the walk so far, for the RouteMap
+  // layers. Plain arrays appended per fix; `liveVer` tells the map to draw
+  // the new points. Capped at LIVE_MAX_FIXES (~2 h at 1 Hz); the oldest
+  // LIVE_DROP_FIXES go in one chunk so the map seldom redraws everything.
+  // The session files keep every point.
+  const LIVE_MAX_FIXES = 7200;
+  const LIVE_DROP_FIXES = 600;
+  // $state.raw: reassigning (reset, cap) updates the map; appends don't
+  // re-render anything, they bump liveVer.
+  let liveRaw = $state.raw<{ pos: LonLat; acc: number }[]>([]);
+  let liveTracks = $state.raw<Record<string, LonLat[]>>({});
+  let liveEvents = $state.raw<{ pos: LonLat; type: string; label: string }[]>([]);
+  let liveTruth = $state.raw<{ pos: LonLat; label: string; markId: number }[]>([]);
+  let liveVer = $state(0);
+  let followMe = $state(false);
+
+  function liveReset(): void {
+    liveRaw = [];
+    liveTracks = {};
+    liveEvents = [];
+    liveTruth = [];
+    liveVer++;
+  }
+
+  function liveFix(raw: LonLat, acc: number, outs: Record<string, Record<string, number | null>> | null): void {
+    liveRaw.push({ pos: raw, acc });
+    if (outs) {
+      for (const [id, o] of Object.entries(outs)) {
+        if (o.lon != null && o.lat != null) (liveTracks[id] ??= []).push([o.lon, o.lat]);
+      }
+    }
+    if (liveRaw.length > LIVE_MAX_FIXES + LIVE_DROP_FIXES) {
+      liveRaw = liveRaw.slice(LIVE_DROP_FIXES);
+      for (const id of Object.keys(liveTracks)) {
+        const t = liveTracks[id];
+        liveTracks[id] = t.slice(Math.max(0, t.length - LIVE_MAX_FIXES));
+      }
+    }
+    if (showMap) liveVer++;
+  }
+
+  function liveEvent(pos: LonLat | null | undefined, type: string, label: string): void {
+    if (!pos) return;
+    liveEvents.push({ pos, type, label });
+    if (liveEvents.length > LIVE_MAX_FIXES) liveEvents = liveEvents.slice(LIVE_DROP_FIXES);
+  }
+
+  const earlyLabel = (ft: number | null) =>
+    ft == null ? "" : ` · ${Math.round(Math.abs(ft))} ft ${ft >= 0 ? "early" : "late"}`;
+
   // ---- Shadow arrival confirmers (T2.3): where each non-selected method
   // WOULD confirm each beacon. Logged as shadow_confirm; never steers.
   let testShadowTrackers = new Map<StrategyId, ShadowArrivalTracker>();
@@ -2893,6 +2944,7 @@
         env,
       );
       if (c) {
+        liveEvent(pos, "shadow_confirm", `${id} · beacon ${c.beaconIdx}${earlyLabel(c.aheadFt)}`);
         s.shadowConfirm({
           strategy: id,
           beaconIdx: c.beaconIdx,
@@ -2933,6 +2985,9 @@
     planRefs: string[];
   } | null>(null);
   let sharing = $state(false);
+  // Live map layers: shown while test mode is on, from the first recorded
+  // walk of this visit (a just-finished walk stays on the map).
+  const liveOn = $derived($testModeStore && testShare != null);
 
   /** Zip the last test session (+ its plan and network files) and open
    *  the share sheet. `present:false` only builds the zip (driver). */
@@ -2985,6 +3040,8 @@
     }), now);
     clearMarkUndo();
     lastMark = { id: markCount, at: now };
+    if (position) liveTruth.push({ pos: position.position, label: `mark ${markCount}`, markId: markCount });
+    liveVer++;
     markUndoTimer = setTimeout(clearMarkUndo, MARK_UNDO_MS);
     void tickHaptic();
     announce("Marked.", { interrupt: true, dedupeMs: 0 });
@@ -2999,6 +3056,8 @@
     const now = Date.now();
     if (!s || !m || now - m.at > MARK_UNDO_MS) return false;
     s.truth({ markId: m.id, undone: true, undoneAfterMs: now - m.at }, now);
+    liveTruth = liveTruth.filter((t) => t.markId !== m.id);
+    liveVer++;
     clearMarkUndo();
     announce("Mark undone.", { interrupt: true, dedupeMs: 0 });
     return true;
@@ -3023,7 +3082,16 @@
   function testEvent(type: string, extra: Record<string, unknown> = {}): void {
     const s = testSession;
     if (!s) return;
-    s.event(type, { ...testEventCtx(), ...extra });
+    const ctx = testEventCtx();
+    s.event(type, { ...ctx, ...extra });
+    if (type === "turn_now") {
+      const idx = extra.confirmedIdx as number;
+      const along = beaconAlongFts[idx];
+      liveEvent(ctx.nav as LonLat | null, type,
+        `turn now${earlyLabel(along != null && userAlongFt != null ? along - userAlongFt : null)}`);
+    } else if (type === "beacon_confirmed") {
+      liveEvent(ctx.nav as LonLat | null, type, `beacon ${ctx.beaconIdx} confirmed (${extra.rule})`);
+    }
   }
 
   /** The context every test event carries (beacon, distances, positions). */
@@ -3060,6 +3128,7 @@
       rawProj = { alongFt: pr.distanceAlongRouteFt, offRouteFt: pr.offRouteFt };
     }
     const source: FixSource = vps ? "vps" : gps.raw ? "bg-native" : "web";
+    liveFix(navPos, gps.accuracyM, (tick.strategies as Record<string, Record<string, number | null>> | undefined) ?? null);
     const conf = arrivalConfirmer.state;
     s.fix(gps, source, {
       raw: gps.raw ?? null,
@@ -3243,6 +3312,11 @@
         setStrategy: (id) => changeStrategy(id as StrategyId),
         setShadow: (on) => changeShadow(on),
         setAvgN: (n) => changeAvgN(n as AvgN),
+        setMap: (on, follow) => {
+          showMap = on;
+          if (follow != null) followMe = follow;
+          liveVer++;
+        },
         undoMark: () => undoMark(),
         navState: () => ({
           running, arrived, beaconIdx, totalBeacons, error,
@@ -3251,6 +3325,9 @@
           strategy: testStrategyId,
           shadow: testShadow,
           avgN: testAvgN,
+          showMap,
+          followMe,
+          liveFixes: liveRaw.length,
         }),
       });
     });
@@ -3935,7 +4012,20 @@
         arrivalRadiusFt={arrivalRadiusFt}
         crossings={trip.crossings ?? []}
         surface={trip.surface ?? []}
+        rawFixes={liveOn ? liveRaw : []}
+        tracks={liveOn ? liveTracks : {}}
+        selectedTrack={testStrategyId}
+        events={liveOn ? liveEvents : []}
+        truthMarks={liveOn ? liveTruth : []}
+        layerVersion={liveVer}
+        follow={followMe}
       />
+      {#if liveOn}
+        <label class="test-check">
+          <input type="checkbox" checked={followMe} onchange={(e) => (followMe = e.currentTarget.checked)} />
+          Follow me
+        </label>
+      {/if}
     {/if}
 
     {#if !running && !arrived}

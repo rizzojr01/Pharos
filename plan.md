@@ -1,6 +1,6 @@
 # Test mode — task plan
 
-**Status:** CP5 passed (2026-12-13): Phases 1 and 2 done. Next: Phase 3 (trajectory map) and CP6.
+**Status:** CP5 passed (2026-12-13): Phases 1 and 2 done; Phase 3 T3.1–T3.3 done. Next: CP6.
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -864,7 +864,7 @@ cues IDENTICAL to CP0, 18–19 confirms per shadow method.
 
 ## Phase 3 — Trajectory map and Test logs screen
 
-### T3.1 RouteMap layers (M)
+### T3.1 RouteMap layers (M) — DONE
 - `app/src/RouteMap.svelte`: optional props `rawFixes: {pos, acc}[]`,
   `tracks: Record<string, LonLat[]>`, `selectedTrack: string`,
   `events: {pos, type, label}[]`, `truthMarks: {pos, label}[]`. All default empty,
@@ -879,11 +879,11 @@ cues IDENTICAL to CP0, 18–19 confirms per shadow method.
 - Live: Navigate passes the growing arrays while running in test mode (capped at
   the last 2 h of points in memory; the file has everything).
 
-### T3.2 Live map in Navigate (S)
+### T3.2 Live map in Navigate (S) — DONE
 - In test mode, the existing `showMap` RouteMap (~L3205) receives the live layers.
 - A "Follow me" toggle keeps the map centered.
 
-### T3.3 Test logs screen (L)
+### T3.3 Test logs screen (L) — DONE
 - New `app/src/TestLogs.svelte`, plus a third tab in `App.svelte`, visible only
   when test mode is on.
 - List: reads `PharosTestLogs/` with `Filesystem.readdir`. Each row shows date,
@@ -902,6 +902,33 @@ cues IDENTICAL to CP0, 18–19 confirms per shadow method.
   - shows the recording quality: fix count, mean interval, longest gap, number of
     `gps_gap` events, batched deliveries.
 - Pure stats helpers live in `lib/testLogStats.ts` and are tested.
+
+**As built, T3.1–T3.3 (2026-12-13):**
+- RouteMap: the props above + `layerVersion` (live appends: only new points drawn;
+  a shrink redraws), `cursor`, `follow`, `tall`. Raw dots and accuracy rings on one
+  `L.canvas()`; selected track solid, others dashed (`TRACK_COLORS`); event pins
+  (turn_now red, beacon_confirmed black, shadow_confirm purple, labels "turn now · 12 ft
+  early"); truth taps as yellow diamonds. **Deviation:** layer show/hide is a checkbox
+  list under the map (VoiceOver-friendly, and driveable via `setLayer(id, on)`), not
+  Leaflet's layer control.
+- Navigate (T3.2): live arrays (`$state.raw`, appended per fix, `liveVer` bump only with
+  the map shown) for raw fixes, every strategy's track, turn/confirm/shadow pins and
+  marks; capped at 7,200 fixes, dropping 600 at a time. Shown while test mode is on and
+  a walk was recorded this visit; "Follow me" checkbox. Driver `map?on=&follow=`.
+- `lib/testLogStats.ts`: `parseSession`, `recordingQuality`, `beaconStats` (turn_now
+  measured from the logged nav position to the confirmed corner `confirmedIdx`, signed
+  along the route, + = early), `truthErrors` (per strategy + `nav`, nearest fix to each
+  active tap; mean / median / nearest-rank p90), `sessionLayers`, `accColor`. 9 tests on
+  `app/test/fixtures/session-small/` (hand-built, known answers).
+- `TestLogs.svelte` + a "Test logs" tab in App.svelte only while test mode is on
+  (turning it off leaves the tab). List with Open / Share / Delete; session view with the
+  tall map, time slider + fix values, turn-beacon table, error at taps, recording
+  quality; in-app `alertdialog` for Delete (removes only that walk's folder). Note: like
+  the Plan tab, switching tabs unmounts Navigate, which stops a walk in progress.
+- Driver: `open-logs`, `open-session?sid=` (msg has the open time), `layer?id=&on=`,
+  `scrub?t=`, `delete-session?sid=`, `confirm`, `cancel`; dump-state `logs`.
+- Tools: `make_long_session.mjs` (2 h session by tiling CP5's walk: 7,188 fixes × 7
+  tracks, 18 MB; parse + stats 119 ms in Node), `sim_walk.sh --seed-logs DIR`.
 
 ### CHECKPOINT CP6: the map and stats are correct and hold up on long walks
 **Test:**

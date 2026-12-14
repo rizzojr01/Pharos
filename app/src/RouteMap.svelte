@@ -15,12 +15,24 @@
    *
    * No native dependency: pure Leaflet over OSM tiles. Works in PWA and
    * Capacitor iOS/Android WKWebView/WebView.
+   *
+   * Test mode layers (plan.md T3.1; all props default empty, so the
+   * production map is unchanged): raw fixes as canvas-rendered dots
+   * coloured by accuracy (thousands of points stay fast), one polyline per
+   * GPS strategy (the selected one solid, the others thin dashed), event
+   * pins (turn now / beacon confirmed / shadow confirm, labelled "turn now
+   * · 12 ft early"), truth taps as squares, and a scrub cursor. Live
+   * walks pass growing arrays plus `layerVersion`; only the new points are
+   * drawn. Each layer can be shown or hidden with the checkbox list under
+   * the map, or by a parent through `setLayer(id, on)` (ids: raw, rings,
+   * events, truth, track:<strategy>).
    */
   import { onDestroy, onMount } from "svelte";
   import L from "leaflet";
   import "leaflet/dist/leaflet.css";
 
   import type { BeaconKind, LonLat } from "./lib/beacon";
+  import { accColor, TRACK_COLORS } from "./lib/testLogStats";
   import type { CrossingWaypoint } from "./lib/crossings";
   import {
     mergeSurfaceSpans,
@@ -41,6 +53,20 @@
     arrivalRadiusFt: number;
     crossings?: readonly CrossingWaypoint[];
     surface?: readonly SurfaceSegment[];
+    // ---- test mode layers (T3.1)
+    rawFixes?: readonly { pos: LonLat; acc: number }[];
+    tracks?: Readonly<Record<string, readonly LonLat[]>>;
+    selectedTrack?: string;
+    events?: readonly { pos: LonLat; type: string; label: string }[];
+    truthMarks?: readonly { pos: LonLat; label: string }[];
+    /** Bump when the arrays above grew in place (live walk). */
+    layerVersion?: number;
+    /** Scrub cursor (Test logs session view). */
+    cursor?: LonLat | null;
+    /** Keep the map centred on userPos. */
+    follow?: boolean;
+    /** Taller map for the session view. */
+    tall?: boolean;
   }
 
   const {
@@ -53,7 +79,57 @@
     arrivalRadiusFt,
     crossings = [],
     surface = [],
+    rawFixes = [],
+    tracks = {},
+    selectedTrack = "",
+    events = [],
+    truthMarks = [],
+    layerVersion = 0,
+    cursor = null,
+    follow = false,
+    tall = false,
   }: Props = $props();
+
+  // ---- test mode layers (T3.1)
+  const EVENT_COLORS: Record<string, string> = {
+    turn_now: "#dc2626",
+    beacon_confirmed: "#111827",
+    shadow_confirm: "#9333ea",
+  };
+  const hasTestLayers = $derived(
+    rawFixes.length > 0 || Object.keys(tracks).length > 0 || events.length > 0 || truthMarks.length > 0,
+  );
+  /** Layer visibility (ids: raw, rings, events, truth, track:<id>). */
+  let visible = $state<Record<string, boolean>>({ rings: false });
+  const isOn = (id: string) => visible[id] ?? true;
+  const layerIds = $derived([
+    ...(rawFixes.length ? ["raw", "rings"] : []),
+    ...Object.keys(tracks).map((t) => `track:${t}`),
+    ...(events.length ? ["events"] : []),
+    ...(truthMarks.length ? ["truth"] : []),
+  ]);
+
+  /** Show or hide one layer (Test logs screen, Simulator driver). */
+  export function setLayer(id: string, on: boolean): void {
+    visible = { ...visible, [id]: on };
+  }
+  /** Current visibility, for dump-state. */
+  export function layerState(): Record<string, boolean> {
+    return Object.fromEntries(layerIds.map((id) => [id, isOn(id)]));
+  }
+
+  let canvas: L.Renderer | null = null;
+  let rawLayer: L.LayerGroup | null = null;
+  let ringLayer: L.LayerGroup | null = null;
+  let eventLayer: L.LayerGroup | null = null;
+  let truthLayer: L.LayerGroup | null = null;
+  const trackLines = new Map<string, L.Polyline>();
+  let drawnRaw = 0;
+  let drawnEvents = 0;
+  let drawnTruth = 0;
+  const drawnTrack = new Map<string, number>();
+  let cursorMarker: L.CircleMarker | null = null;
+  const ll = (p: LonLat): L.LatLngTuple => [p[1], p[0]];
 
   // Surface palette: paved = the usual route blue, unpaved = warm brown,
   // unknown = grey dashed (OSM has no surface tag here — missing data, not a
@@ -106,6 +182,13 @@
     redrawSurface();
     redrawBeacons();
     redrawCrossings();
+
+    canvas = L.canvas({ padding: 0.5 });
+    rawLayer = L.layerGroup();
+    ringLayer = L.layerGroup();
+    eventLayer = L.layerGroup();
+    truthLayer = L.layerGroup();
+    syncTestLayers();
 
     // Initial fit: route bounds.
     if (routeLine.getBounds().isValid()) {
@@ -245,6 +328,96 @@
     return parts.join(" / ");
   }
 
+  /** Draw what is new in the test layers (everything after a shrink). */
+  function syncTestLayers(): void {
+    if (!map || !rawLayer || !ringLayer || !eventLayer || !truthLayer || !canvas) return;
+    if (rawFixes.length < drawnRaw) { rawLayer.clearLayers(); ringLayer.clearLayers(); drawnRaw = 0; }
+    for (let i = drawnRaw; i < rawFixes.length; i++) {
+      const f = rawFixes[i];
+      const color = accColor(f.acc);
+      L.circleMarker(ll(f.pos), {
+        renderer: canvas, radius: 3, weight: 0, fillColor: color, fillOpacity: 0.85,
+      }).addTo(rawLayer);
+      if (f.acc > 0) {
+        L.circle(ll(f.pos), { renderer: canvas, radius: f.acc, color, weight: 1, opacity: 0.25, fill: false })
+          .addTo(ringLayer);
+      }
+    }
+    drawnRaw = rawFixes.length;
+
+    for (const [id, pts] of Object.entries(tracks)) {
+      const sel = id === selectedTrack;
+      let line = trackLines.get(id);
+      const style = {
+        color: TRACK_COLORS[id] ?? "#444",
+        weight: sel ? 4 : 2,
+        opacity: sel ? 0.95 : 0.75,
+        dashArray: sel ? undefined : "6 5",
+      };
+      if (!line) {
+        line = L.polyline(pts.map(ll), style);
+        trackLines.set(id, line);
+        drawnTrack.set(id, pts.length);
+      } else {
+        line.setStyle(style);
+        const n = drawnTrack.get(id) ?? 0;
+        if (pts.length < n || pts.length - n > 50) line.setLatLngs(pts.map(ll));
+        else for (let i = n; i < pts.length; i++) line.addLatLng(ll(pts[i]));
+        drawnTrack.set(id, pts.length);
+      }
+    }
+    for (const [id, line] of trackLines) {
+      if (!(id in tracks)) { line.remove(); trackLines.delete(id); drawnTrack.delete(id); }
+    }
+
+    if (events.length < drawnEvents) { eventLayer.clearLayers(); drawnEvents = 0; }
+    for (let i = drawnEvents; i < events.length; i++) {
+      const e = events[i];
+      L.circleMarker(ll(e.pos), {
+        radius: e.type === "shadow_confirm" ? 4 : 6,
+        color: "#fff", weight: 1.5, fillColor: EVENT_COLORS[e.type] ?? "#444", fillOpacity: 1,
+      }).bindTooltip(e.label, { direction: "top", offset: [0, -6], className: "beacon-label" }).addTo(eventLayer);
+    }
+    drawnEvents = events.length;
+
+    if (truthMarks.length < drawnTruth) { truthLayer.clearLayers(); drawnTruth = 0; }
+    for (let i = drawnTruth; i < truthMarks.length; i++) {
+      const m = truthMarks[i];
+      L.marker(ll(m.pos), {
+        icon: L.divIcon({ className: "truth-pin", iconSize: [14, 14], iconAnchor: [7, 7] }),
+        keyboard: false,
+      }).bindTooltip(m.label, { direction: "top", offset: [0, -8], className: "beacon-label" }).addTo(truthLayer);
+    }
+    drawnTruth = truthMarks.length;
+    applyVisibility();
+  }
+
+  function applyVisibility(): void {
+    if (!map) return;
+    const show = (layer: L.Layer | null, on: boolean) => {
+      if (!layer || !map) return;
+      if (on && !map.hasLayer(layer)) layer.addTo(map);
+      if (!on && map.hasLayer(layer)) layer.remove();
+    };
+    show(rawLayer, rawFixes.length > 0 && isOn("raw"));
+    show(ringLayer, rawFixes.length > 0 && isOn("rings"));
+    show(eventLayer, events.length > 0 && isOn("events"));
+    show(truthLayer, truthMarks.length > 0 && isOn("truth"));
+    for (const [id, line] of trackLines) show(line, isOn(`track:${id}`));
+  }
+
+  function updateCursor(): void {
+    if (!map) return;
+    if (!cursor) { cursorMarker?.remove(); cursorMarker = null; return; }
+    if (!cursorMarker) {
+      cursorMarker = L.circleMarker(ll(cursor), {
+        radius: 10, color: "#111", weight: 3, fillOpacity: 0,
+      }).addTo(map);
+    } else {
+      cursorMarker.setLatLng(ll(cursor));
+    }
+  }
+
   function updateUser(): void {
     if (!map) return;
     if (!userPos) {
@@ -285,6 +458,8 @@
       userAccuracy = null;
     }
 
+    if (follow) map.panTo([lat, lng], { animate: false });
+
     // First time we get a fix, expand bounds to include the user so
     // they're not staring at a route on the other side of the screen.
     if (!didFitBounds && routeLine) {
@@ -313,11 +488,61 @@
   $effect(() => {
     void userPos;
     void accuracyM;
+    void follow;
     updateUser();
   });
+
+  $effect(() => {
+    void layerVersion;
+    void rawFixes;
+    void tracks;
+    void selectedTrack;
+    void events;
+    void truthMarks;
+    syncTestLayers();
+  });
+
+  $effect(() => {
+    void visible;
+    applyVisibility();
+  });
+
+  $effect(() => {
+    void cursor;
+    updateCursor();
+  });
+
+  const LAYER_LABELS: Record<string, string> = {
+    raw: "Raw fixes", rings: "Accuracy rings", events: "Event pins", truth: "Mark corner taps",
+  };
 </script>
 
-<div class="map" bind:this={mapEl} role="img" aria-label="Route map (visual only)"></div>
+<div class="map" class:tall bind:this={mapEl} role="img" aria-label="Route map (visual only)"></div>
+
+{#if hasTestLayers}
+  <fieldset class="layer-list">
+    <legend>Map layers</legend>
+    {#each layerIds as id (id)}
+      <label class="layer-item">
+        <input type="checkbox" checked={isOn(id)} onchange={(e) => setLayer(id, e.currentTarget.checked)} />
+        {#if id.startsWith("track:")}
+          <span class="swatch" style:background={TRACK_COLORS[id.slice(6)] ?? "#444"}></span>
+          {id.slice(6)}{id.slice(6) === selectedTrack ? " (selected)" : ""}
+        {:else}
+          {LAYER_LABELS[id] ?? id}
+        {/if}
+      </label>
+    {/each}
+    {#if rawFixes.length}
+      <span class="acc-legend" aria-hidden="true">
+        <span class="dot" style:background="#16a34a"></span>&lt;5 m
+        <span class="dot" style:background="#eab308"></span>5–10
+        <span class="dot" style:background="#f97316"></span>10–20
+        <span class="dot" style:background="#dc2626"></span>&gt;20 m
+      </span>
+    {/if}
+  </fieldset>
+{/if}
 
 {#if hasSurface}
   <div class="surface-legend" aria-hidden="true">
@@ -344,6 +569,17 @@
     box-shadow: var(--shadow-1);
     background: var(--surface-2);
   }
+  .map.tall { height: 28rem; }
+  .layer-list {
+    display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; align-items: center;
+    margin-top: 0.4rem; font-size: 0.85rem; border: 1px solid var(--border);
+    border-radius: var(--radius-m); padding: 0.3rem 0.6rem;
+  }
+  .layer-item { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 2.75rem; }
+  .layer-item .swatch { display: inline-block; width: 0.9rem; height: 0.25rem; border-radius: 1px; }
+  .acc-legend { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--text-muted); }
+  .acc-legend .dot { display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 50%; margin-left: 0.3rem; }
+  :global(.truth-pin) { background: #facc15; border: 2px solid #111; transform: rotate(45deg); }
   /* Dark mode: gently dim the OSM tiles so the map doesn't glare next
      to dark surfaces. Deliberately subtle -- no invert/hue-rotate --
      so the route/beacon/crossing colors stay exactly as coded. */

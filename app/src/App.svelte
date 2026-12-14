@@ -1,12 +1,13 @@
 <script lang="ts">
   import Plan from "./Plan.svelte";
   import Navigate from "./Navigate.svelte";
+  import TestLogs from "./TestLogs.svelte";
   import { liveAnnouncement } from "./lib/a11y";
   import { clearCurrentTrip, loadCurrentTrip, saveCurrentTrip, type Trip } from "./lib/storage";
   import { setNetCapture } from "./lib/netLog";
   import { testModeStore } from "./lib/testMode";
 
-  type Screen = "plan" | "navigate";
+  type Screen = "plan" | "navigate" | "logs";
 
   let screen = $state<Screen>("plan");
   let trip = $state<Trip | null>(null);
@@ -20,7 +21,11 @@
 
   // Test mode (T1.9): while the flag is on, every server exchange is also
   // saved on the device (lib/netLog.ts). Off = the original fetch.
-  testModeStore.subscribe((on) => setNetCapture(on));
+  testModeStore.subscribe((on) => {
+    setNetCapture(on);
+    // The Test logs tab exists only in test mode (T3.3).
+    if (!on && screen === "logs") screen = "plan";
+  });
 
   // Cold-boot: rehydrate the last cached trip so users returning to the app
   // see it on the Navigate tab.
@@ -40,6 +45,11 @@
         screen = "navigate";
       },
       appState: () => ({ screen, hasTrip: trip != null }),
+      openLogs: () => {
+        if (!$testModeStore) return false;
+        screen = "logs";
+        return true;
+      },
     }));
   }
 </script>
@@ -50,6 +60,10 @@
             onclick={() => (screen = "plan")}>Plan</button>
     <button type="button" class:active={screen === "navigate"}
             onclick={() => (screen = "navigate")}>Navigate</button>
+    {#if $testModeStore}
+      <button type="button" class:active={screen === "logs"}
+              onclick={() => (screen = "logs")}>Test logs</button>
+    {/if}
   </nav>
 
   {#if screen === "plan"}
@@ -65,6 +79,8 @@
       }}
       onAware={() => { awareChosen = true; trip = null; screen = "navigate"; }}
     />
+  {:else if screen === "logs" && $testModeStore}
+    <TestLogs />
   {:else}
     <Navigate bind:trip onExit={() => (screen = "plan")} />
   {/if}

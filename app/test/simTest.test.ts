@@ -243,3 +243,35 @@ describe("strategy / shadow / avgn (T2.2)", () => {
     expect((await dispatchSimAction("shadow", { on: "yes" }, h, io)).ok).toBe(false);
   });
 });
+
+describe("Test logs actions (T3.3)", () => {
+  it("open-logs, open-session, layer, scrub, delete + confirm/cancel, map", async () => {
+    const io = memIo();
+    const calls: string[] = [];
+    let pending = false;
+    const h = {
+      openLogs: () => (calls.push("logs"), true),
+      openSession: async (sid: string) => (calls.push(`open:${sid}`), 812),
+      layer: (id: string, on: boolean) => (calls.push(`layer:${id}:${on}`), true),
+      scrub: (t: number) => (calls.push(`scrub:${t}`), 42),
+      deleteSession: (sid: string) => ((pending = true), calls.push(`del:${sid}`), true),
+      confirm: async () => { const p = pending; pending = false; return p; },
+      cancel: () => false,
+      setMap: (on: boolean, f: boolean | null) => calls.push(`map:${on}:${f}`),
+      logsState: () => ({ view: "list" }),
+    };
+    expect((await dispatchSimAction("open-logs", {}, h, io)).ok).toBe(true);
+    expect(await dispatchSimAction("open-session", { sid: "2026-12-13_1649_x" }, h, io)).toEqual({ ok: true, msg: "opened 2026-12-13_1649_x in 812 ms" });
+    expect((await dispatchSimAction("open-session", { sid: "../etc" }, h, io)).ok).toBe(false);
+    expect((await dispatchSimAction("layer", { id: "track:raw", on: "0" }, h, io)).ok).toBe(true);
+    expect((await dispatchSimAction("scrub", { t: "0.5" }, h, io)).msg).toBe("cursor at fix 42");
+    expect((await dispatchSimAction("delete-session", { sid: "s1" }, h, io)).ok).toBe(true);
+    expect((await dispatchSimAction("confirm", {}, h, io)).ok).toBe(true);
+    expect((await dispatchSimAction("confirm", {}, h, io)).ok).toBe(false); // nothing pending now
+    expect((await dispatchSimAction("cancel", {}, h, io)).ok).toBe(false);
+    expect((await dispatchSimAction("map", { on: "1", follow: "1" }, h, io)).ok).toBe(true);
+    await dispatchSimAction("dump-state", {}, h, io);
+    expect(JSON.parse(io.files["simtest/state.json"]).logs).toEqual({ view: "list" });
+    expect(calls).toEqual(["logs", "open:2026-12-13_1649_x", "layer:track:raw:false", "scrub:0.5", "del:s1", "map:true:true"]);
+  });
+});

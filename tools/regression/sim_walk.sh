@@ -27,6 +27,9 @@
 #                                      load-trip (180 s ack timeout), e.g.
 #                                      --plan 'plan-preset?name=russ_robbie__Route_12'
 #                                      or --plan 'plan-nl?text=...'; --trip unused
+#       [--seed-logs DIR]              copy DIR's session folders into the app's
+#                                      Documents/PharosTestLogs before launch
+#                                      (Test logs screen tests, CP6)
 #       [--post ACTION]...             after the walk, once navigation has
 #                                      stopped (repeatable): cmd:<driver action>,
 #                                      screenshot:NAME (NAME.png in the run
@@ -66,6 +69,7 @@ ATS=()
 PRES=()
 POSTS=()
 PLAN=""
+SEED=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT="$2"; shift 2 ;;
@@ -78,6 +82,7 @@ while [[ $# -gt 0 ]]; do
     --pre) PRES+=("$2"); shift 2 ;;
     --post) POSTS+=("$2"); shift 2 ;;
     --plan) PLAN="$2"; shift 2 ;;
+    --seed-logs) SEED="$2"; shift 2 ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -114,6 +119,10 @@ sleep 2
 DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)
 DOCS="$DATA/Documents"
 rm -rf "$DOCS/simtest" "$DOCS/PharosTestLogs"
+if [[ -n "$SEED" ]]; then
+  mkdir -p "$DOCS/PharosTestLogs" && cp -R "$SEED"/. "$DOCS/PharosTestLogs/"
+  log "seeded $(ls "$SEED" | wc -l | tr -d ' ') session folders from $SEED"
+fi
 mkdir -p "$DOCS/simtest"
 TRIPFILE="trip_$(basename "$TRIP")"
 cp "$TRIP" "$DOCS/simtest/$TRIPFILE"
@@ -289,6 +298,6 @@ send "test-mode?on=0" || log "warning: no ack for test-mode?on=0"
 cp -R "$DOCS/simtest" "$RUN/simtest"
 [[ -d "$DOCS/PharosTestLogs" ]] && cp -R "$DOCS/PharosTestLogs" "$RUN/PharosTestLogs"
 cat > "$RUN/run.json" <<EOF
-{"out":"$OUT","trip":"$(basename "$TRIP")","track":"$(basename "$TRACK")","speed":$SPEED,"interval":$INTERVAL,"fixedDurationS":${FIXED_DUR:-null},"durationS":$DUR,"elapsedS":$ELAPSED,"arrived":$ARRIVED,"t0":$T0,"at":"${ATS[*]+${ATS[*]}}","post":"${POSTS[*]+${POSTS[*]}}","plan":"$PLAN"}
+{"out":"$OUT","trip":"$(basename "$TRIP")","track":"$(basename "$TRACK")","speed":$SPEED,"interval":$INTERVAL,"fixedDurationS":${FIXED_DUR:-null},"durationS":$DUR,"elapsedS":$ELAPSED,"arrived":$ARRIVED,"t0":$T0,"at":"${ATS[*]+${ATS[*]}}","post":"${POSTS[*]+${POSTS[*]}}","plan":"$PLAN","seed":"$SEED"}
 EOF
 log "done -> $RUN ($(wc -l < "$RUN/simtest/cues.jsonl" | tr -d ' ') cues)"
