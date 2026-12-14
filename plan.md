@@ -1,6 +1,8 @@
 # Test mode — task plan
 
-**Status:** CP5 passed (2026-12-13): Phases 1 and 2 done; Phase 3 T3.1–T3.3 done. Next: CP6.
+**Status:** CP6 passed (2026-12-13): Phases 1–3 done. Next: Phase 4 and CP7.
+**Before shipping the clean app (not test mode):** measure a Release build's physical
+memory footprint during backgrounded navigation (see checkpoints.md CP6).
 **Testing:** every checkpoint is tested in the **Xcode iOS Simulator** on the Mac,
 never on a physical iPhone. See "Testing strategy" below.
 **Purpose:** a personal field-testing tool for Shubham. It records every GPS fix and
@@ -930,7 +932,7 @@ cues IDENTICAL to CP0, 18–19 confirms per shadow method.
 - Tools: `make_long_session.mjs` (2 h session by tiling CP5's walk: 7,188 fixes × 7
   tracks, 18 MB; parse + stats 119 ms in Node), `sim_walk.sh --seed-logs DIR`.
 
-### CHECKPOINT CP6: the map and stats are correct and hold up on long walks
+### CHECKPOINT CP6: the map and stats are correct and hold up on long walks — PASSED 2026-12-13
 **Test:**
 - Unit tests: the stats helpers on `app/test/fixtures/session-small/` (a hand-built
   session with known answers).
@@ -951,6 +953,9 @@ cues IDENTICAL to CP0, 18–19 confirms per shadow method.
   table.
 - The 2-hour session opens in < 2 s in the Simulator (leaving headroom for a
   slower phone), scrubbing updates the cursor, and memory stays under 500 MB.
+  **Amended 2026-12-13:** memory = the Test logs screen's own cost, ≤ 100 MB over the
+  app's baseline (the app alone is ~500 MB in a Simulator Debug build; see
+  checkpoints.md CP6).
 - The live map doesn't slow the navigation loop: `procMs` 95th percentile and CPU
   with the map open stay within the CP5 limits.
 - Layer toggles work, and the accuracy colors match the reported accuracy.

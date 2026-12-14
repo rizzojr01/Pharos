@@ -262,3 +262,47 @@ test mode. Commit `892c70d`.
   headroom against the phone's 20 ms budget but is not a phone measurement.
 - Note: the long walk's leg reversals go > 50 ft off route, so every run re-routed live
   ~9 times (pharos-osrm + Overpass, all captured in `_net/`).
+
+## CP6: the map and stats are correct and hold up on long walks (2026-12-13) — PASSED
+
+**Built (Phase 3):** RouteMap test layers (raw fixes by accuracy, per-strategy tracks,
+event / shadow / truth pins, scrub cursor; checkbox layer list), live map in Navigate
+with Follow me, Test logs tab (list / open / share / delete with in-app confirm;
+session view with map, time slider, turn-beacon table, error at corner taps,
+recording quality), `lib/testLogStats.ts`.
+
+**Results:**
+| check | result |
+|---|---|
+| stats on `app/test/fixtures/session-small/` | 9/9 tests match the hand-computed values |
+| three turn_now distances on a real walk (cp2_main) vs an independent hand calculation | 5.14 / 10.19 / 6.06 ft, all MATCH the table |
+| 2-hour synthetic session (7,188 fixes × 7 tracks, 18 MB; `make_long_session.mjs`) | opens in 235–239 ms in the Simulator (limit 2 s) |
+| scrub | cursor to fix 3,594 (middle) and 7,187 (end); screenshots `runs/cp6_logs2/03_*`, `04_*` |
+| layer toggles | raw and avg-n track toggled off; accuracy colours per band (unit-tested `accColor`) |
+| delete | in-app confirm dialog (screenshot `07_confirm`); only that walk removed, the 2 others kept |
+| test mode off | Test logs tab gone, back to Plan (screenshot `08_flag_off`) |
+| live map during the 20-min long walk (`cp6_livemap`, map shown + follow) | procMs p95 3 ms, CPU +1.23 pp over test off, no memory growth, speech identical to shadow off: CP5 limits met |
+| flag-off regression | `cp6_flagoff2` MATCH `baseline_sim_cp0`, nothing written (`cp6_flagoff` had one Simulator playback stall: every text matched, a constant 2.1–2.3 s shift from cue 13; rerun matched) |
+
+**Memory criterion — decided with Shubham (2026-12-13):** the plan's "memory stays under
+500 MB" is read as **the Test logs screen's own cost: ≤ 100 MB over the app's baseline**.
+Why the absolute 500 MB was set aside: the app already sits at ~503 MB in the Simulator
+while simply navigating, with test mode off too (CP5 test-off walk 508–520 MB). That is
+a Debug build with the native ML/AR frameworks linked, measured as Mac RSS (app +
+WebContent), which over-counts against iOS's physical-footprint limit; the Simulator
+enforces no memory limit at all. Measured: 2-hour session open ≈ +70 MB steady (~570 MB
+vs ~503 MB) → passes. A transient ~+200 MB peak (698–722 MB) occurs for a few seconds
+while switching to the Test logs tab (Navigate torn down, the logs screen built); not
+pursued, since all test-mode code is removed before shipping.
+
+**Found and fixed:** opening a second walk reused the first walk's map (route and layer
+toggles stale) → keyed on the session id (`6849c5f`), verified in `cp6_logs2`. Event
+pins moved to the canvas renderer for long walks (`9c6a2ea`).
+
+**Follow-up for the clean (shipped) app, not test mode:** measure a Release build's
+physical footprint during backgrounded navigation (screen off) before shipping — iOS
+kills memory-heavy background apps first under pressure, which would stop guidance.
+Ideally on a real iPhone (Xcode memory gauge); in the Simulator, `footprint` on the app
+process is the closer proxy.
+
+**Gate:** `npm test` 371/371, `npm run check` 0 errors, browser flag-off IDENTICAL.
